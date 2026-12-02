@@ -37,6 +37,7 @@ import {
   fitPolygonToViewport,
   normalizedToPixel,
   pixelToNormalized,
+  rescaleViewportTransform,
   zoomViewportAtPoint,
   type ViewportTransform,
 } from '@/lib/floorplan/coords';
@@ -337,7 +338,6 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
     expect(vp506.scale).toBeLessThanOrEqual(ZOOM_CONFIG.maxScale);
     expect(vp506.scale).toBeGreaterThan(vp302.scale);
 
-    // Kiểm tra tâm P.506 (phòng nội suy xa biên hợp lý hoặc tính toán kỳ vọng kẹp biên)
     const minX = Math.min(...p506.boundaryPolygon.map((p) => p.x));
     const maxX = Math.max(...p506.boundaryPolygon.map((p) => p.x));
     const minY = Math.min(...p506.boundaryPolygon.map((p) => p.y));
@@ -348,7 +348,6 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
     const screenX = centerPx.x * vp506.scale + vp506.tx;
     const screenY = centerPx.y * vp506.scale + vp506.ty;
 
-    // Nếu không chạm biên [minTx, 0] / [minTy, 0], độ lệch tâm viewport < 2px
     const minTx = width * (1 - vp506.scale);
     const minTy = height * (1 - vp506.scale);
     if (vp506.tx > minTx + 1 && vp506.tx < -1) {
@@ -562,7 +561,6 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
       toJSON: () => ({}),
     });
 
-    // Click góc Đông Nam (0.95w, 0.95h)
     fireEvent.click(svg, { clientX: 140, clientY: 105 });
 
     expect(onNavigate).toHaveBeenCalledTimes(1);
@@ -583,9 +581,9 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
 
     const telMap: Record<string, TelemetryResponse> = {};
     rooms.forEach((r, idx) => {
-      let score = 85; // 26 GOOD
-      if (idx >= 26 && idx < 30) score = 68; // 4 ATTENTION
-      if (idx >= 30) score = 48; // 3 POOR
+      let score = 85;
+      if (idx >= 26 && idx < 30) score = 68;
+      if (idx >= 30) score = 48;
       telMap[r.id] = makeTelemetry(
         r.id,
         score,
@@ -667,8 +665,8 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
       makeRoomFromPreset('TQB_302', 'ROOM_302'),
     ];
     const telMap = {
-      ROOM_301: makeTelemetry('ROOM_301', 88), // GOOD
-      ROOM_302: makeTelemetry('ROOM_302', 45), // POOR
+      ROOM_301: makeTelemetry('ROOM_301', 88),
+      ROOM_302: makeTelemetry('ROOM_302', 45),
     };
     const metrics = computeBuildingSummaryMetrics(rooms, telMap, []);
 
@@ -706,7 +704,6 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
 
     expect(wrapper).toHaveAttribute('data-status-filter', 'ALL');
 
-    // Click lần 1: Bật lọc POOR -> phòng GOOD bị làm mờ (0.22)
     fireEvent.click(poorBtn);
     expect(wrapper).toHaveAttribute('data-status-filter', 'POOR');
     expect(poorBtn).toHaveAttribute('aria-pressed', 'true');
@@ -720,7 +717,6 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
       ).toBe(true);
     });
 
-    // Click lần 2: Hủy lọc về ALL
     fireEvent.click(poorBtn);
     expect(wrapper).toHaveAttribute('data-status-filter', 'ALL');
     expect(poorBtn).toHaveAttribute('aria-pressed', 'false');
@@ -784,7 +780,6 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
       isKioskSession: false,
     });
 
-    // Mô phỏng viewport 1366x768 & Fullscreen API
     Object.defineProperty(window, 'innerWidth', { value: 1366, configurable: true });
     Object.defineProperty(window, 'innerHeight', { value: 768, configurable: true });
 
@@ -819,7 +814,6 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
     const canvasWrapper = await screen.findByTestId('floorplan-canvas-wrapper');
     const widthBeforeDrawer = canvasWrapper.getAttribute('data-canvas-width');
 
-    // Click badge !1 của ROOM_302 để mở Drawer nổi bên phải
     const alertBadge = await screen.findByTestId('room-alert-badge-ROOM_302');
     fireEvent.click(alertBadge);
 
@@ -827,10 +821,8 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
     expect(drawer).toHaveAttribute('role', 'complementary');
     expect(drawer).toHaveTextContent(room302.name);
 
-    // Kích thước Canvas KHÔNG bị co lại khi mở Drawer
     expect(canvasWrapper.getAttribute('data-canvas-width')).toBe(widthBeforeDrawer);
 
-    // Chế độ Toàn màn hình giữ cả Drawer bên trong workspace container
     const workspace = screen.getByTestId('floorplan-workspace');
     const fsBtn = screen.getByTestId('fullscreen-toggle-btn');
     fireEvent.click(fsBtn);
@@ -845,7 +837,6 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
       'Thoát toàn màn hình'
     );
 
-    // Mô phỏng thoát toàn màn hình (Esc)
     act(() => {
       fsEl = null;
       document.dispatchEvent(new Event('fullscreenchange'));
@@ -884,7 +875,6 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
     const breathingSvg = screen.getByTestId('alert-breathing-overlay');
     expect(breathingSvg).toBeInTheDocument();
 
-    // Đảm bảo Canvas đã vẽ viền kép (#EF4444 + viền trong #FEE2E2) ở lượt cuối
     await waitFor(() => {
       const dynStats = statsByCanvas.get('dynamic-heatmap-canvas');
       expect(
@@ -946,7 +936,6 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
         />
       );
 
-      // Kích hoạt CAD Image load xong lần đầu cho Tầng 3
       expect(createdImages.length).toBeGreaterThanOrEqual(1);
       act(() => {
         createdImages.forEach((img) => img.onload?.());
@@ -956,7 +945,6 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
       expect(staticStats.drawImageCalls).toBe(1);
       const initialDraws = staticStats.drawImageCalls;
 
-      // Bơm 3 lần cập nhật telemetry 1Hz (không đổi tầng, zoom, kích thước)
       for (const score of [79, 74, 71]) {
         rerender(
           <FloorplanCanvas
@@ -976,7 +964,6 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
         );
       }
 
-      // Nền tĩnh StaticBaseCanvas không gọi lại drawImage thêm bất kỳ lần nào
       await waitFor(() => {
         const dynamicStats = statsByCanvas.get('dynamic-heatmap-canvas');
         expect(dynamicStats?.clearRectCalls).toBeGreaterThan(0);
@@ -984,6 +971,144 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
       expect(staticStats.drawImageCalls).toBe(initialDraws);
     } finally {
       vi.stubGlobal('Image', OriginalImage);
+    }
+  });
+
+  it('TC-ZOOM-RESIZE-01: fitPolygonToViewport có topInsetPx giữ mép trên TQB_101 dưới thanh công cụ nổi và rescaleViewportTransform giữ nguyên tọa độ chuẩn hóa khi đổi kích thước canvas', () => {
+    const p101 = TQB_ROOM_PRESETS.find((p) => p.code === 'TQB_101')!;
+    const width = 810;
+    const height = 609;
+    const vp = fitPolygonToViewport(
+      p101.boundaryPolygon,
+      width,
+      height,
+      ZOOM_CONFIG.roomFitPaddingRatio,
+      ZOOM_CONFIG.maxScale,
+      { topInsetPx: 48, bottomInsetPx: 12 }
+    );
+
+    const minY = Math.min(...p101.boundaryPolygon.map((p) => p.y));
+    const maxY = Math.max(...p101.boundaryPolygon.map((p) => p.y));
+    const topScreenY = minY * height * vp.scale + vp.ty;
+    const bottomScreenY = maxY * height * vp.scale + vp.ty;
+
+    expect(topScreenY).toBeGreaterThanOrEqual(48);
+    expect(bottomScreenY).toBeLessThanOrEqual(height - 12);
+
+    const vpOld = fitPolygonToViewport(
+      p101.boundaryPolygon,
+      960,
+      723,
+      ZOOM_CONFIG.roomFitPaddingRatio,
+      ZOOM_CONFIG.maxScale
+    );
+    const rescaled = rescaleViewportTransform(vpOld, 960, 723, 810, 609);
+    expect(Math.abs(rescaled.tx / 810 - vpOld.tx / 960)).toBeLessThan(0.002);
+    expect(Math.abs(rescaled.ty / 609 - vpOld.ty / 723)).toBeLessThan(0.002);
+  });
+
+  it('TC-ZOOM-RESIZE-02: FloorplanCanvas tự re-fit zoomedRoomId khi ResizeObserver đổi kích thước từ 960×723 xuống 810×609 và đặt lớp SVG nội thất (z-[1]) dưới lớp tường/nhãn phòng (z-[2])', async () => {
+    installCanvas2DMock();
+    const room101 = makeRoomFromPreset('TQB_101', 'ROOM_101');
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    let resizeCallback: ResizeObserverCallback | null = null;
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+
+    let currentContainerWidth = 960;
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute('data-testid') === 'floorplan-canvas-wrapper') {
+          return {
+            x: 0,
+            y: 0,
+            top: 0,
+            left: 0,
+            right: currentContainerWidth,
+            bottom: 609,
+            width: currentContainerWidth,
+            height: 609,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        return {
+          x: 0,
+          y: 0,
+          top: 0,
+          left: 0,
+          right: 100,
+          bottom: 100,
+          width: 100,
+          height: 100,
+          toJSON: () => ({}),
+        } as DOMRect;
+      });
+
+    try {
+      render(
+        <FloorplanCanvas
+          rooms={[room101]}
+          devices={[]}
+          roomTelemetryMap={{ ROOM_101: makeTelemetry('ROOM_101', 88) }}
+          layer="comfortScore"
+          selectedRoomId="ROOM_101"
+          zoomedRoomId="ROOM_101"
+          onSelectRoom={vi.fn()}
+          showFurnitureLayer={true}
+          furnitureItems={[
+            {
+              id: 'desk-1',
+              typeId: 'LONG_READING_DESK',
+              label: 'Bàn 01',
+              x: 0.5,
+              y: 0.55,
+              widthM: 4,
+              depthM: 1,
+              rotationDeg: 0,
+              locked: false,
+            },
+          ]}
+        />
+      );
+
+      const wrapper = screen.getByTestId('floorplan-canvas-wrapper');
+      await waitFor(() => {
+        expect(Number(wrapper.getAttribute('data-scale'))).toBeGreaterThan(1.3);
+      });
+
+      currentContainerWidth = 810;
+      act(() => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+
+      await waitFor(() => {
+        expect(wrapper).toHaveAttribute('data-canvas-width', '810');
+      });
+
+      const scale = Number(wrapper.getAttribute('data-scale'));
+      const ty = Number(wrapper.getAttribute('data-ty'));
+      const ch = Number(wrapper.getAttribute('data-canvas-height'));
+      const topWallScreenY = 0.36 * ch * scale + ty;
+      const bottomWallScreenY = 0.875 * ch * scale + ty;
+
+      expect(topWallScreenY).toBeGreaterThanOrEqual(48);
+      expect(bottomWallScreenY).toBeLessThanOrEqual(ch - 12);
+
+      const furnitureSvg = screen.getByTestId('furniture-architectural-layer');
+      const dynamicCanvas = screen.getByTestId('dynamic-heatmap-canvas');
+      expect(furnitureSvg.getAttribute('class')).toContain('z-[1]');
+      expect(dynamicCanvas.getAttribute('class')).toContain('z-[2]');
+    } finally {
+      rectSpy.mockRestore();
+      vi.stubGlobal('ResizeObserver', OriginalResizeObserver);
     }
   });
 });

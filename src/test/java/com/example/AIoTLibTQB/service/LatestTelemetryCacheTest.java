@@ -53,7 +53,6 @@ class LatestTelemetryCacheTest {
         assertThat(result.get().getId()).isEqualTo("t-1");
         assertThat(result.get().getComfortScore().getOverall()).isEqualTo(88.5);
 
-        // Non-existent room returns empty
         assertThat(cache.getRoomTelemetry("room-non-existent")).isEmpty();
     }
 
@@ -105,15 +104,12 @@ class LatestTelemetryCacheTest {
                 .acoustics(AcousticMetrics.builder().noiseAvg(60.0).build())
                 .build();
 
-        // 3 rapid MQTT updates arrived within the same 1-second interval
         cache.putRoomTelemetry("room-A", update1);
         cache.putRoomTelemetry("room-A", update2);
         cache.putRoomTelemetry("room-A", update3);
 
-        // 1Hz tick executes
         conflationService.conflateAndPublish();
 
-        // RealtimePublisher is called exactly once, with the latest state (update3)
         verify(realtimePublisher, times(1)).publishRoomTelemetry(eq("room-A"), eq(update3));
         verify(realtimePublisher, never()).publishRoomTelemetry(eq("room-A"), eq(update1));
         verify(realtimePublisher, never()).publishRoomTelemetry(eq("room-A"), eq(update2));
@@ -129,11 +125,9 @@ class LatestTelemetryCacheTest {
 
         cache.putRoomTelemetry("room-B", t1);
 
-        // First tick: published
         conflationService.conflateAndPublish();
         verify(realtimePublisher, times(1)).publishRoomTelemetry(eq("room-B"), any());
 
-        // Second tick without new telemetry: skipped
         conflationService.conflateAndPublish();
         verify(realtimePublisher, times(1)).publishRoomTelemetry(eq("room-B"), any());
     }

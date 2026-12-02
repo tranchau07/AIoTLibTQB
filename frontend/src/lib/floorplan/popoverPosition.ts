@@ -14,10 +14,6 @@ export interface PopoverPlacementResult {
   top: number;
 }
 
-/**
- * Tính toán vị trí Tooltip / Popover không che khuất node đang xem và tự động lật hướng
- * khi điểm neo nằm sát 4 mép bản đồ (Bắc, Nam, Đông, Tây).
- */
 export function computePopoverPlacement(
   anchorPx: Point2D,
   popoverSize: { width: number; height: number },
@@ -32,7 +28,6 @@ export function computePopoverPlacement(
   const maxLeft = Math.max(margin, viewportSize.width - margin - popoverSize.width);
   const maxTop = Math.max(margin, viewportSize.height - margin - popoverSize.height);
 
-  // 1. Quyết định hướng dọc (Bắc <-> Nam)
   const topCandidate = anchorPx.y - popoverSize.height - gap;
   const bottomCandidate = anchorPx.y + gap;
 
@@ -75,7 +70,6 @@ export function computePopoverPlacement(
     }
   }
 
-  // 2. Quyết định căn ngang (Tây -> start | Đông -> end | Trung tâm -> center)
   let align: 'start' | 'center' | 'end' = 'center';
   let rawLeft = anchorPx.x - popoverSize.width * 0.5;
 

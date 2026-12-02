@@ -36,7 +36,7 @@ public class RoomController {
 
     RoomService roomService;
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN')")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'MANAGE_ZONES')")
     @PostMapping
     public ApiResponse<RoomResponse> create(@RequestBody @Valid RoomCreationRequest request) {
         return ApiResponse.<RoomResponse>builder()
@@ -94,7 +94,7 @@ public class RoomController {
                 .build();
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN')")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'MANAGE_ZONES')")
     @PutMapping("/{id}")
     public ApiResponse<RoomResponse> update(
             @PathVariable String id,
@@ -104,7 +104,7 @@ public class RoomController {
                 .build();
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN')")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'MANAGE_ZONES')")
     @PutMapping("/{id}/thresholds")
     public ApiResponse<RoomResponse> updateThresholds(
             @PathVariable String id,

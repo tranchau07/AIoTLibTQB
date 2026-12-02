@@ -135,10 +135,8 @@ class DeviceWatchdogServiceTest {
             when(deviceRepository.findByIsActiveTrueAndLastSeenAtIsNull())
                     .thenReturn(Collections.emptyList());
 
-            // Thực thi quét định kỳ
             watchdogService.scanOfflineDevices();
 
-            // 1. Kiểm tra cập nhật có mục tiêu qua MongoTemplate ($set connectionState = OFFLINE, lastOfflineAt = now)
             ArgumentCaptor<Query> queryCaptor = ArgumentCaptor.forClass(Query.class);
             ArgumentCaptor<Update> updateCaptor = ArgumentCaptor.forClass(Update.class);
             verify(mongoTemplate).updateFirst(queryCaptor.capture(), updateCaptor.capture(), eq(Device.class));
@@ -151,10 +149,8 @@ class DeviceWatchdogServiceTest {
             assertThat(setClause.getString("connectionState")).isEqualTo("OFFLINE");
             assertThat(setClause.get("lastOfflineAt")).isNotNull();
 
-            // Tuyệt đối KHÔNG gọi save() trên toàn bộ Device entity
             verify(deviceRepository, never()).save(any());
 
-            // 2. Kích hoạt cảnh báo DEVICE_OFFLINE qua AlertService
             verify(alertService).triggerDeviceOfflineAlert(
                     eq("dev-stale-1"),
                     eq("ESP32_STALE_1"),
@@ -162,10 +158,8 @@ class DeviceWatchdogServiceTest {
                     eq("zone-A")
             );
 
-            // 3. Invalidate DeviceMetadataCache
             verify(deviceMetadataCache).invalidate("ESP32_STALE_1");
 
-            // 4. Ghi nhận vào tập OFFLINE in-memory
             assertThat(watchdogService.isOffline("ESP32_STALE_1")).isTrue();
             assertThat(watchdogService.getOfflineDeviceHardwareIds()).contains("ESP32_STALE_1");
         }
@@ -212,7 +206,6 @@ class DeviceWatchdogServiceTest {
                     .connectionState("ONLINE")
                     .build();
 
-            // Trả về thiết bị chưa quá hạn
             when(deviceRepository.findByIsActiveTrueAndLastSeenAtBefore(any(Instant.class)))
                     .thenReturn(List.of(recentDevice));
 
@@ -241,12 +234,10 @@ class DeviceWatchdogServiceTest {
 
             watchdogService.scanOfflineDevices();
 
-            // Không ghi lại DB và không trigger alert lại
             verify(mongoTemplate, never()).updateFirst(any(), any(), eq(Device.class));
             verify(alertService, never()).triggerDeviceOfflineAlert(any(), any(), any(), any());
             verify(deviceMetadataCache, never()).invalidate(any());
 
-            // Vẫn đảm bảo có mặt trong tập in-memory
             assertThat(watchdogService.isOffline("ESP32_ALREADY_OFFLINE")).isTrue();
         }
     }
@@ -266,7 +257,6 @@ class DeviceWatchdogServiceTest {
             assertThat(restored).isTrue();
             assertThat(watchdogService.isOffline("ESP32_RECOVER_1")).isFalse();
 
-            // Targeted update: $set connectionState = ONLINE, lastSeenAt = now
             ArgumentCaptor<Query> queryCaptor = ArgumentCaptor.forClass(Query.class);
             ArgumentCaptor<Update> updateCaptor = ArgumentCaptor.forClass(Update.class);
             verify(mongoTemplate).updateFirst(queryCaptor.capture(), updateCaptor.capture(), eq(Device.class));
@@ -276,13 +266,10 @@ class DeviceWatchdogServiceTest {
             assertThat(setClause.getString("connectionState")).isEqualTo("ONLINE");
             assertThat(setClause.get("lastSeenAt")).isNotNull();
 
-            // Đóng (RESOLVED) cảnh báo DEVICE_OFFLINE
             verify(alertService).resolveDeviceOfflineAlert("ESP32_RECOVER_1");
 
-            // Invalidate cache
             verify(deviceMetadataCache).invalidate("ESP32_RECOVER_1");
 
-            // Không gọi save toàn entity
             verify(deviceRepository, never()).save(any());
         }
 
@@ -295,7 +282,6 @@ class DeviceWatchdogServiceTest {
 
             assertThat(restored).isFalse();
 
-            // Tuyệt đối không chạm vào MongoTemplate, AlertService hay DeviceMetadataCache
             verify(mongoTemplate, never()).updateFirst(any(), any(), eq(Device.class));
             verify(alertService, never()).resolveDeviceOfflineAlert(any());
             verify(deviceMetadataCache, never()).invalidate(any());
@@ -369,12 +355,10 @@ class DeviceWatchdogServiceTest {
 
             dispatcherService.dispatch(msg);
 
-            // Kiểm tra: Đã chuyển lại ONLINE và đóng cảnh báo
             assertThat(watchdogService.isOffline(hwId)).isFalse();
             verify(alertService).resolveDeviceOfflineAlert(hwId);
             verify(deviceMetadataCache, atLeastOnce()).invalidate(hwId);
 
-            // Xác nhận cập nhật ONLINE qua MongoTemplate
             ArgumentCaptor<Update> updateCaptor = ArgumentCaptor.forClass(Update.class);
             verify(mongoTemplate, atLeastOnce()).updateFirst(any(), updateCaptor.capture(), eq(Device.class));
             Document setClause = (Document) updateCaptor.getValue().getUpdateObject().get("$set");

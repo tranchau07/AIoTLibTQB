@@ -31,7 +31,7 @@ import java.time.Instant;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class TelemetryRecord {
 
-    public static final long RETENTION_SECONDS = 7_776_000L; // 90 days (90 * 24 * 3600)
+    public static final long RETENTION_SECONDS = 7_776_000L;
 
     @Id
     String id;

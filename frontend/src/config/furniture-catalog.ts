@@ -32,10 +32,6 @@ export interface FurnitureCatalogEntry {
   readonly shape: FurnitureShape;
 }
 
-/**
- * Thư viện chuẩn 5 loại nội thất chính tỷ lệ thực 1:100 cho Thư viện TQB:
- * Bàn dài, Ghế đơn, Ghế dài, Giá sách, Bàn thủ thư.
- */
 export const FURNITURE_CATALOG: readonly FurnitureCatalogEntry[] = [
   {
     typeId: 'DESK',
@@ -50,8 +46,8 @@ export const FURNITURE_CATALOG: readonly FurnitureCatalogEntry[] = [
     maxDepthM: 2.0,
     blocksWalkway: true,
     sensitiveHardware: false,
-    fillColor: '#1E293B',
-    strokeColor: '#94A3B8',
+    fillColor: '#F7F8F9',
+    strokeColor: '#B8C0C7',
     shape: 'long_desk',
   },
   {
@@ -67,8 +63,8 @@ export const FURNITURE_CATALOG: readonly FurnitureCatalogEntry[] = [
     maxDepthM: 1.2,
     blocksWalkway: true,
     sensitiveHardware: false,
-    fillColor: '#334155',
-    strokeColor: '#CBD5E1',
+    fillColor: '#FFFFFF',
+    strokeColor: '#B8C0C7',
     shape: 'single_chair',
   },
   {
@@ -84,8 +80,8 @@ export const FURNITURE_CATALOG: readonly FurnitureCatalogEntry[] = [
     maxDepthM: 1.0,
     blocksWalkway: true,
     sensitiveHardware: false,
-    fillColor: '#1E3A5F',
-    strokeColor: '#7DD3FC',
+    fillColor: '#EDF3F7',
+    strokeColor: '#B8C0C7',
     shape: 'long_bench',
   },
   {
@@ -101,8 +97,8 @@ export const FURNITURE_CATALOG: readonly FurnitureCatalogEntry[] = [
     maxDepthM: 1.5,
     blocksWalkway: true,
     sensitiveHardware: false,
-    fillColor: '#3F2E21',
-    strokeColor: '#F59E0B',
+    fillColor: '#F1F3F4',
+    strokeColor: '#B8C0C7',
     shape: 'bookshelf',
   },
   {
@@ -118,15 +114,12 @@ export const FURNITURE_CATALOG: readonly FurnitureCatalogEntry[] = [
     maxDepthM: 2.2,
     blocksWalkway: true,
     sensitiveHardware: false,
-    fillColor: '#0F3B57',
-    strokeColor: '#38BDF8',
+    fillColor: '#EDF3F7',
+    strokeColor: '#6F9FC4',
     shape: 'librarian_desk',
   },
 ];
 
-/**
- * Các loại phần tử kế thừa (từ bản ghi cũ trong DB) vẫn được nhận dạng chính xác khi vẽ & kiểm tra va chạm.
- */
 const LEGACY_FURNITURE_ENTRIES: readonly FurnitureCatalogEntry[] = [
   {
     typeId: 'PC_TERMINAL',
@@ -141,8 +134,8 @@ const LEGACY_FURNITURE_ENTRIES: readonly FurnitureCatalogEntry[] = [
     maxDepthM: 2.0,
     blocksWalkway: true,
     sensitiveHardware: false,
-    fillColor: '#1E1B4B',
-    strokeColor: '#818CF8',
+    fillColor: '#EDF3F7',
+    strokeColor: '#B8C0C7',
     shape: 'rect',
   },
   {
@@ -158,8 +151,8 @@ const LEGACY_FURNITURE_ENTRIES: readonly FurnitureCatalogEntry[] = [
     maxDepthM: 1.5,
     blocksWalkway: false,
     sensitiveHardware: true,
-    fillColor: '#064E3B',
-    strokeColor: '#34D399',
+    fillColor: '#E8F3EC',
+    strokeColor: '#2F6F4E',
     shape: 'sensor_node',
   },
   {
@@ -175,8 +168,8 @@ const LEGACY_FURNITURE_ENTRIES: readonly FurnitureCatalogEntry[] = [
     maxDepthM: 1.2,
     blocksWalkway: false,
     sensitiveHardware: false,
-    fillColor: '#082F49',
-    strokeColor: '#38BDF8',
+    fillColor: '#FFFFFF',
+    strokeColor: '#B8C0C7',
     shape: 'door_swing',
   },
 ];
@@ -209,8 +202,8 @@ export function resolveFurnitureCatalogEntry(
     maxDepthM: 4.0,
     blocksWalkway: normalized !== 'DOOR' && normalized !== 'IOT_NODE',
     sensitiveHardware: normalized === 'IOT_NODE',
-    fillColor: '#334155',
-    strokeColor: '#94A3B8',
+    fillColor: '#F7F8F9',
+    strokeColor: '#B8C0C7',
     shape: 'rect',
   };
 }

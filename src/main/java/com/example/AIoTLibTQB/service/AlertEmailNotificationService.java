@@ -41,13 +41,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * Kênh thông báo Email có kiểm soát chống làm phiền (P2-1 / M2):
- * 1. Gửi ngay cho cảnh báo CRITICAL (hoặc leo thang lên CRITICAL).
- * 2. Gửi leo thang cho cảnh báo HIGH ở trạng thái FIRING quá thời gian cấu hình (mặc định 10 phút) chưa ACK.
- * 3. Gửi thông báo Đã khắc phục (RESOLVED) cho các cảnh báo từng gửi email mở sự cố.
- * 4. Giới hạn tối đa 01 email mở sự cố / cooldown (mặc định 30 phút) / phòng; không gửi cho LOW và MEDIUM.
- */
 @Slf4j
 @Service
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
@@ -130,10 +123,6 @@ public class AlertEmailNotificationService {
         this.roomCooldownCache = cacheBuilder.build();
     }
 
-    /**
-     * Gửi email ngay lập tức khi cảnh báo mức CRITICAL được tạo mới hoặc leo thang lên CRITICAL.
-     * Bỏ qua hoàn toàn các mức LOW, MEDIUM và HIGH (HIGH sẽ do scheduler kiểm tra sau 10 phút chưa ACK).
-     */
     public void onAlertFiredOrEscalated(Alert alert) {
         if (!isOperational() || alert == null || alert.getId() == null || alert.getId().isBlank()) {
             return;
@@ -151,9 +140,6 @@ public class AlertEmailNotificationService {
         );
     }
 
-    /**
-     * Quét định kỳ mỗi phút tìm các cảnh báo mức HIGH vẫn ở trạng thái FIRING quá 10 phút chưa được ACK.
-     */
     @Scheduled(fixedRate = 60000)
     public void scanUnacknowledgedHighAlerts() {
         if (!isOperational() || alertRepository == null) {
@@ -195,10 +181,6 @@ public class AlertEmailNotificationService {
         }
     }
 
-    /**
-     * Gửi email thông báo "Đã khắc phục sự cố (RESOLVED)" cho các cảnh báo từng gửi email mở sự cố.
-     * Không bị chặn bởi bộ khóa cooldown mở sự cố 30 phút.
-     */
     public void onAlertResolved(Alert alert) {
         if (!isOperational() || alert == null || alert.getId() == null || alert.getId().isBlank()) {
             return;
@@ -236,9 +218,6 @@ public class AlertEmailNotificationService {
         }
     }
 
-    /**
-     * Tìm danh sách email hợp lệ (active == true, email != blank) gồm ADMIN và nhân sự có assignedZones chứa zoneId.
-     */
     public List<String> resolveRecipients(String zoneId) {
         if (userRepository == null) {
             return List.of();

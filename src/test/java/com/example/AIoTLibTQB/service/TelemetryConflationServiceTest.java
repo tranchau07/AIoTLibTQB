@@ -50,23 +50,19 @@ class TelemetryConflationServiceTest {
         Instant t1 = Instant.parse("2026-11-18T10:00:00Z");
         Instant t2 = Instant.parse("2026-11-18T10:00:01Z");
 
-        // Simulator bơm 5 gói liên tiếp cho cùng phòng trước chu kỳ phát 1Hz
         for (int i = 0; i < 4; i++) {
             latestTelemetryCache.putRoomTelemetry("room-301", buildTelemetry("tel-" + i, t1, 22.0 + i, 88.0 - i));
         }
         TelemetryResponse newestInBurst = buildTelemetry("tel-final", t2, 24.8, 82.0);
         latestTelemetryCache.putRoomTelemetry("room-301", newestInBurst);
 
-        // Tick 1: Chỉ phát đúng 1 bản tin cuối cùng trong burst
         conflationService.conflateAndPublish();
         verify(realtimePublisher, times(1)).publishRoomTelemetry("room-301", newestInBurst);
 
-        // Tick 2 & 3 khi chưa có dữ liệu mới -> Không phát dư thừa
         conflationService.conflateAndPublish();
         conflationService.conflateAndPublish();
         verifyNoMoreInteractions(realtimePublisher);
 
-        // Gói mới ở giây kế tiếp -> Phát tiếp 1 lần
         Instant t3 = Instant.parse("2026-11-18T10:00:02Z");
         TelemetryResponse nextTickTelemetry = buildTelemetry("tel-next", t3, 25.1, 80.5);
         latestTelemetryCache.putRoomTelemetry("room-301", nextTickTelemetry);
@@ -87,7 +83,6 @@ class TelemetryConflationServiceTest {
         conflationService.conflateAndPublish();
         verify(realtimePublisher, times(33)).publishRoomTelemetry(anyString(), any(TelemetryResponse.class));
 
-        // Gọi lại ngay không đổi signature -> 0 bản tin dư
         conflationService.conflateAndPublish();
         verifyNoMoreInteractions(realtimePublisher);
     }
@@ -112,10 +107,8 @@ class TelemetryConflationServiceTest {
 
         assertThatCode(() -> conflationService.conflateAndPublish()).doesNotThrowAnyException();
 
-        // Phòng còn lại vẫn nhận bản tin ngay ở tick đầu tiên
         verify(realtimePublisher, times(1)).publishRoomTelemetry("room-ok", r2);
 
-        // Tick kế tiếp -> room-fail chưa lưu signature nên được retry thành công, room-ok không gửi trùng
         conflationService.conflateAndPublish();
 
         verify(realtimePublisher, times(2)).publishRoomTelemetry("room-fail", r1);
@@ -128,7 +121,6 @@ class TelemetryConflationServiceTest {
         conflationService.conflateAndPublish();
         verifyNoInteractions(realtimePublisher);
 
-        // Cache mock trả về bản ghi có value null không NPE
         LatestTelemetryCache customCache = mock(LatestTelemetryCache.class);
         Map<String, TelemetryResponse> edgeMap = new HashMap<>();
         edgeMap.put("room-null", null);
@@ -137,7 +129,6 @@ class TelemetryConflationServiceTest {
         assertThatCode(edgeService::conflateAndPublish).doesNotThrowAnyException();
         verifyNoInteractions(realtimePublisher);
 
-        // clearSignatures() đặt lại dấu vết cho phép phát lại ngay
         Instant ts = Instant.parse("2026-11-18T10:15:00Z");
         TelemetryResponse t = buildTelemetry("t-reset", ts, 22.8, 89.0);
         latestTelemetryCache.putRoomTelemetry("room-301", t);

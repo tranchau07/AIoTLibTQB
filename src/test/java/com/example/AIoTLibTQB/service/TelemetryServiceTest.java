@@ -126,7 +126,6 @@ class TelemetryServiceTest {
         assertThat(config1d.binSize()).isEqualTo(1);
         assertThat(config1d.intervalSeconds()).isEqualTo(86400L);
 
-        // Case-insensitivity check
         assertThat(telemetryService.resolveIntervalConfig("15M")).isEqualTo(config15m);
         assertThat(telemetryService.resolveIntervalConfig(" 1H ")).isEqualTo(config1h);
         assertThat(telemetryService.resolveIntervalConfig("1D")).isEqualTo(config1d);
@@ -184,25 +183,21 @@ class TelemetryServiceTest {
     void testTimeRangeValidation_startGreaterOrEqualEnd_throwsException() {
         Instant now = Instant.parse("2026-10-22T10:00:00Z");
 
-        // start > end
         assertThatThrownBy(() -> telemetryService.getBucketsByRoomId("room-1", "1h", now, now.minusSeconds(3600)))
                 .isInstanceOf(AppException.class)
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.INVALID_TIME_RANGE);
 
-        // start == end
         assertThatThrownBy(() -> telemetryService.getBucketsByRoomId("room-1", "1h", now, now))
                 .isInstanceOf(AppException.class)
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.INVALID_TIME_RANGE);
 
-        // start == null
         assertThatThrownBy(() -> telemetryService.getBucketsByRoomId("room-1", "1h", null, now))
                 .isInstanceOf(AppException.class)
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.INVALID_TIME_RANGE);
 
-        // end == null
         assertThatThrownBy(() -> telemetryService.getBucketsByRoomId("room-1", "1h", now, null))
                 .isInstanceOf(AppException.class)
                 .extracting(e -> ((AppException) e).getErrorCode())
@@ -214,21 +209,18 @@ class TelemetryServiceTest {
     void testBucketCountValidation_exceeds1000_throwsException() {
         Instant start = Instant.parse("2026-01-01T00:00:00Z");
 
-        // 1h interval: 1001 hours > 1000 buckets
         Instant end1001Hours = start.plus(1001, ChronoUnit.HOURS);
         assertThatThrownBy(() -> telemetryService.getBucketsByRoomId("room-1", "1h", start, end1001Hours))
                 .isInstanceOf(AppException.class)
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.TOO_MANY_BUCKETS);
 
-        // 15m interval: 1001 * 15 minutes > 1000 buckets
         Instant end1001_15m = start.plus(1001 * 15, ChronoUnit.MINUTES);
         assertThatThrownBy(() -> telemetryService.getBucketsByRoomId("room-1", "15m", start, end1001_15m))
                 .isInstanceOf(AppException.class)
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.TOO_MANY_BUCKETS);
 
-        // 1d interval: 1001 days > 1000 buckets
         Instant end1001Days = start.plus(1001, ChronoUnit.DAYS);
         assertThatThrownBy(() -> telemetryService.getBucketsByRoomId("room-1", "1d", start, end1001Days))
                 .isInstanceOf(AppException.class)
@@ -289,20 +281,19 @@ class TelemetryServiceTest {
         assertThat(response.getRoomId()).isEqualTo("room-1");
         assertThat(response.getInterval()).isEqualTo("1h");
         assertThat(response.getDataPoints()).hasSize(1);
-        assertThat(response.getBuckets()).hasSize(1); // Alias method
+        assertThat(response.getBuckets()).hasSize(1);
 
         BucketDataPoint point = response.getDataPoints().get(0);
         assertThat(point.getBucketTime()).isEqualTo(Instant.parse("2026-10-21T08:00:00Z"));
-        assertThat(point.getTimestamp()).isEqualTo(Instant.parse("2026-10-21T08:00:00Z")); // Alias
+        assertThat(point.getTimestamp()).isEqualTo(Instant.parse("2026-10-21T08:00:00Z"));
         assertThat(point.getSampleCount()).isEqualTo(120L);
 
-        // Verification of 2-decimal rounding
         assertThat(point.getComfortScoreAvg()).isEqualTo(88.52);
         assertThat(point.getComfortScoreMin()).isEqualTo(72.0);
         assertThat(point.getComfortScoreMax()).isEqualTo(95.13);
 
         assertThat(point.getTempAvg()).isEqualTo(24.21);
-        assertThat(point.getTemperatureAvg()).isEqualTo(24.21); // Alias
+        assertThat(point.getTemperatureAvg()).isEqualTo(24.21);
         assertThat(point.getTempMin()).isEqualTo(23.8);
         assertThat(point.getTempMax()).isEqualTo(24.9);
 
@@ -315,7 +306,7 @@ class TelemetryServiceTest {
         assertThat(point.getNoiseMax()).isEqualTo(64.2);
 
         assertThat(point.getPm25Avg()).isEqualTo(12.34);
-        assertThat(point.getPm2_5Avg()).isEqualTo(12.34); // Alias
+        assertThat(point.getPm2_5Avg()).isEqualTo(12.34);
         assertThat(point.getPm25Min()).isEqualTo(8.0);
         assertThat(point.getPm25Max()).isEqualTo(18.5);
 

@@ -1,11 +1,22 @@
+import { getActiveLocale, type Locale } from '@/i18n';
 import type { BucketInterval } from '@/types/api';
 
 export const MISSING_METRIC_PLACEHOLDER = '--';
 
+export function formatDecimalForLocale(
+  formattedDotString: string,
+  locale: Locale = getActiveLocale()
+): string {
+  return locale === 'vi'
+    ? formattedDotString.replace(/\./g, ',')
+    : formattedDotString;
+}
+
 export function formatNumber(
   value: number | null | undefined,
   decimals: number,
-  unit?: string
+  unit?: string,
+  locale: Locale = getActiveLocale()
 ): string {
   if (
     value === null ||
@@ -15,18 +26,58 @@ export function formatNumber(
   ) {
     return MISSING_METRIC_PLACEHOLDER;
   }
-  const formatted = value.toFixed(decimals);
-  return unit ? `${formatted} ${unit}` : formatted;
+  const raw = value.toFixed(decimals);
+  const localized = formatDecimalForLocale(raw, locale);
+  return unit ? `${localized} ${unit}` : localized;
+}
+
+export function formatCompactThreshold(
+  threshold: number | null | undefined,
+  decimals: number,
+  locale: Locale = getActiveLocale()
+): string {
+  if (
+    threshold === null ||
+    threshold === undefined ||
+    Number.isNaN(threshold) ||
+    !Number.isFinite(threshold)
+  ) {
+    return MISSING_METRIC_PLACEHOLDER;
+  }
+  const effectiveDecimals = Number.isInteger(threshold) ? 0 : decimals;
+  return formatNumber(threshold, effectiveDecimals, undefined, locale);
+}
+
+export function formatThresholdComparison(
+  currentValue: number | null | undefined,
+  threshold: number | null | undefined,
+  decimals: number,
+  unit?: string,
+  locale: Locale = getActiveLocale()
+): string {
+  const curStr = formatNumber(currentValue, decimals, undefined, locale);
+  const thrStr = formatCompactThreshold(threshold, decimals, locale);
+  const base = `${curStr} / ${thrStr}`;
+  return unit ? `${base} ${unit}` : base;
 }
 
 export const formatMetrics = {
-  temperature: (v?: number | null) => formatNumber(v, 1, '°C'),
-  humidity: (v?: number | null) => formatNumber(v, 0, '%RH'),
-  lux: (v?: number | null) => formatNumber(v, 0, 'lux'),
-  noise: (v?: number | null) => formatNumber(v, 1, 'dBA'),
-  pm: (v?: number | null) => formatNumber(v, 1, 'µg/m³'),
-  comfortScore: (v?: number | null) => formatNumber(v, 0),
-  rssi: (v?: number | null) => formatNumber(v, 0, 'dBm'),
+  temperature: (v?: number | null, locale?: Locale) =>
+    formatNumber(v, 1, '°C', locale),
+  humidity: (v?: number | null, locale?: Locale) =>
+    formatNumber(v, 0, '%RH', locale),
+  lux: (v?: number | null, locale?: Locale) =>
+    formatNumber(v, 0, 'lux', locale),
+  noise: (v?: number | null, locale?: Locale) =>
+    formatNumber(v, 1, 'dBA', locale),
+  pm: (v?: number | null, locale?: Locale) =>
+    formatNumber(v, 1, 'µg/m³', locale),
+  comfortScore: (v?: number | null, locale?: Locale) =>
+    formatNumber(v, 0, undefined, locale),
+  rssi: (v?: number | null, locale?: Locale) =>
+    formatNumber(v, 0, 'dBm', locale),
+  area: (v?: number | null, locale?: Locale) =>
+    formatNumber(v, 1, 'm²', locale),
 } as const;
 
 const INTERVAL_SECONDS: Record<BucketInterval, number> = {
@@ -35,9 +86,6 @@ const INTERVAL_SECONDS: Record<BucketInterval, number> = {
   '1d': 86400,
 };
 
-/**
- * Exact integer ceiling bucket count matching TelemetryService.java:115 (FE-API-09, N3).
- */
 export function computeBucketCount(
   startIso: string | Date,
   endIso: string | Date,
@@ -71,9 +119,6 @@ export function validateBucketRange(
   return { valid: true, bucketCount };
 }
 
-/**
- * Recommended interval selection based on duration (FE-API-10).
- */
 export function recommendIntervalForRange(
   startIso: string | Date,
   endIso: string | Date
@@ -86,9 +131,6 @@ export function recommendIntervalForRange(
   return '1d';
 }
 
-/**
- * FE-SEC-04: Escape CSV cell and neutralize spreadsheet formula injection (=, +, -, @, \t, \r).
- */
 export function escapeCsvCell(
   value: string | number | null | undefined
 ): string {
@@ -110,29 +152,40 @@ export function escapeCsvCell(
   return str;
 }
 
-/**
- * FE-UI-05: Localize backend English bottleneckReason strings to Vietnamese.
- */
-export function formatBottleneckReasonVi(
-  reason: string | null | undefined
+function localizeValueWithUnit(raw: string, locale: Locale): string {
+  if (locale === 'en') return raw;
+  return raw.replace(/(\d+)\.(\d+)/g, '$1,$2');
+}
+
+export function formatBottleneckReason(
+  reason: string | null | undefined,
+  locale: Locale = getActiveLocale()
 ): string {
   if (!reason) return '';
   const rawTrimmed = reason.trim();
-  const multiNodeMatch = rawTrimmed.match(/(\s*\[Ghi nhận tại \d+ trạm trong phòng\])$/);
-  const multiNodeSuffix = multiNodeMatch ? multiNodeMatch[1] : '';
+  const multiNodeMatch = rawTrimmed.match(/(\s*\[Ghi nhận tại (\d+) trạm trong phòng\])$/);
+  const multiNodeCount = multiNodeMatch ? Number(multiNodeMatch[2]) : null;
   const trimmed = multiNodeMatch
-    ? rawTrimmed.slice(0, rawTrimmed.length - multiNodeSuffix.length).trim()
+    ? rawTrimmed.slice(0, rawTrimmed.length - multiNodeMatch[0].length).trim()
     : rawTrimmed;
 
-  const withSuffix = (text: string) =>
-    multiNodeSuffix ? `${text}${multiNodeSuffix}` : text;
+  const withSuffix = (text: string) => {
+    if (!multiNodeCount) return text;
+    return locale === 'en'
+      ? `${text} (${multiNodeCount} sensors)`
+      : `${text} (${multiNodeCount} cảm biến)`;
+  };
 
   const noiseAvgMatch = trimmed.match(
     /^Average noise level \(([^)]+)\) exceeded threshold \(([^)]+)\)$/i
   );
   if (noiseAvgMatch) {
+    const val = localizeValueWithUnit(noiseAvgMatch[1], locale);
+    const thr = localizeValueWithUnit(noiseAvgMatch[2], locale);
     return withSuffix(
-      `Độ ồn trung bình (${noiseAvgMatch[1]}) vượt ngưỡng cho phép (${noiseAvgMatch[2]})`
+      locale === 'en'
+        ? `Average noise (${val}) exceeded threshold (${thr})`
+        : `Độ ồn trung bình (${val}) vượt ngưỡng (${thr})`
     );
   }
 
@@ -140,8 +193,12 @@ export function formatBottleneckReasonVi(
     /^Peak noise spike \(([^)]+)\) exceeded threshold \(([^)]+)\)$/i
   );
   if (noisePeakMatch) {
+    const val = localizeValueWithUnit(noisePeakMatch[1], locale);
+    const thr = localizeValueWithUnit(noisePeakMatch[2], locale);
     return withSuffix(
-      `Tiếng ồn đột biến (${noisePeakMatch[1]}) vượt ngưỡng cho phép (${noisePeakMatch[2]})`
+      locale === 'en'
+        ? `Peak noise (${val}) exceeded threshold (${thr})`
+        : `Độ ồn đỉnh (${val}) vượt ngưỡng (${thr})`
     );
   }
 
@@ -149,8 +206,12 @@ export function formatBottleneckReasonVi(
     /^PM2\.5 fine dust \(([^)]+)\) exceeded threshold \(([^)]+)\)$/i
   );
   if (pmFineMatch) {
+    const val = localizeValueWithUnit(pmFineMatch[1], locale);
+    const thr = localizeValueWithUnit(pmFineMatch[2], locale);
     return withSuffix(
-      `Bụi mịn PM2.5 (${pmFineMatch[1]}) vượt ngưỡng an toàn (${pmFineMatch[2]})`
+      locale === 'en'
+        ? `PM2.5 (${val}) exceeded threshold (${thr})`
+        : `Bụi mịn PM2,5 (${val}) vượt ngưỡng (${thr})`
     );
   }
 
@@ -158,8 +219,12 @@ export function formatBottleneckReasonVi(
     /^PM2\.5 particulate level \(([^)]+)\) exceeded threshold \(([^)]+)\)$/i
   );
   if (pmParticulateMatch) {
+    const val = localizeValueWithUnit(pmParticulateMatch[1], locale);
+    const thr = localizeValueWithUnit(pmParticulateMatch[2], locale);
     return withSuffix(
-      `Nồng độ bụi mịn PM2.5 (${pmParticulateMatch[1]}) vượt ngưỡng cho phép (${pmParticulateMatch[2]})`
+      locale === 'en'
+        ? `PM2.5 (${val}) exceeded threshold (${thr})`
+        : `Bụi mịn PM2,5 (${val}) vượt ngưỡng (${thr})`
     );
   }
 
@@ -167,8 +232,12 @@ export function formatBottleneckReasonVi(
     /^Temperature \(([^)]+)\) out of optimal range \(([^)]+)\)$/i
   );
   if (tempRangeMatch) {
+    const val = localizeValueWithUnit(tempRangeMatch[1], locale);
+    const thr = localizeValueWithUnit(tempRangeMatch[2], locale);
     return withSuffix(
-      `Nhiệt độ (${tempRangeMatch[1]}) nằm ngoài ngưỡng tối ưu (${tempRangeMatch[2]})`
+      locale === 'en'
+        ? `Temperature (${val}) out of range (${thr})`
+        : `Nhiệt độ (${val}) ngoài ngưỡng (${thr})`
     );
   }
 
@@ -176,8 +245,12 @@ export function formatBottleneckReasonVi(
     /^Temperature \(([^)]+)\) exceeded threshold \(([^)]+)\)$/i
   );
   if (tempExceedMatch) {
+    const val = localizeValueWithUnit(tempExceedMatch[1], locale);
+    const thr = localizeValueWithUnit(tempExceedMatch[2], locale);
     return withSuffix(
-      `Nhiệt độ (${tempExceedMatch[1]}) vượt ngưỡng cho phép (${tempExceedMatch[2]})`
+      locale === 'en'
+        ? `Temperature (${val}) exceeded threshold (${thr})`
+        : `Nhiệt độ (${val}) vượt ngưỡng (${thr})`
     );
   }
 
@@ -185,8 +258,12 @@ export function formatBottleneckReasonVi(
     /^(?:Book storage )?humidity \(([^)]+)\) exceeded max threshold \(([^)]+)\)$/i
   );
   if (humidityHighMatch) {
+    const val = localizeValueWithUnit(humidityHighMatch[1], locale);
+    const thr = localizeValueWithUnit(humidityHighMatch[2], locale);
     return withSuffix(
-      `Độ ẩm kho sách (${humidityHighMatch[1]}) vượt ngưỡng tối đa (${humidityHighMatch[2]})`
+      locale === 'en'
+        ? `Storage humidity (${val}) exceeded max threshold (${thr})`
+        : `Độ ẩm kho sách (${val}) vượt ngưỡng (${thr})`
     );
   }
 
@@ -194,8 +271,12 @@ export function formatBottleneckReasonVi(
     /^(?:Book storage )?humidity \(([^)]+)\) dropped below min threshold \(([^)]+)\)$/i
   );
   if (humidityLowMatch) {
+    const val = localizeValueWithUnit(humidityLowMatch[1], locale);
+    const thr = localizeValueWithUnit(humidityLowMatch[2], locale);
     return withSuffix(
-      `Độ ẩm kho sách (${humidityLowMatch[1]}) xuống dưới ngưỡng tối thiểu (${humidityLowMatch[2]})`
+      locale === 'en'
+        ? `Storage humidity (${val}) dropped below min threshold (${thr})`
+        : `Độ ẩm kho sách (${val}) dưới ngưỡng (${thr})`
     );
   }
 
@@ -203,13 +284,27 @@ export function formatBottleneckReasonVi(
     /^Device is offline:\s*hardwareId=(.+)$/i
   );
   if (offlineMatch) {
+    const hw = offlineMatch[1].trim();
     return withSuffix(
-      `Thiết bị mất kết nối (mã phần cứng: ${offlineMatch[1].trim()})`
+      locale === 'en'
+        ? `Device offline (${hw})`
+        : `Thiết bị mất kết nối (${hw})`
     );
   }
 
   if (/^Sub-optimal comfort index$/i.test(trimmed)) {
-    return withSuffix('Chỉ số tiện nghi tổng hợp dưới mức tối ưu');
+    return withSuffix(
+      locale === 'en'
+        ? 'Comfort score below optimal threshold'
+        : 'Chỉ số tiện nghi dưới mức đạt chuẩn'
+    );
   }
-  return rawTrimmed;
+
+  return localizeValueWithUnit(rawTrimmed, locale);
+}
+
+export function formatBottleneckReasonVi(
+  reason: string | null | undefined
+): string {
+  return formatBottleneckReason(reason);
 }

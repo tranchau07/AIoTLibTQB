@@ -5,10 +5,6 @@ import com.example.AIoTLibTQB.document.Point2D;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Tọa độ chuẩn hóa của các cột chịu lực BTCT (0.60m × 0.60m) theo mã phòng chuẩn TQB,
- * đồng bộ 100% với TQB_ROOM_PRESETS trên Frontend.
- */
 public final class TqbPresetColumnsRegistry {
 
     private static final List<Point2D> NORTH_HALL_COLUMNS = List.of(

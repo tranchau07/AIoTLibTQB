@@ -1,20 +1,29 @@
 'use client';
 
 import React, { useState } from 'react';
+import { UserPlus } from 'lucide-react';
 import {
-  Users,
-  UserPlus,
-  Pencil,
-  Trash2,
-  Shield,
-  MapPin,
-  Mail,
-  Phone,
-  Key,
-  Lock,
-  Unlock,
-  AlertCircle,
-} from 'lucide-react';
+  Button,
+  EmptyState,
+  ErrorBanner,
+  FormField,
+  Input,
+  ModalDialog,
+  PageHeader,
+  PaginationBar,
+  RowActionMenu,
+  Skeleton,
+  StatusIndicator,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeaderCell,
+  TableRow,
+  TableScroll,
+  TableSurface,
+  useToast,
+} from '@/components/ui/primitives';
 import { useAuthStore } from '@/features/auth/store';
 import {
   useCreateUserMutation,
@@ -24,24 +33,10 @@ import {
   useUpdateUserMutation,
   useUsersQuery,
 } from '@/features/iam/queries';
+import { useI18n } from '@/i18n';
+import { MISSING_METRIC_PLACEHOLDER } from '@/lib/format/metrics';
 import { ApiError } from '@/lib/http/error-mapper';
-import { ERROR_MESSAGES_VI } from '@/messages/vi';
-import {
-  EmptyState,
-  ErrorBanner,
-  ModalDialog,
-  PaginationBar,
-  Skeleton,
-  useToast,
-} from '@/components/ui/primitives';
 import type { UserResponse } from '@/types/api';
-
-const PRESET_ZONES = [
-  { id: 'ZONE_A', label: 'ZONE_A · Phòng đọc chính & Cánh Tây' },
-  { id: 'ZONE_B', label: 'ZONE_B · Thảo luận nhóm & Cánh Đông' },
-  { id: 'ZONE_C', label: 'ZONE_C · Kho lưu trữ & Phòng truyền thống' },
-  { id: 'ZONE_HALL', label: 'ZONE_HALL · Sảnh trung tâm & Mượn trả' },
-] as const;
 
 function parseZonesInput(raw: string): string[] {
   return raw
@@ -64,6 +59,7 @@ function toggleZoneInText(raw: string, zoneId: string): string {
 
 export default function AdminUsersPage() {
   const capabilities = useAuthStore((s) => s.capabilities);
+  const { t } = useI18n();
   const { pushToast } = useToast();
 
   const [page, setPage] = useState(0);
@@ -77,7 +73,6 @@ export default function AdminUsersPage() {
   const toggleStatusMutation = useToggleUserStatusMutation();
   const deleteUserMutation = useDeleteUserMutation();
 
-  // Create modal state
   const [createOpen, setCreateOpen] = useState(false);
   const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -87,7 +82,6 @@ export default function AdminUsersPage() {
   const [newZonesText, setNewZonesText] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
 
-  // Edit modal state
   const [editingUser, setEditingUser] = useState<UserResponse | null>(null);
   const [editPassword, setEditPassword] = useState('');
   const [editEmail, setEditEmail] = useState('');
@@ -96,13 +90,12 @@ export default function AdminUsersPage() {
   const [editZonesText, setEditZonesText] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
 
-  // Delete confirm modal state
   const [deletingUser, setDeletingUser] = useState<UserResponse | null>(null);
 
   if (!capabilities.canManageUsers) {
     return (
-      <div className="page max-w-5xl">
-        <ErrorBanner message={ERROR_MESSAGES_VI[1007]} />
+      <div className="page">
+        <ErrorBanner message={t.errors[1007]} />
       </div>
     );
   }
@@ -131,11 +124,11 @@ export default function AdminUsersPage() {
 
     const trimmedUsername = newUsername.trim();
     if (trimmedUsername.length < 6) {
-      setCreateError(ERROR_MESSAGES_VI[1002]);
+      setCreateError(t.errors[1002]);
       return;
     }
     if (newPassword.length < 8) {
-      setCreateError(ERROR_MESSAGES_VI[1003]);
+      setCreateError(t.errors[1003]);
       return;
     }
 
@@ -152,15 +145,13 @@ export default function AdminUsersPage() {
         onSuccess: (created) => {
           setCreateOpen(false);
           pushToast({
-            title: 'Đã tạo tài khoản',
-            message: `Tài khoản "${created.username}" đã được khởi tạo.`,
+            title: t.users.createdToast,
+            message: created.username,
             variant: 'success',
           });
         },
         onError: (err) => {
-          setCreateError(
-            err instanceof ApiError ? err.message : ERROR_MESSAGES_VI[9999]
-          );
+          setCreateError(err instanceof ApiError ? err.message : t.errors[9999]);
         },
       }
     );
@@ -182,7 +173,7 @@ export default function AdminUsersPage() {
     setEditError(null);
 
     if (editPassword && editPassword.length < 8) {
-      setEditError(ERROR_MESSAGES_VI[1003]);
+      setEditError(t.errors[1003]);
       return;
     }
 
@@ -201,15 +192,13 @@ export default function AdminUsersPage() {
         onSuccess: (updated) => {
           setEditingUser(null);
           pushToast({
-            title: 'Cập nhật thành công',
-            message: `Đã lưu thông tin người dùng "${updated.username}".`,
+            title: t.users.updatedToast,
+            message: updated.username,
             variant: 'success',
           });
         },
         onError: (err) => {
-          setEditError(
-            err instanceof ApiError ? err.message : ERROR_MESSAGES_VI[9999]
-          );
+          setEditError(err instanceof ApiError ? err.message : t.errors[9999]);
         },
       }
     );
@@ -221,18 +210,17 @@ export default function AdminUsersPage() {
       {
         onSuccess: (updated) => {
           pushToast({
-            title: updated.active ? 'Đã mở khóa tài khoản' : 'Đã khóa tài khoản',
-            message: `Tài khoản "${updated.username}" hiện ${
-              updated.active ? 'đang hoạt động' : 'bị vô hiệu hóa'
-            }.`,
+            title: updated.active
+              ? t.users.unlockedToast
+              : t.users.lockedToast,
+            message: updated.username,
             variant: updated.active ? 'success' : 'warning',
           });
         },
         onError: (err) => {
           pushToast({
-            title: 'Lỗi cập nhật trạng thái',
-            message:
-              err instanceof ApiError ? err.message : ERROR_MESSAGES_VI[9999],
+            title: t.alerts.actionFailedTitle,
+            message: err instanceof ApiError ? err.message : t.errors[9999],
             variant: 'danger',
           });
         },
@@ -247,16 +235,15 @@ export default function AdminUsersPage() {
       onSuccess: () => {
         setDeletingUser(null);
         pushToast({
-          title: 'Đã xóa tài khoản',
-          message: `Người dùng "${targetName}" đã được xóa khỏi hệ thống.`,
+          title: t.users.deletedToast,
+          message: targetName,
           variant: 'info',
         });
       },
       onError: (err) => {
         pushToast({
-          title: 'Không thể xóa người dùng',
-          message:
-            err instanceof ApiError ? err.message : ERROR_MESSAGES_VI[9999],
+          title: t.alerts.actionFailedTitle,
+          message: err instanceof ApiError ? err.message : t.errors[9999],
           variant: 'danger',
         });
       },
@@ -267,101 +254,95 @@ export default function AdminUsersPage() {
   const users = pageData?.content ?? [];
 
   return (
-    <div className="page space-y-6">
-      {/* Header */}
-      <div className="page-header flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-            <span>M13</span>
-            <span>·</span>
-            <span>Quản trị Định danh &amp; Phân vùng (Zone ABAC)</span>
-          </div>
-          <h1 className="page-title mt-1 flex items-center gap-2">
-            <Users className="h-5 w-5 text-brand-600" />
-            <span>Quản lý Người dùng &amp; Phân vùng</span>
-          </h1>
-        </div>
+    <div className="page">
 
-        <button
-          type="button"
-          onClick={handleOpenCreate}
-          className="btn-primary"
-        >
-          <UserPlus className="h-4 w-4" />
-          <span>Thêm người dùng</span>
-        </button>
-      </div>
+      <PageHeader
+        title={t.users.title}
+        actions={
+          <Button variant="primary" size="md" onClick={handleOpenCreate}>
+            <UserPlus size={16} strokeWidth={1.5} aria-hidden="true" />
+            <span>{t.users.addUser}</span>
+          </Button>
+        }
+      />
 
       {usersQuery.isLoading ? (
-        <div className="space-y-3">
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-16 w-full" />
-          <Skeleton className="h-16 w-full" />
+        <div className="space-y-3 rounded-surface border border-border-base bg-surface p-4">
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
         </div>
       ) : usersQuery.isError ? (
         <ErrorBanner
           message={
             usersQuery.error instanceof ApiError
               ? usersQuery.error.message
-              : ERROR_MESSAGES_VI[9999]
+              : t.errors[9999]
           }
           onRetry={() => void usersQuery.refetch()}
         />
       ) : users.length === 0 ? (
         <EmptyState
-          title="Chưa có người dùng nào"
-          description="Danh sách người dùng hiện đang trống. Hãy khởi tạo tài khoản đầu tiên."
-          actionLabel="Tạo người dùng mới"
+          title={t.users.emptyTitle}
+          description={t.users.emptyDesc}
+          actionLabel={t.users.addUser}
           onAction={handleOpenCreate}
         />
       ) : (
-        <div className="card overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th className="w-1/4">Tài khoản</th>
-                  <th className="w-1/5">Liên hệ</th>
-                  <th className="w-1/5">Vai trò (Roles)</th>
-                  <th className="w-1/6">Phân vùng (assignedZones)</th>
-                  <th className="w-24 text-center">Trạng thái</th>
-                  <th className="w-28 text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
+        <TableSurface>
+          <TableScroll>
+            <Table>
+              <TableHead>
+                <TableRow>
+                  <TableHeaderCell>{t.users.columns.account}</TableHeaderCell>
+                  <TableHeaderCell>{t.users.columns.contact}</TableHeaderCell>
+                  <TableHeaderCell>{t.users.columns.roles}</TableHeaderCell>
+                  <TableHeaderCell>{t.users.columns.zones}</TableHeaderCell>
+                  <TableHeaderCell>{t.users.columns.status}</TableHeaderCell>
+                  <TableHeaderCell align="right">
+                    {t.users.columns.actions}
+                  </TableHeaderCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
                 {users.map((u) => (
-                  <tr key={u.id}>
-                    <td>
-                      <div className="font-medium text-slate-900 dark:text-slate-100">
-                        {u.username}
-                      </div>
-                      <div className="font-mono text-2xs text-slate-400">
+                  <TableRow key={u.id}>
+                    <TableCell>
+                      <div className="font-medium text-ink">{u.username}</div>
+                      <div className="font-mono text-caption text-ink-muted">
                         {u.id}
                       </div>
-                    </td>
-                    <td className="text-xs text-slate-600 dark:text-slate-300">
-                      <div>{u.email || '—'}</div>
-                      <div className="text-2xs text-slate-400">{u.phone || '—'}</div>
-                    </td>
-                    <td>
-                      <div className="flex flex-wrap gap-1">
+                    </TableCell>
+
+                    <TableCell>
+                      <div className="text-body text-ink">
+                        {u.email || MISSING_METRIC_PLACEHOLDER}
+                      </div>
+                      <div className="text-caption text-ink-muted">
+                        {u.phone || MISSING_METRIC_PLACEHOLDER}
+                      </div>
+                    </TableCell>
+
+                    <TableCell>
+                      <div className="flex flex-wrap gap-1.5">
                         {(u.roles ?? []).map((r) => (
                           <span
                             key={r.name}
-                            className="badge-info font-mono text-2xs"
+                            className="rounded-badge border border-border-base bg-page px-2 py-0.5 font-mono text-caption text-ink"
                           >
                             {r.name}
                           </span>
                         ))}
                       </div>
-                    </td>
-                    <td>
-                      <div className="flex flex-wrap gap-1">
+                    </TableCell>
+
+                    <TableCell>
+                      <div className="flex flex-wrap gap-1.5">
                         {u.assignedZones && u.assignedZones.length > 0 ? (
                           u.assignedZones.map((zone) => (
                             <span
                               key={zone}
-                              className="badge-neutral font-mono text-2xs"
+                              className="rounded-badge border border-border-base bg-page px-2 py-0.5 font-mono text-caption text-ink"
                             >
                               {zone}
                             </span>
@@ -369,175 +350,148 @@ export default function AdminUsersPage() {
                         ) : isAdminRoleList(
                             (u.roles ?? []).map((r) => r.name)
                           ) ? (
-                          <span className="badge-info text-2xs">
-                            Toàn thư viện
+                          <span className="rounded-badge bg-primary-soft px-2 py-0.5 text-caption font-medium text-primary">
+                            {t.users.allLibrary}
                           </span>
                         ) : (
                           <span
                             data-testid={`user-empty-zones-warn-${u.username}`}
-                            className="badge-warning text-2xs"
-                            title="Cơ chế Fail-Closed (P0-1): Tài khoản không phải Admin mà để trống assignedZones sẽ không nhận/xử lý được bất kỳ cảnh báo nào."
+                            className="rounded-badge bg-status-warn-bg px-2 py-0.5 text-caption font-medium text-status-warn"
                           >
-                            Chưa gán Zone (0 cảnh báo)
+                            {t.users.unassignedZone}
                           </span>
                         )}
                       </div>
-                    </td>
-                    <td className="text-center">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleActive(u)}
-                        disabled={toggleStatusMutation.isPending}
-                        title={u.active ? 'Nhấn để khóa tài khoản' : 'Nhấn để mở khóa'}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-2xs font-medium transition-colors ${
-                          u.active
-                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                            : 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300'
-                        }`}
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            u.active ? 'bg-emerald-500' : 'bg-red-500'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span>{u.active ? 'Hoạt động' : 'Đã khóa'}</span>
-                      </button>
-                    </td>
-                    <td className="text-right">
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEdit(u)}
-                          className="btn-secondary btn-sm"
-                          title="Sửa thông tin"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                          <span>Sửa</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingUser(u)}
-                          className="btn-sm rounded-md border border-red-200 bg-white px-2 py-1 text-red-600 hover:bg-red-50 dark:border-red-900/60 dark:bg-slate-900 dark:text-red-400 dark:hover:bg-red-950/40"
-                          title="Xóa người dùng"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    </TableCell>
 
-          <div className="border-t border-border-subtle p-3">
-            <PaginationBar
-              page={pageData?.page ?? page}
-              totalPages={pageData?.totalPages ?? 1}
-              totalElements={pageData?.totalElements ?? users.length}
-              onPageChange={setPage}
-            />
-          </div>
-        </div>
+                    <TableCell nowrap>
+                      <StatusIndicator
+                        tone={u.active ? 'ok' : 'danger'}
+                        label={
+                          u.active
+                            ? t.status.account.active
+                            : t.status.account.locked
+                        }
+                      />
+                    </TableCell>
+
+                    <TableCell align="right" nowrap>
+                      <div className="inline-flex items-center justify-end gap-2">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => handleOpenEdit(u)}
+                        >
+                          {t.common.edit}
+                        </Button>
+                        <RowActionMenu
+                          testId={`users-menu-${u.id}`}
+                          items={[
+                            {
+                              key: 'edit',
+                              label: t.common.edit,
+                              onClick: () => handleOpenEdit(u),
+                            },
+                            {
+                              key: 'toggle-status',
+                              label: u.active
+                                ? t.users.lockAccount
+                                : t.users.unlockAccount,
+                              disabled: toggleStatusMutation.isPending,
+                              onClick: () => handleToggleActive(u),
+                            },
+                            {
+                              key: 'delete',
+                              label: t.common.delete,
+                              danger: true,
+                              onClick: () => setDeletingUser(u),
+                            },
+                          ]}
+                        />
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableScroll>
+
+          <PaginationBar
+            page={pageData?.page ?? page}
+            totalPages={pageData?.totalPages ?? 1}
+            totalElements={pageData?.totalElements ?? users.length}
+            onPageChange={setPage}
+          />
+        </TableSurface>
       )}
 
-      {/* Modal tạo mới User */}
       <ModalDialog
         open={createOpen}
-        title="Tạo tài khoản người dùng mới"
-        description="Thiết lập thông tin đăng nhập, vai trò RBAC và phân vùng quản lý."
+        title={t.users.createTitle}
         onClose={() => setCreateOpen(false)}
       >
-        <form onSubmit={handleCreateSubmit} className="space-y-3.5">
-          {createError && (
-            <div
-              role="alert"
-              className="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 p-2.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
-              <span>{createError}</span>
-            </div>
-          )}
+        <form onSubmit={handleCreateSubmit} className="space-y-4">
+          {createError && <ErrorBanner message={createError} />}
 
-          <div>
-            <label
-              htmlFor="create-username"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-            >
-              Tên đăng nhập (tối thiểu 6 ký tự) *
-            </label>
-            <input
+          <FormField
+            label={t.users.form.username}
+            htmlFor="create-username"
+            required
+          >
+            <Input
               id="create-username"
               type="text"
               value={newUsername}
               onChange={(e) => setNewUsername(e.target.value)}
-              placeholder="VD: nguyen_van_a"
-              className="input mt-1"
+              placeholder="nguyen_van_a"
             />
-          </div>
+          </FormField>
 
-          <div>
-            <label
-              htmlFor="create-password"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-            >
-              Mật khẩu khởi tạo (tối thiểu 8 ký tự) *
-            </label>
-            <input
+          <FormField
+            label={t.users.form.password}
+            htmlFor="create-password"
+            required
+          >
+            <Input
               id="create-password"
               type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="••••••••"
-              className="input mt-1"
             />
-          </div>
+          </FormField>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="create-email"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-              >
-                Email
-              </label>
-              <input
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <FormField label={t.users.form.email} htmlFor="create-email">
+              <Input
                 id="create-email"
                 type="email"
                 value={newEmail}
                 onChange={(e) => setNewEmail(e.target.value)}
                 placeholder="user@library.edu.vn"
-                className="input mt-1"
               />
-            </div>
-            <div>
-              <label
-                htmlFor="create-phone"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-              >
-                Số điện thoại
-              </label>
-              <input
+            </FormField>
+
+            <FormField label={t.users.form.phone} htmlFor="create-phone">
+              <Input
                 id="create-phone"
                 type="tel"
                 value={newPhone}
                 onChange={(e) => setNewPhone(e.target.value)}
                 placeholder="0912345678"
-                className="input mt-1"
               />
-            </div>
+            </FormField>
           </div>
 
-          <div>
-            <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Vai trò (Roles)
+          <div className="space-y-2">
+            <span className="block text-caption font-medium text-ink">
+              {t.users.form.roles}
             </span>
-            <div className="mt-1.5 flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2">
               {availableRoles.map((r) => (
                 <label
                   key={r.name}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-canvas-subtle px-2.5 py-1 text-xs hover:border-slate-300"
+                  className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-control border border-border-base bg-page px-2.5 text-caption text-ink hover:border-border-input"
                 >
                   <input
                     type="checkbox"
@@ -545,36 +499,36 @@ export default function AdminUsersPage() {
                     onChange={() =>
                       setNewRoles((prev) => toggleRoleInList(prev, r.name))
                     }
-                    className="checkbox"
+                    className="h-4 w-4 rounded-badge border-border-input accent-primary"
                   />
-                  <span className="font-mono text-2xs font-semibold text-slate-800 dark:text-slate-200">
-                    {r.name}
-                  </span>
+                  <span className="font-mono font-medium">{r.name}</span>
                 </label>
               ))}
             </div>
           </div>
 
-          <div>
-            <div className="flex items-center justify-between">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor="create-zones"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                className="block text-caption font-medium text-ink"
               >
-                Phân vùng quản lý (assignedZones, cách nhau bằng dấu phẩy)
+                {t.users.form.zones}
               </label>
               <button
                 type="button"
                 onClick={() =>
-                  setNewZonesText(PRESET_ZONES.map((z) => z.id).join(', '))
+                  setNewZonesText(
+                    t.users.presetZones.map((z) => z.id).join(', ')
+                  )
                 }
-                className="text-2xs font-medium text-brand-600 hover:underline"
+                className="text-caption font-medium text-primary hover:underline"
               >
-                Chọn tất cả Zone
+                {t.users.form.selectAllZones}
               </button>
             </div>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {PRESET_ZONES.map((z) => {
+            <div className="flex flex-wrap gap-1.5">
+              {t.users.presetZones.map((z) => {
                 const selected = parseZonesInput(newZonesText).includes(z.id);
                 return (
                   <button
@@ -584,10 +538,10 @@ export default function AdminUsersPage() {
                     onClick={() =>
                       setNewZonesText((prev) => toggleZoneInText(prev, z.id))
                     }
-                    className={`rounded-full border px-2.5 py-0.5 text-2xs font-medium transition-colors ${
+                    className={`h-8 rounded-control border px-2.5 text-caption font-medium transition-colors ${
                       selected
-                        ? 'border-brand-600 bg-brand-50 text-brand-700'
-                        : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                        ? 'border-primary bg-primary-soft text-primary'
+                        : 'border-border-input bg-surface text-ink-muted hover:bg-page hover:text-ink'
                     }`}
                   >
                     {z.label}
@@ -595,121 +549,94 @@ export default function AdminUsersPage() {
                 );
               })}
             </div>
-            <input
+            <Input
               id="create-zones"
               type="text"
-              placeholder="VD: ZONE_A, ZONE_B, ZONE_HALL"
+              placeholder="ZONE_A, ZONE_B"
               value={newZonesText}
               onChange={(e) => setNewZonesText(e.target.value)}
-              className="input mt-1.5 font-mono text-xs"
+              className="font-mono"
             />
             {newRoles.length > 0 &&
               !isAdminRoleList(newRoles) &&
               parseZonesInput(newZonesText).length === 0 && (
-                <p className="mt-1 text-2xs text-amber-700">
-                  Lưu ý: Tài khoản không phải ADMIN nếu để trống Zone sẽ không nhận hoặc xử lý được bất kỳ cảnh báo nào (Fail-Closed P0-1).
+                <p className="text-caption text-status-warn">
+                  {t.users.form.emptyZoneNote}
                 </p>
               )}
           </div>
 
-          <div className="flex justify-end gap-2 pt-3">
-            <button
-              type="button"
+          <div className="flex items-center justify-end gap-2 border-t border-border-base pt-4">
+            <Button
+              variant="secondary"
+              size="md"
               onClick={() => setCreateOpen(false)}
-              className="btn-secondary"
             >
-              Hủy
-            </button>
-            <button
+              {t.common.cancel}
+            </Button>
+            <Button
               type="submit"
+              variant="primary"
+              size="md"
               disabled={createUserMutation.isPending}
-              className="btn-primary"
             >
-              {createUserMutation.isPending ? 'Đang tạo...' : 'Tạo người dùng'}
-            </button>
+              {createUserMutation.isPending
+                ? t.users.creating
+                : t.users.createSubmit}
+            </Button>
           </div>
         </form>
       </ModalDialog>
 
-      {/* Modal cập nhật User */}
       <ModalDialog
         open={Boolean(editingUser)}
-        title={`Cập nhật người dùng: ${editingUser?.username ?? ''}`}
-        description="Điều chỉnh thông tin liên hệ, vai trò và phân vùng quản lý."
+        title={t.users.editTitle(editingUser?.username ?? '')}
         onClose={() => setEditingUser(null)}
       >
-        <form onSubmit={handleEditSubmit} className="space-y-3.5">
-          {editError && (
-            <div
-              role="alert"
-              className="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 p-2.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
-              <span>{editError}</span>
-            </div>
-          )}
+        <form onSubmit={handleEditSubmit} className="space-y-4">
+          {editError && <ErrorBanner message={editError} />}
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="edit-email"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-              >
-                Email
-              </label>
-              <input
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <FormField label={t.users.form.email} htmlFor="edit-email">
+              <Input
                 id="edit-email"
                 type="email"
                 value={editEmail}
                 onChange={(e) => setEditEmail(e.target.value)}
                 placeholder="user@library.edu.vn"
-                className="input mt-1"
               />
-            </div>
-            <div>
-              <label
-                htmlFor="edit-phone"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-              >
-                Số điện thoại
-              </label>
-              <input
+            </FormField>
+
+            <FormField label={t.users.form.phone} htmlFor="edit-phone">
+              <Input
                 id="edit-phone"
                 type="tel"
                 value={editPhone}
                 onChange={(e) => setEditPhone(e.target.value)}
                 placeholder="0912345678"
-                className="input mt-1"
               />
-            </div>
+            </FormField>
           </div>
 
-          <div>
-            <label
-              htmlFor="edit-password"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-            >
-              Đặt lại mật khẩu mới (để trống nếu giữ nguyên, tối thiểu 8 ký tự)
-            </label>
-            <input
+          <FormField label={t.users.form.newPassword} htmlFor="edit-password">
+            <Input
               id="edit-password"
               type="password"
               value={editPassword}
               onChange={(e) => setEditPassword(e.target.value)}
               placeholder="••••••••"
-              className="input mt-1"
             />
-          </div>
+          </FormField>
 
-          <div>
-            <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Vai trò (Roles)
+          <div className="space-y-2">
+            <span className="block text-caption font-medium text-ink">
+              {t.users.form.roles}
             </span>
-            <div className="mt-1.5 flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2">
               {availableRoles.map((r) => (
                 <label
                   key={r.name}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-canvas-subtle px-2.5 py-1 text-xs hover:border-slate-300"
+                  className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-control border border-border-base bg-page px-2.5 text-caption text-ink hover:border-border-input"
                 >
                   <input
                     type="checkbox"
@@ -717,36 +644,36 @@ export default function AdminUsersPage() {
                     onChange={() =>
                       setEditRoles((prev) => toggleRoleInList(prev, r.name))
                     }
-                    className="checkbox"
+                    className="h-4 w-4 rounded-badge border-border-input accent-primary"
                   />
-                  <span className="font-mono text-2xs font-semibold text-slate-800 dark:text-slate-200">
-                    {r.name}
-                  </span>
+                  <span className="font-mono font-medium">{r.name}</span>
                 </label>
               ))}
             </div>
           </div>
 
-          <div>
-            <div className="flex items-center justify-between">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor="edit-zones"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                className="block text-caption font-medium text-ink"
               >
-                Phân vùng quản lý (assignedZones, cách nhau bằng dấu phẩy)
+                {t.users.form.zones}
               </label>
               <button
                 type="button"
                 onClick={() =>
-                  setEditZonesText(PRESET_ZONES.map((z) => z.id).join(', '))
+                  setEditZonesText(
+                    t.users.presetZones.map((z) => z.id).join(', ')
+                  )
                 }
-                className="text-2xs font-medium text-brand-600 hover:underline"
+                className="text-caption font-medium text-primary hover:underline"
               >
-                Chọn tất cả Zone
+                {t.users.form.selectAllZones}
               </button>
             </div>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {PRESET_ZONES.map((z) => {
+            <div className="flex flex-wrap gap-1.5">
+              {t.users.presetZones.map((z) => {
                 const selected = parseZonesInput(editZonesText).includes(z.id);
                 return (
                   <button
@@ -756,10 +683,10 @@ export default function AdminUsersPage() {
                     onClick={() =>
                       setEditZonesText((prev) => toggleZoneInText(prev, z.id))
                     }
-                    className={`rounded-full border px-2.5 py-0.5 text-2xs font-medium transition-colors ${
+                    className={`h-8 rounded-control border px-2.5 text-caption font-medium transition-colors ${
                       selected
-                        ? 'border-brand-600 bg-brand-50 text-brand-700'
-                        : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                        ? 'border-primary bg-primary-soft text-primary'
+                        : 'border-border-input bg-surface text-ink-muted hover:bg-page hover:text-ink'
                     }`}
                   >
                     {z.label}
@@ -767,65 +694,71 @@ export default function AdminUsersPage() {
                 );
               })}
             </div>
-            <input
+            <Input
               id="edit-zones"
               type="text"
-              placeholder="VD: ZONE_A, ZONE_B, ZONE_HALL"
+              placeholder="ZONE_A, ZONE_B"
               value={editZonesText}
               onChange={(e) => setEditZonesText(e.target.value)}
-              className="input mt-1.5 font-mono text-xs"
+              className="font-mono"
             />
             {editRoles.length > 0 &&
               !isAdminRoleList(editRoles) &&
               parseZonesInput(editZonesText).length === 0 && (
-                <p className="mt-1 text-2xs text-amber-700">
-                  Lưu ý: Tài khoản không phải ADMIN nếu để trống Zone sẽ không nhận hoặc xử lý được bất kỳ cảnh báo nào (Fail-Closed P0-1).
+                <p className="text-caption text-status-warn">
+                  {t.users.form.emptyZoneNote}
                 </p>
               )}
           </div>
 
-          <div className="flex justify-end gap-2 pt-3">
-            <button
-              type="button"
+          <div className="flex items-center justify-end gap-2 border-t border-border-base pt-4">
+            <Button
+              variant="secondary"
+              size="md"
               onClick={() => setEditingUser(null)}
-              className="btn-secondary"
             >
-              Hủy
-            </button>
-            <button
+              {t.common.cancel}
+            </Button>
+            <Button
               type="submit"
+              variant="primary"
+              size="md"
               disabled={updateUserMutation.isPending}
-              className="btn-primary"
             >
-              {updateUserMutation.isPending ? 'Đang lưu...' : 'Lưu thay đổi'}
-            </button>
+              {updateUserMutation.isPending ? t.common.saving : t.common.save}
+            </Button>
           </div>
         </form>
       </ModalDialog>
 
-      {/* Hộp thoại xác nhận xóa (FE-SEC-06) */}
       <ModalDialog
         open={Boolean(deletingUser)}
-        title="Xác nhận xóa tài khoản người dùng"
-        description={`Bạn có chắc chắn muốn xóa vĩnh viễn tài khoản "${deletingUser?.username ?? ''}"? Thao tác này không thể hoàn tác.`}
+        title={t.users.deleteTitle(deletingUser?.username ?? '')}
+        description={t.users.deleteConfirm(deletingUser?.username ?? '')}
         onClose={() => setDeletingUser(null)}
       >
-        <div className="flex justify-end gap-2 pt-3">
-          <button
-            type="button"
-            onClick={() => setDeletingUser(null)}
-            className="btn-secondary"
-          >
-            Hủy bỏ
-          </button>
-          <button
-            type="button"
-            onClick={handleConfirmDelete}
-            disabled={deleteUserMutation.isPending}
-            className="btn-sm rounded-md bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-          >
-            {deleteUserMutation.isPending ? 'Đang xóa...' : 'Xác nhận xóa'}
-          </button>
+        <div className="space-y-4">
+          <p className="text-body text-ink-muted">{t.users.deleteWarning}</p>
+
+          <div className="flex items-center justify-end gap-2 border-t border-border-base pt-4">
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => setDeletingUser(null)}
+            >
+              {t.common.cancel}
+            </Button>
+            <Button
+              variant="dangerSolid"
+              size="md"
+              onClick={handleConfirmDelete}
+              disabled={deleteUserMutation.isPending}
+            >
+              {deleteUserMutation.isPending
+                ? t.common.deleting
+                : t.common.confirmDelete}
+            </Button>
+          </div>
         </div>
       </ModalDialog>
     </div>

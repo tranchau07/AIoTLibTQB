@@ -2,9 +2,6 @@ import { Client, IMessage, StompSubscription } from '@stomp/stompjs';
 import { ENV } from '@/config/env';
 import type { AlertResponse, TelemetryResponse } from '@/types/api';
 
-/**
- * Pure reducer functions for STOMP incoming messages (FE-RT-05, FE-RT-06).
- */
 export function mergeRealtimeTelemetry(
   current: TelemetryResponse | null | undefined,
   incoming: TelemetryResponse
@@ -88,9 +85,6 @@ export type ConnectionListener = (connected: boolean) => void;
 export type AlertListener = (alert: AlertResponse) => void;
 export type RoomTelemetryListener = (data: TelemetryResponse) => void;
 
-/**
- * Singleton STOMP Client manager (FE-RT-01, FE-RT-02, FE-RT-09).
- */
 class AiotStompManager {
   private client: Client | null = null;
   private connected = false;
@@ -168,7 +162,7 @@ class AiotStompManager {
         this.setConnected(false);
       },
       onStompError: (frame) => {
-        // FE-RT-09: Never log raw headers or tokens
+
         console.warn(
           '[STOMP] Broker error:',
           frame.headers['message'] || 'Unknown error'
@@ -299,7 +293,7 @@ class AiotStompManager {
         const parsed = JSON.parse(msg.body) as AlertResponse;
         this.alertListeners.forEach((cb) => cb(parsed));
       } catch {
-        // Ignore malformed frame
+
       }
     });
   }
@@ -318,7 +312,7 @@ class AiotStompManager {
         const listeners = this.roomListeners.get(roomId);
         listeners?.forEach((cb) => cb(parsed));
       } catch {
-        // Ignore malformed frame
+
       }
     });
     this.activeRoomSubs.set(roomId, sub);

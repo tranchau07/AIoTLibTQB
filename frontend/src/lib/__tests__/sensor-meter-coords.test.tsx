@@ -23,7 +23,6 @@ import {
 import { RoomSensorPositionPicker } from '@/features/devices/components/RoomSensorPositionPicker';
 import type { Point2D, RoomResponse } from '@/types/api';
 
-// T-shaped polygon similar to TQB 301 (wide top wing, narrow bottom stem)
 const T_SHAPED_POLYGON: Point2D[] = [
   { x: 0.3, y: 0.05 },
   { x: 0.7, y: 0.05 },
@@ -86,7 +85,6 @@ describe('Real-world sensor meter coordinate helpers (coords.ts)', () => {
     const defaultPos = getDefaultDevicePositionForRoom(MOCK_T_ROOM);
     expect(isPointInPolygon(defaultPos, T_SHAPED_POLYGON)).toBe(true);
 
-    // Fallback when room is null
     expect(getDefaultDevicePositionForRoom(null)).toEqual({ x: 0.5, y: 0.5 });
   });
 
@@ -155,7 +153,7 @@ describe('RoomSensorPositionPicker component', () => {
 
   it('shows out-of-polygon warning when sensor lands in recessed cutout of T-shaped room and centers on button click', () => {
     const handleChange = vi.fn();
-    // Point (0.33, 0.40) is inside the bounding box [0.3..0.7, 0.05..0.45] but OUTSIDE the T-shape!
+
     render(
       <RoomSensorPositionPicker
         room={MOCK_T_ROOM}

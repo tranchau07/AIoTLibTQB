@@ -1,9 +1,5 @@
 import { URL } from 'url';
 
-/**
- * Validates that the targeted MQTT broker or backend is strictly local/loopback
- * unless the user explicitly passes --force-remote.
- */
 export function assertSafeTarget(urlStr, forceRemote = false, label = 'MQTT Broker') {
   if (forceRemote) {
     console.warn(`[SAFETY] [WARNING] --force-remote is active. Targeting external ${label}: ${urlStr}`);
@@ -18,7 +14,6 @@ export function assertSafeTarget(urlStr, forceRemote = false, label = 'MQTT Brok
     const trimmed = urlStr.trim();
     let normalized = trimmed;
 
-    // Normalize MQTT/TCP/TLS/WS/HTTP schemes to standard URL parsing (SIM-05)
     if (/^(tcps|ssl|tls):\/\//i.test(normalized)) {
       normalized = normalized.replace(/^(tcps|ssl|tls):\/\//i, 'mqtts://');
     } else if (/^tcp:\/\//i.test(normalized)) {

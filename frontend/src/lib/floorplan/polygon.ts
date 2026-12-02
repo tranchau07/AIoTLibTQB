@@ -40,9 +40,6 @@ function segmentsProperlyIntersect(
   );
 }
 
-/**
- * Computes signed area of a 2D polygon using the Shoelace formula.
- */
 export function computePolygonSignedArea(polygon: readonly Point2D[]): number {
   if (!polygon || polygon.length < 3) return 0;
   let area2 = 0;
@@ -54,10 +51,6 @@ export function computePolygonSignedArea(polygon: readonly Point2D[]): number {
   return area2 * 0.5;
 }
 
-/**
- * Validates that a boundary polygon has >= 3 vertices, coordinates in [0.0, 1.0],
- * non-zero area, no duplicate vertices, and no self-intersecting edges (FE-VIZ-08, FE-GEO-01).
- */
 export function validateBoundaryPolygon(polygon: readonly Point2D[]): {
   valid: boolean;
   reason?: string;
@@ -104,7 +97,7 @@ export function validateBoundaryPolygon(polygon: readonly Point2D[]): {
     const a1 = polygon[i];
     const a2 = polygon[(i + 1) % n];
     for (let j = i + 2; j < n; j++) {
-      // Skip adjacent edges sharing a vertex
+
       if (i === 0 && j === n - 1) continue;
       const b1 = polygon[j];
       const b2 = polygon[(j + 1) % n];
@@ -128,9 +121,6 @@ export function validateBoundaryPolygon(polygon: readonly Point2D[]): {
   return { valid: true };
 }
 
-/**
- * Ray-casting algorithm to verify whether a point (posX, posY) lies inside a polygon (FE-VIZ-08).
- */
 export function isPointInPolygon(
   point: Point2D,
   polygon: readonly Point2D[]
@@ -153,9 +143,6 @@ export function isPointInPolygon(
   return inside;
 }
 
-/**
- * Computes an interior visual label point for convex or concave (L/U-shaped) polygons (FE-GEO-02).
- */
 export function computeVisualPolygonCenter(
   polygon: readonly Point2D[]
 ): Point2D {
@@ -197,7 +184,6 @@ export function computeVisualPolygonCenter(
     return centroid;
   }
 
-  // Fallback for concave polygons (e.g. L/U shapes): search candidate interior chords
   let bestPoint: Point2D | null = null;
   let bestDist = Number.POSITIVE_INFINITY;
 

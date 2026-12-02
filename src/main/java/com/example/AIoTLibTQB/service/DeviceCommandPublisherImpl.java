@@ -63,7 +63,7 @@ public class DeviceCommandPublisherImpl implements DeviceCommandPublisher {
         if (normalizedState.equals(previous)) {
             return;
         }
-        // Không gửi lệnh NORMAL dư thừa nếu thiết bị vốn chưa từng bật đèn cảnh báo
+
         if (LED_NORMAL.equals(normalizedState) && previous == null) {
             return;
         }

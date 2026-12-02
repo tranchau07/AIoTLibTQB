@@ -195,7 +195,7 @@ class StompChannelInterceptorTest {
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         accessor.setLeaveMutable(true);
         accessor.setDestination("/topic/alerts");
-        // User with only VIEW_DEVICE_STATUS, without VIEW_ALERTS or admin roles
+
         accessor.setUser(new TestingAuthenticationToken("alice", "pass", "VIEW_DEVICE_STATUS"));
         Message<byte[]> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
 

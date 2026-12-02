@@ -30,10 +30,6 @@ class ComfortScoreServiceTest {
         comfortScoreService.roomTypeCache.invalidateAll();
     }
 
-    // =========================================================================
-    // 1. STUDY_ROOM (Phòng đọc sách & tự học)
-    // =========================================================================
-
     @Test
     @DisplayName("STUDY_ROOM - Môi trường đọc sách hoàn hảo -> 100.0 điểm Platinum")
     void studyRoom_idealEnvironment_returns100Platinum() {
@@ -57,7 +53,7 @@ class ComfortScoreServiceTest {
     @Test
     @DisplayName("STUDY_ROOM - Thảm họa tiếng ồn 85 dBA -> Liebig Gating kéo sập LCS xuống Poor")
     void studyRoom_noiseDisaster_activatesLiebigBottleneck() {
-        // Tiếng ồn 85 dBA (0 điểm), các chỉ số khác hoàn hảo 100 điểm
+
         var metrics = new TelemetrySanitizerService.SanitizedMetrics(
                 AcousticMetrics.builder().noiseAvg(85.0).build(),
                 AirQualityMetrics.builder().pm2_5(5.0).build(),
@@ -68,8 +64,7 @@ class ComfortScoreServiceTest {
 
         assertThat(score).isNotNull();
         assertThat(score.getAcousticScore()).isEqualTo(0.0);
-        // S_weighted = 0.35 * 0 + 0.30 * 100 + 0.20 * 100 + 0.15 * 100 = 65.0
-        // S_min = 0.0 -> LCS = 65.0 * [0.30 + 0.70 * 0] = 19.5
+
         assertThat(score.getOverall()).isEqualTo(19.5);
         assertThat(score.getGrade()).isEqualTo("Poor");
     }
@@ -77,7 +72,7 @@ class ComfortScoreServiceTest {
     @Test
     @DisplayName("STUDY_ROOM - Phạt xung âm tức thời (Peak Acoustic Penalty) khi Lpeak > 70 dBA")
     void studyRoom_peakAcousticPenalty_appliedCorrectly() {
-        // Lavg = 35.0 (100đ cơ sở), Lpeak = 85.0 (>70 -> phạt 15đ) -> 85đ
+
         var metrics = new TelemetrySanitizerService.SanitizedMetrics(
                 AcousticMetrics.builder().noiseAvg(35.0).noisePeak(85.0).build(),
                 null, null
@@ -91,14 +86,10 @@ class ComfortScoreServiceTest {
         assertThat(score.getGrade()).isEqualTo("Gold");
     }
 
-    // =========================================================================
-    // 2. BOOK_STORAGE (Kho lưu trữ & bảo quản sách)
-    // =========================================================================
-
     @Test
     @DisplayName("BOOK_STORAGE - Môi trường bảo tồn sách hoàn hảo -> 100.0 điểm Platinum")
     void bookStorage_idealConservation_returns100Platinum() {
-        // ISO 11799: 20°C, 50% RH, 50 Lux (tối), PM2.5 = 6.0, ồn 55 dBA (không ảnh hưởng sách)
+
         var metrics = new TelemetrySanitizerService.SanitizedMetrics(
                 AcousticMetrics.builder().noiseAvg(55.0).build(),
                 AirQualityMetrics.builder().pm2_5(6.0).build(),
@@ -117,9 +108,7 @@ class ComfortScoreServiceTest {
     @Test
     @DisplayName("BOOK_STORAGE - Ẩm cao 70% (nguy cơ nấm mốc) & Quá nhiệt 28°C -> Điểm nhiệt ẩm sụp đổ")
     void bookStorage_highHumidityAndTemp_severelyPenalized() {
-        // RH = 70% (>55% phạt 6đ/% -> 100 - 15*6 = 10đ)
-        // Temp = 28°C (>22°C phạt 12đ/°C -> 100 - 6*12 = 28đ)
-        // S_thermal = 0.5 * 28 + 0.5 * 10 = 19.0
+
         var metrics = new TelemetrySanitizerService.SanitizedMetrics(
                 null, null,
                 EnvironmentMetrics.builder().temperature(28.0).humidity(70.0).build()
@@ -148,10 +137,6 @@ class ComfortScoreServiceTest {
         assertThat(score.getOverall()).isEqualTo(0.0);
         assertThat(score.getGrade()).isEqualTo("Poor");
     }
-
-    // =========================================================================
-    // 3. CIRCULATION_HALL (Phòng / Sảnh mượn trả sách)
-    // =========================================================================
 
     @Test
     @DisplayName("CIRCULATION_HALL - Tiếng ồn quầy 65 dBA -> Vẫn đạt 80.0 điểm âm thanh (không bị coi là thảm họa)")
@@ -185,19 +170,14 @@ class ComfortScoreServiceTest {
         assertThat(score.getGrade()).isEqualTo("Platinum");
     }
 
-    // =========================================================================
-    // 4. Dynamic Re-weighting & Khuyết Thiếu Cảm Biến
-    // =========================================================================
-
     @Test
     @DisplayName("Dynamic Re-weighting - Khuyết cảm biến PM2.5 và Ánh sáng -> Tái phân bổ trọng số chuẩn xác")
     void dynamicReweighting_missingSensors_reweightsAccurately() {
-        // STUDY_ROOM base: w_Acoustic = 0.35, w_Thermal = 0.20 (Tổng = 0.55)
-        // Normalized: w'_A = 0.35/0.55 ≈ 0.6364, w'_T = 0.20/0.55 ≈ 0.3636
+
         var metrics = new TelemetrySanitizerService.SanitizedMetrics(
-                AcousticMetrics.builder().noiseAvg(30.0).build(), // 100đ
-                null, // Không có PM2.5
-                EnvironmentMetrics.builder().temperature(24.5).humidity(50.0).build() // 100đ
+                AcousticMetrics.builder().noiseAvg(30.0).build(),
+                null,
+                EnvironmentMetrics.builder().temperature(24.5).humidity(50.0).build()
         );
 
         ComfortScoreRecord score = comfortScoreService.calculate(metrics, RoomType.STUDY_ROOM);
@@ -226,29 +206,21 @@ class ComfortScoreServiceTest {
         assertThat(score).isNull();
     }
 
-    // =========================================================================
-    // 5. Cache & RoomType Resolution
-    // =========================================================================
-
     @Test
     @DisplayName("resolveRoomType() - Tra cứu từ CSDL và lưu cache RAM")
     void resolveRoomType_cachedCorrectly() {
         Room mockRoom = Room.builder().id("room-storage").type(RoomType.BOOK_STORAGE).build();
         when(roomRepository.findById("room-storage")).thenReturn(Optional.of(mockRoom));
 
-        // Lần 1: Gọi DB
         RoomType type1 = comfortScoreService.resolveRoomType("room-storage");
         assertThat(type1).isEqualTo(RoomType.BOOK_STORAGE);
 
-        // Lần 2: Hit Cache (DB không được gọi thêm lần nào)
         RoomType type2 = comfortScoreService.resolveRoomType("room-storage");
         assertThat(type2).isEqualTo(RoomType.BOOK_STORAGE);
         verify(roomRepository, times(1)).findById("room-storage");
 
-        // Invalidate cache
         comfortScoreService.invalidateRoomTypeCache("room-storage");
 
-        // Lần 3: Gọi lại DB sau khi invalidate
         RoomType type3 = comfortScoreService.resolveRoomType("room-storage");
         assertThat(type3).isEqualTo(RoomType.BOOK_STORAGE);
         verify(roomRepository, times(2)).findById("room-storage");

@@ -1,8 +1,3 @@
-// ============================================================================
-// AIoTLibTQB — Canonical Frontend API & Domain DTO Types
-// Synchronized with Backend v2.1 API contracts (docs/07-api-reference.md)
-// ============================================================================
-
 export interface ApiResponse<T> {
   code: number;
   message?: string;
@@ -17,10 +12,6 @@ export interface PageResponse<T> {
   totalPages: number;
   last: boolean;
 }
-
-// ----------------------------------------------------------------------------
-// 1. Authentication & Session
-// ----------------------------------------------------------------------------
 
 export interface AuthenticationRequest {
   username: string;
@@ -48,10 +39,6 @@ export interface IntrospectRequest {
 export interface IntrospectResponse {
   valid: boolean;
 }
-
-// ----------------------------------------------------------------------------
-// 2. Identity & Access Management (Users, Roles, Permissions)
-// ----------------------------------------------------------------------------
 
 export type RoleName =
   | 'ADMIN'
@@ -138,10 +125,6 @@ export interface PasswordChangeRequest {
   newPassword: string;
 }
 
-// ----------------------------------------------------------------------------
-// 3. Rooms & Spatial Polygons (Normalized [0.0, 1.0] Coordinates)
-// ----------------------------------------------------------------------------
-
 export type RoomType = 'STUDY_ROOM' | 'BOOK_STORAGE' | 'CIRCULATION_HALL';
 
 export interface Point2D {
@@ -199,6 +182,7 @@ export interface RoomCreationRequest {
   targetComfortScore?: number;
   type?: RoomType;
   boundaryPolygon?: Point2D[];
+  thresholds?: RoomThresholdConfig;
 }
 
 export interface RoomUpdateRequest {
@@ -244,10 +228,6 @@ export interface RoomFurnitureUpdateRequest {
   items: FurnitureItem[];
   changeNote?: string;
 }
-
-// ----------------------------------------------------------------------------
-// 4. IoT Devices & Auto-Discovery
-// ----------------------------------------------------------------------------
 
 export type ConnectionState = 'ONLINE' | 'OFFLINE';
 
@@ -319,10 +299,6 @@ export interface DiscoveredDeviceResponse {
   lastWifiRssi: number | null;
 }
 
-// ----------------------------------------------------------------------------
-// 5. Telemetry, Downsampling Buckets & Overview Summary
-// ----------------------------------------------------------------------------
-
 export type ComfortGrade = 'Platinum' | 'Gold' | 'Silver' | 'Bronze' | 'Poor';
 
 export interface TelemetryMetadata {
@@ -372,7 +348,7 @@ export interface TelemetryResponse {
 
 export interface RoomSummaryInfo {
   roomId: string;
-  roomName: string; // Equals roomId in RAM summary; join with rooms cache on UI
+  roomName: string;
   comfortScore: number | null;
   grade: ComfortGrade | null;
   temperature: number | null;
@@ -422,10 +398,6 @@ export interface TelemetryBucketResponse {
   interval: BucketInterval;
   dataPoints?: BucketDataPoint[];
 }
-
-// ----------------------------------------------------------------------------
-// 6. Alerts & Finite State Machine (FSM)
-// ----------------------------------------------------------------------------
 
 export type AlertType =
   | 'NOISE_EXCEEDED'

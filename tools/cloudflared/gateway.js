@@ -1,10 +1,3 @@
-/**
- * AIoTLibTQB Unified Local Gateway
- * Proxies HTTP and WebSockets from a single port (4000) to:
- * - Next.js Frontend (port 3000)
- * - Spring Boot Backend (port 8080)
- */
-
 const http = require('http');
 const net = require('net');
 
@@ -57,7 +50,6 @@ const server = http.createServer((req, res) => {
   req.pipe(proxyReq, { end: true });
 });
 
-// WebSocket Upgrade Proxying (STOMP /ws-aiot)
 server.on('upgrade', (req, clientSocket, head) => {
   const targetPort = isBackendRoute(req.url) ? BACKEND_PORT : FRONTEND_PORT;
 

@@ -1,99 +1,79 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import type { BucketDataPoint, BucketInterval } from '@/types/api';
-import { formatNumber, MISSING_METRIC_PLACEHOLDER } from '@/lib/format/metrics';
-import { formatVietnamDateTime } from '@/lib/format/datetime';
 import { EmptyState } from '@/components/ui/primitives';
+import { useI18n } from '@/i18n';
+import { formatDateTime } from '@/lib/format/datetime';
+import { formatNumber } from '@/lib/format/metrics';
+import type { BucketDataPoint, BucketInterval } from '@/types/api';
 
 export type ChartMetricKey =
   | 'comfortScore'
-  | 'noise'
-  | 'pm25'
   | 'temp'
   | 'humidity'
+  | 'noise'
+  | 'pm25'
   | 'lux';
 
 interface MetricConfig {
-  key: ChartMetricKey;
-  label: string;
-  unit: string;
-  decimals: number;
-  colorHex: string;
-  bandFill: string;
-  avgField: keyof BucketDataPoint;
-  minField: keyof BucketDataPoint;
-  maxField: keyof BucketDataPoint;
+  readonly key: ChartMetricKey;
+  readonly unit: string;
+  readonly decimals: number;
+  readonly avgField: keyof BucketDataPoint;
+  readonly minField: keyof BucketDataPoint;
+  readonly maxField: keyof BucketDataPoint;
 }
 
-export const CHART_METRICS: Record<ChartMetricKey, MetricConfig> = {
-  comfortScore: {
+const CHART_METRICS: readonly MetricConfig[] = [
+  {
     key: 'comfortScore',
-    label: 'Điểm tiện nghi',
-    unit: 'điểm',
+    unit: 'pt',
     decimals: 0,
-    colorHex: '#4F46E5', // brand-600
-    bandFill: 'rgba(79, 70, 229, 0.10)',
     avgField: 'comfortScoreAvg',
     minField: 'comfortScoreMin',
     maxField: 'comfortScoreMax',
   },
-  noise: {
-    key: 'noise',
-    label: 'Độ ồn',
-    unit: 'dBA',
-    decimals: 1,
-    colorHex: '#E11D48', // rose-600
-    bandFill: 'rgba(225, 29, 72, 0.10)',
-    avgField: 'noiseAvg',
-    minField: 'noiseMin',
-    maxField: 'noiseMax',
-  },
-  pm25: {
-    key: 'pm25',
-    label: 'Bụi mịn PM2.5',
-    unit: 'µg/m³',
-    decimals: 1,
-    colorHex: '#D97706', // amber-600
-    bandFill: 'rgba(217, 119, 6, 0.10)',
-    avgField: 'pm25Avg',
-    minField: 'pm25Min',
-    maxField: 'pm25Max',
-  },
-  temp: {
+  {
     key: 'temp',
-    label: 'Nhiệt độ',
     unit: '°C',
     decimals: 1,
-    colorHex: '#0284C7', // sky-600
-    bandFill: 'rgba(2, 132, 199, 0.10)',
     avgField: 'tempAvg',
     minField: 'tempMin',
     maxField: 'tempMax',
   },
-  humidity: {
+  {
     key: 'humidity',
-    label: 'Độ ẩm',
     unit: '%RH',
     decimals: 0,
-    colorHex: '#7C3AED', // violet-600
-    bandFill: 'rgba(124, 58, 237, 0.10)',
     avgField: 'humidityAvg',
     minField: 'humidityMin',
     maxField: 'humidityMax',
   },
-  lux: {
+  {
+    key: 'noise',
+    unit: 'dBA',
+    decimals: 1,
+    avgField: 'noiseAvg',
+    minField: 'noiseMin',
+    maxField: 'noiseMax',
+  },
+  {
+    key: 'pm25',
+    unit: 'µg/m³',
+    decimals: 1,
+    avgField: 'pm25Avg',
+    minField: 'pm25Min',
+    maxField: 'pm25Max',
+  },
+  {
     key: 'lux',
-    label: 'Ánh sáng',
-    unit: 'lux',
+    unit: 'lx',
     decimals: 0,
-    colorHex: '#CA8A04', // yellow-600
-    bandFill: 'rgba(202, 138, 4, 0.10)',
     avgField: 'luxAvg',
     minField: 'luxMin',
     maxField: 'luxMax',
   },
-};
+];
 
 export interface MinMaxAvgChartProps {
   dataPoints?: BucketDataPoint[];
@@ -101,479 +81,338 @@ export interface MinMaxAvgChartProps {
   defaultMetric?: ChartMetricKey;
 }
 
-function isFiniteNumber(v: unknown): v is number {
-  return typeof v === 'number' && !Number.isNaN(v) && Number.isFinite(v);
+function toNumericValue(val: unknown): number | null {
+  return typeof val === 'number' && Number.isFinite(val) ? val : null;
 }
 
-/**
- * Interactive SVG Min-Max Shaded Band + Avg Line Chart (FE-VIZ-01, FE-API-06, D16).
- */
+const SVG_WIDTH = 720;
+const SVG_HEIGHT = 270;
+const PAD_LEFT = 52;
+const PAD_RIGHT = 18;
+const PAD_TOP = 18;
+const PAD_BOTTOM = 36;
+const PLOT_W = SVG_WIDTH - PAD_LEFT - PAD_RIGHT;
+const PLOT_H = SVG_HEIGHT - PAD_TOP - PAD_BOTTOM;
+
 export function MinMaxAvgChart({
   dataPoints = [],
   interval,
   defaultMetric = 'comfortScore',
 }: MinMaxAvgChartProps) {
+  const { t, locale } = useI18n();
   const [selectedMetric, setSelectedMetric] =
     useState<ChartMetricKey>(defaultMetric);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
-  const metricCfg = CHART_METRICS[selectedMetric];
+  const metricCfg =
+    CHART_METRICS.find((m) => m.key === selectedMetric) ?? CHART_METRICS[0];
 
-  const sortedPoints = useMemo(() => {
-    return [...dataPoints].sort(
-      (a, b) =>
-        new Date(a.bucketTime).getTime() - new Date(b.bucketTime).getTime()
-    );
-  }, [dataPoints]);
-
-  const width = 860;
-  const height = 280;
-  const padLeft = 48;
-  const padRight = 20;
-  const padTop = 20;
-  const padBottom = 36;
-  const plotWidth = width - padLeft - padRight;
-  const plotHeight = height - padTop - padBottom;
-
-  const { yMin, yMax, segments, xCoords, hasValidData } = useMemo(() => {
-    const rawValues: number[] = [];
-
-    for (const pt of sortedPoints) {
-      const avg = pt[metricCfg.avgField];
-      const min = pt[metricCfg.minField];
-      const max = pt[metricCfg.maxField];
-      if (isFiniteNumber(avg)) rawValues.push(avg);
-      if (isFiniteNumber(min)) rawValues.push(min);
-      if (isFiniteNumber(max)) rawValues.push(max);
+  const metricLabel = (key: ChartMetricKey): string => {
+    switch (key) {
+      case 'comfortScore':
+        return t.roomDetail.summaryComfort;
+      case 'temp':
+        return t.chart.temperature;
+      case 'humidity':
+        return t.chart.humidity;
+      case 'noise':
+        return t.chart.noise;
+      case 'pm25':
+        return t.chart.pm25;
+      case 'lux':
+        return t.chart.lux;
     }
+  };
 
-    if (rawValues.length === 0 || sortedPoints.length === 0) {
+  const series = useMemo(() => {
+    return dataPoints
+      .map((pt, idx) => {
+        const avg = toNumericValue(pt[metricCfg.avgField]);
+        const min = toNumericValue(pt[metricCfg.minField]) ?? avg;
+        const max = toNumericValue(pt[metricCfg.maxField]) ?? avg;
+        return {
+          idx,
+          bucketTime: pt.bucketTime,
+          sampleCount: pt.sampleCount ?? 0,
+          avg,
+          min,
+          max,
+        };
+      })
+      .filter((pt) => pt.avg !== null && pt.min !== null && pt.max !== null);
+  }, [dataPoints, metricCfg]);
+
+  const { yMin, yMax, yTicks } = useMemo(() => {
+    if (series.length === 0) {
+      return { yMin: 0, yMax: 100, yTicks: [0, 25, 50, 75, 100] };
+    }
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const p of series) {
+      lo = Math.min(lo, p.min!);
+      hi = Math.max(hi, p.max!);
+    }
+    if (lo === hi) {
+      lo = Math.max(0, lo - 5);
+      hi = hi + 5;
+    }
+    const span = hi - lo;
+    const pad = span * 0.12;
+    const minBound = selectedMetric === 'comfortScore' ? Math.max(0, lo - pad) : lo - pad;
+    const maxBound = selectedMetric === 'comfortScore' ? Math.min(100, hi + pad) : hi + pad;
+    const ticks: number[] = [];
+    for (let i = 0; i <= 4; i++) {
+      ticks.push(minBound + ((maxBound - minBound) * i) / 4);
+    }
+    return { yMin: minBound, yMax: maxBound, yTicks: ticks };
+  }, [series, selectedMetric]);
+
+  const mapX = (i: number, count: number): number => {
+    if (count <= 1) return PAD_LEFT + PLOT_W / 2;
+    return PAD_LEFT + (i / (count - 1)) * PLOT_W;
+  };
+
+  const mapY = (val: number): number => {
+    const ratio = yMax === yMin ? 0.5 : (val - yMin) / (yMax - yMin);
+    return PAD_TOP + PLOT_H - ratio * PLOT_H;
+  };
+
+  const { bandPath, avgLinePath } = useMemo(() => {
+    if (series.length === 0) {
+      return { bandPath: '', avgLinePath: '' };
+    }
+    if (series.length === 1) {
+      const x = mapX(0, 1);
+      const yAvg = mapY(series[0].avg!);
       return {
-        yMin: 0,
-        yMax: 100,
-        segments: [] as Array<{
-          indices: number[];
-          avgPath: string;
-          bandPath: string;
-          points: Array<{
-            idx: number;
-            x: number;
-            yAvg: number;
-            yMin: number;
-            yMax: number;
-          }>;
-        }>,
-        xCoords: [] as number[],
-        hasValidData: false,
+        bandPath: '',
+        avgLinePath: `M ${x - 8} ${yAvg} L ${x + 8} ${yAvg}`,
       };
     }
 
-    let computedMin = Math.min(...rawValues);
-    let computedMax = Math.max(...rawValues);
+    const upper = series.map((p, i) => `${mapX(i, series.length)} ${mapY(p.max!)}`);
+    const lower = [...series]
+      .reverse()
+      .map((p, i) => `${mapX(series.length - 1 - i, series.length)} ${mapY(p.min!)}`);
+    const area = `M ${upper.join(' L ')} L ${lower.join(' L ')} Z`;
+    const avg = series
+      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${mapX(i, series.length)} ${mapY(p.avg!)}`)
+      .join(' ');
+    return { bandPath: area, avgLinePath: avg };
+  }, [series, yMin, yMax]);
 
-    if (selectedMetric === 'comfortScore') {
-      computedMin = Math.max(0, Math.floor(computedMin - 5));
-      computedMax = Math.min(100, Math.ceil(computedMax + 5));
-    } else {
-      const span = Math.max(1, computedMax - computedMin);
-      computedMin = Math.floor(computedMin - span * 0.1);
-      computedMax = Math.ceil(computedMax + span * 0.1);
+  const activePoint =
+    hoverIndex !== null && series[hoverIndex]
+      ? series[hoverIndex]
+      : series.length > 0
+        ? series[series.length - 1]
+        : null;
+
+  const xAxisIndices = useMemo(() => {
+    if (series.length <= 1) return series.map((_, i) => i);
+    const step = Math.max(1, Math.floor((series.length - 1) / 4));
+    const indices: number[] = [0];
+    for (let i = step; i < series.length - 1; i += step) {
+      indices.push(i);
     }
-
-    if (computedMax <= computedMin) {
-      computedMax = computedMin + 10;
+    if (indices[indices.length - 1] !== series.length - 1) {
+      indices.push(series.length - 1);
     }
-
-    const n = sortedPoints.length;
-    const timestamps = sortedPoints.map((pt) => Date.parse(pt.bucketTime));
-    const tMin = timestamps[0] ?? 0;
-    const tMax = timestamps[n - 1] ?? 0;
-    const hasValidTimeSpan =
-      n > 1 &&
-      Number.isFinite(tMin) &&
-      Number.isFinite(tMax) &&
-      tMax > tMin;
-
-    const xs = sortedPoints.map((_, i) => {
-      if (n === 1) return padLeft + plotWidth / 2;
-      if (hasValidTimeSpan && Number.isFinite(timestamps[i])) {
-        return padLeft + ((timestamps[i] - tMin) / (tMax - tMin)) * plotWidth;
-      }
-      return padLeft + (i / (n - 1)) * plotWidth;
-    });
-
-    // Compute median step to detect missing-bucket time gaps (FE-GEO-03)
-    const stepDeltas: number[] = [];
-    for (let i = 1; i < n; i++) {
-      const dt = timestamps[i] - timestamps[i - 1];
-      if (Number.isFinite(dt) && dt > 0) {
-        stepDeltas.push(dt);
-      }
-    }
-    stepDeltas.sort((a, b) => a - b);
-    const medianStepMs =
-      stepDeltas.length > 0
-        ? stepDeltas[Math.floor(stepDeltas.length / 2)]
-        : Number.POSITIVE_INFINITY;
-    const gapThresholdMs = medianStepMs * 2.5;
-
-    const toY = (val: number) =>
-      padTop +
-      plotHeight -
-      ((val - computedMin) / (computedMax - computedMin)) * plotHeight;
-
-    const builtSegments: Array<{
-      indices: number[];
-      avgPath: string;
-      bandPath: string;
-      points: Array<{
-        idx: number;
-        x: number;
-        yAvg: number;
-        yMin: number;
-        yMax: number;
-      }>;
-    }> = [];
-
-    let currentGroup: Array<{
-      idx: number;
-      x: number;
-      yAvg: number;
-      yMin: number;
-      yMax: number;
-    }> = [];
-
-    const flushGroup = () => {
-      if (currentGroup.length === 0) return;
-      const avgPath = currentGroup
-        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.yAvg.toFixed(1)}`)
-        .join(' ');
-
-      const topEdge = currentGroup
-        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.yMax.toFixed(1)}`)
-        .join(' ');
-      const bottomEdge = [...currentGroup]
-        .reverse()
-        .map((p) => `L ${p.x.toFixed(1)} ${p.yMin.toFixed(1)}`)
-        .join(' ');
-      const bandPath = `${topEdge} ${bottomEdge} Z`;
-
-      builtSegments.push({
-        indices: currentGroup.map((p) => p.idx),
-        avgPath,
-        bandPath,
-        points: currentGroup,
-      });
-      currentGroup = [];
-    };
-
-    sortedPoints.forEach((pt, idx) => {
-      const avgVal = pt[metricCfg.avgField];
-      if (!isFiniteNumber(avgVal)) {
-        flushGroup();
-        return;
-      }
-      if (
-        idx > 0 &&
-        currentGroup.length > 0 &&
-        Number.isFinite(timestamps[idx]) &&
-        Number.isFinite(timestamps[idx - 1]) &&
-        timestamps[idx] - timestamps[idx - 1] > gapThresholdMs
-      ) {
-        flushGroup();
-      }
-      const minVal = isFiniteNumber(pt[metricCfg.minField])
-        ? (pt[metricCfg.minField] as number)
-        : avgVal;
-      const maxVal = isFiniteNumber(pt[metricCfg.maxField])
-        ? (pt[metricCfg.maxField] as number)
-        : avgVal;
-
-      currentGroup.push({
-        idx,
-        x: xs[idx],
-        yAvg: toY(avgVal),
-        yMin: toY(Math.min(minVal, avgVal)),
-        yMax: toY(Math.max(maxVal, avgVal)),
-      });
-    });
-    flushGroup();
-
-    return {
-      yMin: computedMin,
-      yMax: computedMax,
-      segments: builtSegments,
-      xCoords: xs,
-      hasValidData: builtSegments.length > 0,
-    };
-  }, [sortedPoints, metricCfg, selectedMetric, plotWidth, plotHeight]);
-
-  const yTicks = useMemo(() => {
-    const steps = 4;
-    return Array.from({ length: steps + 1 }, (_, i) => {
-      const val = yMin + ((yMax - yMin) * i) / steps;
-      const y =
-        padTop + plotHeight - ((val - yMin) / (yMax - yMin)) * plotHeight;
-      return { val, y };
-    });
-  }, [yMin, yMax, plotHeight]);
-
-  const hoveredPoint =
-    hoverIndex !== null && sortedPoints[hoverIndex]
-      ? sortedPoints[hoverIndex]
-      : null;
+    return indices;
+  }, [series]);
 
   return (
-    <div className="space-y-3.5">
-      {/* Metric Selector Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="segmented" role="tablist" aria-label="Chọn chỉ số biểu đồ">
-          {(Object.keys(CHART_METRICS) as ChartMetricKey[]).map((key) => {
-            const cfg = CHART_METRICS[key];
-            const active = selectedMetric === key;
+    <div className="space-y-3" data-testid="minmaxavg-chart">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist">
+          {CHART_METRICS.map((m) => {
+            const active = m.key === selectedMetric;
             return (
               <button
-                key={key}
+                key={m.key}
                 type="button"
                 role="tab"
                 aria-selected={active}
                 onClick={() => {
-                  setSelectedMetric(key);
+                  setSelectedMetric(m.key);
                   setHoverIndex(null);
                 }}
-                className={`segmented-item ${active ? 'segmented-item-active' : ''}`}
+                className={`h-8 rounded-control border px-2.5 text-caption font-medium transition-colors ${
+                  active
+                    ? 'border-primary bg-primary text-white'
+                    : 'border-border-base bg-surface text-ink-muted hover:text-ink'
+                }`}
               >
-                <span>{cfg.label}</span>
+                {metricLabel(m.key)}
               </button>
             );
           })}
         </div>
 
-        <div className="flex items-center gap-4 text-xs text-slate-500">
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              className="inline-block h-2.5 w-4 rounded-xs border"
-              style={{
-                backgroundColor: metricCfg.bandFill,
-                borderColor: metricCfg.colorHex,
-              }}
-            />
-            Dải Min – Max
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              className="inline-block h-0.5 w-4"
-              style={{ backgroundColor: metricCfg.colorHex }}
-            />
-            Trung bình (Avg) · Độ mịn {interval}
-          </span>
-        </div>
+        {activePoint && (
+          <div className="flex flex-wrap items-center gap-3 text-caption text-ink-muted tabular-nums">
+            <span className="font-medium text-ink">
+              {formatDateTime(activePoint.bucketTime, locale)}
+            </span>
+            <span>
+              {t.chart.minLabel}:{' '}
+              <strong className="font-semibold text-ink">
+                {formatNumber(activePoint.min, metricCfg.decimals, undefined, locale)}
+              </strong>
+            </span>
+            <span>
+              {t.chart.avgLabel}:{' '}
+              <strong className="font-semibold text-primary">
+                {formatNumber(activePoint.avg, metricCfg.decimals, metricCfg.unit, locale)}
+              </strong>
+            </span>
+            <span>
+              {t.chart.maxLabel}:{' '}
+              <strong className="font-semibold text-ink">
+                {formatNumber(activePoint.max, metricCfg.decimals, undefined, locale)}
+              </strong>
+            </span>
+            <span>{t.chart.samplesCount(activePoint.sampleCount)}</span>
+          </div>
+        )}
       </div>
 
-      {!hasValidData ? (
-        <EmptyState
-          title="Chưa có dữ liệu chuỗi thời gian nén"
-          description="Không có mẫu đo hợp lệ trong khoảng thời gian đã chọn."
-        />
+      {series.length === 0 ? (
+        <EmptyState title={t.chart.emptyTitle} />
       ) : (
-        <div className="card p-3">
+        <div className="rounded-control border border-border-base bg-surface p-2">
           <svg
-            viewBox={`0 0 ${width} ${height}`}
-            className="h-64 w-full select-none"
+            viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+            className="h-[250px] w-full overflow-visible"
             role="img"
-            aria-label={`Biểu đồ dải Min-Max-Avg cho ${metricCfg.label}`}
+            aria-label={metricLabel(selectedMetric)}
             onMouseLeave={() => setHoverIndex(null)}
           >
-            {/* Horizontal Grid Lines & Y-Axis Labels */}
-            {yTicks.map((tick, idx) => (
-              <g key={idx}>
+            {yTicks.map((tick, idx) => {
+              const y = mapY(tick);
+              return (
+                <g key={`ytick-${idx}`}>
+                  <line
+                    x1={PAD_LEFT}
+                    y1={y}
+                    x2={SVG_WIDTH - PAD_RIGHT}
+                    y2={y}
+                    stroke="#E3E7EA"
+                    strokeWidth={1}
+                  />
+                  <text
+                    x={PAD_LEFT - 8}
+                    y={y + 4}
+                    textAnchor="end"
+                    fill="#5B6770"
+                    fontSize={12}
+                    className="tabular-nums"
+                  >
+                    {formatNumber(tick, metricCfg.decimals, undefined, locale)}
+                  </text>
+                </g>
+              );
+            })}
+
+            {bandPath && (
+              <path
+                d={bandPath}
+                fill="#2F5D7C"
+                fillOpacity={0.14}
+                stroke="none"
+              />
+            )}
+
+            {avgLinePath && (
+              <path
+                d={avgLinePath}
+                fill="none"
+                stroke="#2F5D7C"
+                strokeWidth={2}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                data-testid="minmaxavg-avg-line"
+              />
+            )}
+
+            {hoverIndex !== null && series[hoverIndex] && (
+              <g>
                 <line
-                  x1={padLeft}
-                  y1={tick.y}
-                  x2={width - padRight}
-                  y2={tick.y}
-                  stroke="#F1F5F9"
-                  strokeDasharray="4 4"
+                  x1={mapX(hoverIndex, series.length)}
+                  y1={PAD_TOP}
+                  x2={mapX(hoverIndex, series.length)}
+                  y2={PAD_TOP + PLOT_H}
+                  stroke="#C9D0D6"
                   strokeWidth={1}
+                  strokeDasharray="3 3"
                 />
-                <text
-                  x={padLeft - 8}
-                  y={tick.y + 3.5}
-                  textAnchor="end"
-                  className="fill-slate-400 font-mono text-2xs"
-                >
-                  {formatNumber(tick.val, metricCfg.decimals)}
-                </text>
-              </g>
-            ))}
-
-            {/* Min-Max Shaded Band + Avg Polyline per contiguous segment */}
-            {segments.map((seg, sIdx) => (
-              <g key={sIdx}>
-                <path d={seg.bandPath} fill={metricCfg.bandFill} stroke="none" />
-                <path
-                  d={seg.avgPath}
-                  fill="none"
-                  stroke={metricCfg.colorHex}
-                  strokeWidth={1.75}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                <circle
+                  cx={mapX(hoverIndex, series.length)}
+                  cy={mapY(series[hoverIndex].avg!)}
+                  r={4}
+                  fill="#2F5D7C"
+                  stroke="#FFFFFF"
+                  strokeWidth={2}
                 />
-                {seg.points.map((pt) => (
-                  <g key={pt.idx}>
-                    {hoverIndex === pt.idx && (
-                      <>
-                        <line
-                          x1={pt.x}
-                          y1={padTop}
-                          x2={pt.x}
-                          y2={padTop + plotHeight}
-                          stroke={metricCfg.colorHex}
-                          strokeWidth={1}
-                          strokeDasharray="2 2"
-                        />
-                        <circle
-                          cx={pt.x}
-                          cy={pt.yMax}
-                          r={3}
-                          fill="#ffffff"
-                          stroke={metricCfg.colorHex}
-                          strokeWidth={1.5}
-                        />
-                        <circle
-                          cx={pt.x}
-                          cy={pt.yMin}
-                          r={3}
-                          fill="#ffffff"
-                          stroke={metricCfg.colorHex}
-                          strokeWidth={1.5}
-                        />
-                      </>
-                    )}
-                    <circle
-                      cx={pt.x}
-                      cy={pt.yAvg}
-                      r={hoverIndex === pt.idx ? 4 : 2}
-                      fill={metricCfg.colorHex}
-                      stroke="#ffffff"
-                      strokeWidth={1}
-                    />
-                  </g>
-                ))}
               </g>
-            ))}
+            )}
 
-            {/* X-Axis Timestamps */}
-            {sortedPoints.length > 0 &&
-              Array.from(
-                new Set([
-                  0,
-                  Math.floor((sortedPoints.length - 1) / 2),
-                  sortedPoints.length - 1,
-                ])
-              ).map((idx) => (
+            {xAxisIndices.map((idx) => {
+              const p = series[idx];
+              const x = mapX(idx, series.length);
+              const label = formatDateTime(p.bucketTime, locale).slice(-5);
+              return (
                 <text
-                  key={idx}
-                  x={xCoords[idx]}
-                  y={height - 8}
-                  textAnchor={
-                    idx === 0
-                      ? 'start'
-                      : idx === sortedPoints.length - 1 && sortedPoints.length > 1
-                      ? 'end'
-                      : 'middle'
-                  }
-                  className="fill-slate-400 font-mono text-2xs"
+                  key={`x-${idx}`}
+                  x={x}
+                  y={SVG_HEIGHT - 10}
+                  textAnchor="middle"
+                  fill="#5B6770"
+                  fontSize={12}
+                  className="tabular-nums"
                 >
-                  {formatVietnamDateTime(sortedPoints[idx].bucketTime)}
+                  {label}
                 </text>
-              ))}
+              );
+            })}
 
-            {/* Invisible interactive hover columns */}
-            {sortedPoints.map((_, idx) => {
-              const colWidth =
-                sortedPoints.length > 1
-                  ? plotWidth / sortedPoints.length
-                  : plotWidth;
-              const colX =
-                sortedPoints.length > 1
-                  ? xCoords[idx] - colWidth / 2
-                  : padLeft;
+            {series.map((p, idx) => {
+              const xCenter = mapX(idx, series.length);
+              const stepW = series.length > 1 ? PLOT_W / (series.length - 1) : PLOT_W;
               return (
                 <rect
-                  key={idx}
-                  x={Math.max(padLeft, colX)}
-                  y={padTop}
-                  width={colWidth}
-                  height={plotHeight}
+                  key={`hit-${idx}`}
+                  x={Math.max(PAD_LEFT, xCenter - stepW / 2)}
+                  y={PAD_TOP}
+                  width={stepW}
+                  height={PLOT_H}
                   fill="transparent"
-                  className="cursor-crosshair"
                   onMouseEnter={() => setHoverIndex(idx)}
-                  onFocus={() => setHoverIndex(idx)}
                 />
               );
             })}
           </svg>
 
-          {/* Interactive Hover Readout Bar */}
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-2 text-xs text-slate-500">
-            {hoveredPoint ? (
-              <>
-                <span className="font-medium text-slate-700">
-                  Mốc thời gian: {formatVietnamDateTime(hoveredPoint.bucketTime)}
-                  {hoveredPoint.sampleCount !== undefined && (
-                    <span className="ml-1 text-slate-400">
-                      ({hoveredPoint.sampleCount} mẫu)
-                    </span>
-                  )}
-                </span>
-                <div className="flex flex-wrap items-center gap-3">
-                  <span>
-                    Min:{' '}
-                    <strong className="font-semibold text-slate-800">
-                      {isFiniteNumber(hoveredPoint[metricCfg.minField])
-                        ? formatNumber(
-                            hoveredPoint[metricCfg.minField] as number,
-                            metricCfg.decimals,
-                            metricCfg.unit
-                          )
-                        : MISSING_METRIC_PLACEHOLDER}
-                    </strong>
-                  </span>
-                  <span>
-                    Avg:{' '}
-                    <strong
-                      className="font-semibold"
-                      style={{ color: metricCfg.colorHex }}
-                    >
-                      {isFiniteNumber(hoveredPoint[metricCfg.avgField])
-                        ? formatNumber(
-                            hoveredPoint[metricCfg.avgField] as number,
-                            metricCfg.decimals,
-                            metricCfg.unit
-                          )
-                        : MISSING_METRIC_PLACEHOLDER}
-                    </strong>
-                  </span>
-                  <span>
-                    Max:{' '}
-                    <strong className="font-semibold text-slate-800">
-                      {isFiniteNumber(hoveredPoint[metricCfg.maxField])
-                        ? formatNumber(
-                            hoveredPoint[metricCfg.maxField] as number,
-                            metricCfg.decimals,
-                            metricCfg.unit
-                          )
-                        : MISSING_METRIC_PLACEHOLDER}
-                    </strong>
-                  </span>
-                </div>
-              </>
-            ) : (
-              <span className="text-slate-400 text-2xs">
-                Rê chuột lên biểu đồ để xem chi tiết Min – Avg – Max tại từng mốc thời gian.
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border-base px-2 pt-2 text-caption text-ink-muted">
+            <div className="flex flex-wrap items-center gap-4">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="inline-block h-2.5 w-4 rounded-badge border border-primary/30 bg-primary/15"
+                  aria-hidden="true"
+                />
+                {t.chart.minMaxBand}
               </span>
-            )}
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="inline-block h-0.5 w-4 bg-primary"
+                  aria-hidden="true"
+                />
+                {t.chart.avgLine}
+              </span>
+            </div>
+            <span className="tabular-nums">
+              {t.chart.bucketsLabel(series.length, interval)}
+            </span>
           </div>
         </div>
       )}

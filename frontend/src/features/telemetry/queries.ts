@@ -25,10 +25,6 @@ export function useOverviewSummaryQuery(
   });
 }
 
-/**
- * FE-RT-04, FE-RT-07, FE-PERF-03:
- * Polls every 15s ONLY when STOMP is disconnected. When STOMP is connected, polling is disabled.
- */
 export function useRoomLatestTelemetryQuery(
   roomId: string | undefined,
   stompConnected: boolean

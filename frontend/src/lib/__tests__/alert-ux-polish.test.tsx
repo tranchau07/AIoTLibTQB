@@ -259,7 +259,6 @@ describe('Hạng mục 8 (F3): Sắp xếp Realtime theo Severity, cắt maxSize
     });
     expect(afterLow.map((a) => a.id)).toEqual(['crit-1', 'med-1', 'low-1']);
 
-    // Enforce maxSize truncation
     const extraMedium = makeAlert({
       id: 'med-2',
       severity: 'MEDIUM',
@@ -316,7 +315,6 @@ describe('Hạng mục 8 (F3): Sắp xếp Realtime theo Severity, cắt maxSize
       ),
     });
 
-    // 1. Incoming CRITICAL moves to top and increments totalElements 1 -> 2
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -335,7 +333,6 @@ describe('Hạng mục 8 (F3): Sắp xếp Realtime theo Severity, cắt maxSize
     expect(cached?.totalPages).toBe(1);
     expect(cached?.last).toBe(true);
 
-    // 2. Incoming LOW settles below MEDIUM and increments totalElements 2 -> 3
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -352,7 +349,6 @@ describe('Hạng mục 8 (F3): Sắp xếp Realtime theo Severity, cắt maxSize
     expect(cached?.content.map((a) => a.id)).toEqual(['crit-1', 'med-1', 'low-1']);
     expect(cached?.totalElements).toBe(3);
 
-    // 3. Updating existing record keeps totalElements unchanged (3)
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -369,7 +365,6 @@ describe('Hạng mục 8 (F3): Sắp xếp Realtime theo Severity, cắt maxSize
     expect(cached?.totalElements).toBe(3);
     expect(cached?.content.find((a) => a.id === 'med-1')?.currentValue).toBe(69.9);
 
-    // 4. Fourth HIGH alert overflows size=3 page -> truncated to top 3, totalElements=4, totalPages=2, last=false
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -387,8 +382,6 @@ describe('Hạng mục 8 (F3): Sắp xếp Realtime theo Severity, cắt maxSize
     expect(cached?.totalPages).toBe(2);
     expect(cached?.last).toBe(false);
 
-    // 5. Evicting RESOLVED alert not present in active page content leaves totalElements=4 untouched,
-    //    whereas resolving crit-1 (present in FIRING list) decrements totalElements 4 -> 3
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -528,12 +521,10 @@ describe('Hạng mục 8 (F5): AudioContext Singleton & Lưu Trạng thái Tắt
 
     expect(screen.getByTestId('muted-state').textContent).toBe('false');
 
-    // Unlock audio via user gesture
     act(() => {
       window.dispatchEvent(new Event('pointerdown'));
     });
 
-    // Trigger 3 consecutive chimes -> AudioContext constructed ONCE, oscillator started 3 times
     act(() => {
       fireEvent.click(screen.getByText('Trigger Chime'));
       mockState = 'running';
@@ -545,7 +536,6 @@ describe('Hạng mục 8 (F5): AudioContext Singleton & Lưu Trạng thái Tắt
     expect(resumeSpy).toHaveBeenCalledTimes(1);
     expect(oscStartSpy).toHaveBeenCalledTimes(3);
 
-    // Mute -> stored in localStorage & blocks subsequent chime playback
     act(() => {
       fireEvent.click(screen.getByText('Toggle Mute'));
     });
@@ -557,11 +547,9 @@ describe('Hạng mục 8 (F5): AudioContext Singleton & Lưu Trạng thái Tắt
     });
     expect(oscStartSpy).toHaveBeenCalledTimes(3);
 
-    // Unmount closes held AudioContext cleanly
     firstRender.unmount();
     expect(closeSpy).toHaveBeenCalledTimes(1);
 
-    // Simulate reload (F5) by mounting fresh ToastProvider -> restores muted=true from localStorage
     audioConstructedSpy.mockClear();
     render(
       <ToastProvider>
@@ -675,46 +663,45 @@ describe('Hạng mục 8 (F6): Việt hóa đầy đủ thông điệp cảnh b�
       formatBottleneckReasonVi(
         'Average noise level (68.4 dBA) exceeded threshold (65.0 dBA)'
       )
-    ).toBe('Độ ồn trung bình (68.4 dBA) vượt ngưỡng cho phép (65.0 dBA)');
+    ).toBe('Độ ồn trung bình (68,4 dBA) vượt ngưỡng (65,0 dBA)');
 
     expect(
       formatBottleneckReasonVi(
         'Peak noise spike (88.0 dBA) exceeded threshold (85.0 dBA)'
       )
-    ).toBe('Tiếng ồn đột biến (88.0 dBA) vượt ngưỡng cho phép (85.0 dBA)');
+    ).toBe('Độ ồn đỉnh (88,0 dBA) vượt ngưỡng (85,0 dBA)');
 
     expect(
       formatBottleneckReasonVi(
         'Temperature (34.2 °C) exceeded threshold (32.0 °C)'
       )
-    ).toBe('Nhiệt độ (34.2 °C) vượt ngưỡng cho phép (32.0 °C)');
+    ).toBe('Nhiệt độ (34,2 °C) vượt ngưỡng (32,0 °C)');
 
     expect(
       formatBottleneckReasonVi(
         'Book storage humidity (68.5 %RH) exceeded max threshold (60.0 %RH)'
       )
-    ).toBe('Độ ẩm kho sách (68.5 %RH) vượt ngưỡng tối đa (60.0 %RH)');
+    ).toBe('Độ ẩm kho sách (68,5 %RH) vượt ngưỡng (60,0 %RH)');
 
     expect(
       formatBottleneckReasonVi(
         'Book storage humidity (40.0 %RH) dropped below min threshold (45.0 %RH)'
       )
-    ).toBe('Độ ẩm kho sách (40.0 %RH) xuống dưới ngưỡng tối thiểu (45.0 %RH)');
+    ).toBe('Độ ẩm kho sách (40,0 %RH) dưới ngưỡng (45,0 %RH)');
 
     expect(
       formatBottleneckReasonVi(
         'PM2.5 particulate level (62.0 µg/m³) exceeded threshold (50.0 µg/m³)'
       )
-    ).toBe('Nồng độ bụi mịn PM2.5 (62.0 µg/m³) vượt ngưỡng cho phép (50.0 µg/m³)');
+    ).toBe('Bụi mịn PM2,5 (62,0 µg/m³) vượt ngưỡng (50,0 µg/m³)');
 
     expect(
       formatBottleneckReasonVi('Device is offline: hardwareId=ESP32-LIB-01')
-    ).toBe('Thiết bị mất kết nối (mã phần cứng: ESP32-LIB-01)');
+    ).toBe('Thiết bị mất kết nối (ESP32-LIB-01)');
 
-    // Existing comfort strings remain intact & custom Vietnamese strings pass through
     expect(
       formatBottleneckReasonVi('Sub-optimal comfort index')
-    ).toBe('Chỉ số tiện nghi tổng hợp dưới mức tối ưu');
+    ).toBe('Chỉ số tiện nghi dưới mức đạt chuẩn');
     expect(
       formatBottleneckReasonVi('  Cảnh báo tùy chỉnh tiếng Việt  ')
     ).toBe('Cảnh báo tùy chỉnh tiếng Việt');
@@ -799,18 +786,16 @@ describe('Hạng mục 8 (F6): Việt hóa đầy đủ thông điệp cảnh b�
       );
     });
 
-    // Không tự động nhảy popup toast ở góc dưới
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
-    // Nhấn vào icon chuông thông báo -> hiển thị cảnh báo đã Việt hóa đầy đủ ngay tại đó
     fireEvent.click(screen.getByTestId('alert-bell-button'));
     expect(await screen.findByTestId('alert-bell-popover')).toBeInTheDocument();
     expect(
-      screen.getByText('Tiếng ồn đột biến (88.0 dBA) vượt ngưỡng cho phép (85.0 dBA)')
+      screen.getByText('Độ ồn đỉnh (88,0 dBA) vượt ngưỡng (85,0 dBA)')
     ).toBeInTheDocument();
   });
 
-  it('localizes alert messages in AlertsCenterPage table rows', async () => {
+  it('localizes alert messages in AlertsCenterPage detail drawer', async () => {
     vi.spyOn(stompManager, 'isConnected').mockReturnValue(true);
     vi.spyOn(stompManager, 'onConnectionChange').mockImplementation((cb) => {
       cb(true);
@@ -887,13 +872,19 @@ describe('Hạng mục 8 (F6): Việt hóa đầy đủ thông điệp cảnh b�
       </QueryClientProvider>
     );
 
-    await waitFor(() => {
-      expect(
-        screen.getByText('Nhiệt độ (34.2 °C) vượt ngưỡng cho phép (32.0 °C)')
-      ).toBeInTheDocument();
-    });
+    const rowTempMenu = await screen.findByTestId('alerts-menu-row-temp');
+    fireEvent.click(rowTempMenu);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Xem chi tiết' }));
     expect(
-      screen.getByText('Thiết bị mất kết nối (mã phần cứng: ESP32-201)')
+      await screen.findByText('Nhiệt độ (34,2 °C) vượt ngưỡng (32,0 °C)')
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng' }));
+
+    fireEvent.click(screen.getByTestId('alerts-menu-row-offline'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Xem chi tiết' }));
+    expect(
+      await screen.findByText('Thiết bị mất kết nối (ESP32-201)')
     ).toBeInTheDocument();
   });
 });

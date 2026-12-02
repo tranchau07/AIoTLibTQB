@@ -1,38 +1,54 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { ChevronRight } from 'lucide-react';
-import type { BucketInterval } from '@/types/api';
+import {
+  Button,
+  ButtonLink,
+  CollapsibleSection,
+  EmptyState,
+  ErrorBanner,
+  GradeBadge,
+  Input,
+  PageHeader,
+  Select,
+  SeverityBadge,
+  Skeleton,
+  StatusIndicator,
+  SummaryStrip,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeaderCell,
+  TableRow,
+  TableScroll,
+  TableSurface,
+} from '@/components/ui/primitives';
+import { getGradeStyle } from '@/config/thresholds';
+import { useAlertsQuery } from '@/features/alerts/queries';
+import { useAuthStore } from '@/features/auth/store';
 import { useRoomDetailQuery } from '@/features/rooms/queries';
+import { MinMaxAvgChart } from '@/features/telemetry/components/MinMaxAvgChart';
 import {
   useRoomBucketsQuery,
   useRoomLatestTelemetryQuery,
 } from '@/features/telemetry/queries';
+import { useI18n } from '@/i18n';
+import { formatDateTime, formatRelativeTime } from '@/lib/format/datetime';
+import {
+  formatMetrics,
+  formatNumber,
+  formatThresholdComparison,
+  recommendIntervalForRange,
+  validateBucketRange,
+} from '@/lib/format/metrics';
+import { parseRoomDisplay } from '@/lib/format/roomDisplay';
 import {
   useRoomTelemetryStream,
   useStompConnectionState,
 } from '@/lib/realtime/use-room-stream';
-import {
-  formatMetrics,
-  formatNumber,
-  recommendIntervalForRange,
-  validateBucketRange,
-} from '@/lib/format/metrics';
-import {
-  formatRelativeTimeVi,
-  formatVietnamDateTime,
-} from '@/lib/format/datetime';
-import { getGradeStyle } from '@/config/thresholds';
-import { ERROR_MESSAGES_VI } from '@/messages/vi';
-import {
-  CollapsibleSection,
-  ErrorBanner,
-  GradeBadge,
-  Skeleton,
-} from '@/components/ui/primitives';
-import { MinMaxAvgChart } from '@/features/telemetry/components/MinMaxAvgChart';
+import type { AlertResponse, BucketInterval } from '@/types/api';
 
 function toLocalDateTimeInputValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -41,71 +57,110 @@ function toLocalDateTimeInputValue(date: Date): string {
   )}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+function getSafeIso(localStr: string): string | null {
+  if (!localStr) return null;
+  const parsed = new Date(localStr);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString();
+}
+
+function resolveAlertValueCell(
+  alert: AlertResponse,
+  locale: 'vi' | 'en',
+  disconnectedLabel: string
+): string {
+  if (alert.type === 'DEVICE_OFFLINE') {
+    return disconnectedLabel;
+  }
+  if (alert.type === 'NOISE_EXCEEDED') {
+    return formatThresholdComparison(
+      alert.currentValue,
+      alert.threshold,
+      1,
+      'dBA',
+      locale
+    );
+  }
+  if (alert.type === 'AIR_UNHEALTHY') {
+    return formatThresholdComparison(
+      alert.currentValue,
+      alert.threshold,
+      1,
+      'µg/m³',
+      locale
+    );
+  }
+  return formatThresholdComparison(
+    alert.currentValue,
+    alert.threshold,
+    1,
+    alert.unit ?? undefined,
+    locale
+  );
+}
+
 export default function RoomDetailPage() {
   const params = useParams<{ id: string }>();
   const roomId = typeof params?.id === 'string' ? params.id : '';
+  const { t, locale } = useI18n();
+  const capabilities = useAuthStore((s) => s.capabilities);
+
   const stompConnected = useStompConnectionState();
+  useRoomTelemetryStream(roomId || undefined);
 
-  const [pulsing, setPulsing] = useState(false);
-  const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const roomQuery = useRoomDetailQuery(roomId || undefined);
+  const latestQuery = useRoomLatestTelemetryQuery(
+    roomId || undefined,
+    stompConnected
+  );
+  const alertsQuery = useAlertsQuery(
+    {
+      roomId: roomId || undefined,
+      page: 0,
+      size: 10,
+      sortBy: 'startedAt',
+      direction: 'DESC',
+    },
+    Boolean(roomId) && capabilities.canViewAlerts
+  );
 
-  const triggerPulse = useCallback(() => {
-    setPulsing(true);
-    if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
-    pulseTimerRef.current = setTimeout(() => setPulsing(false), 300);
-  }, []);
+  const [nowMs, setNowMs] = useState<number>(0);
+  const [startInput, setStartInput] = useState<string>('');
+  const [endInput, setEndInput] = useState<string>('');
+  const [interval, setInterval] = useState<BucketInterval>('15m');
 
   useEffect(() => {
-    return () => {
-      if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
-    };
+    const end = new Date();
+    const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
+    setEndInput(toLocalDateTimeInputValue(end));
+    setStartInput(toLocalDateTimeInputValue(start));
+    setNowMs(Date.now());
+
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 15000);
+    return () => window.clearInterval(timer);
   }, []);
 
-  const [startLocal, setStartLocal] = useState<string>(() => {
-    const d = new Date(Date.now() - 24 * 3600 * 1000);
-    return toLocalDateTimeInputValue(d);
-  });
-  const [endLocal, setEndLocal] = useState<string>(() =>
-    toLocalDateTimeInputValue(new Date())
-  );
-  const [interval, setIntervalState] = useState<BucketInterval>('15m');
-  const [showCustomRange, setShowCustomRange] = useState<boolean>(false);
-
-  const startIso = useMemo(() => {
-    const d = new Date(startLocal);
-    return Number.isNaN(d.getTime()) ? '' : d.toISOString();
-  }, [startLocal]);
-
-  const endIso = useMemo(() => {
-    const d = new Date(endLocal);
-    return Number.isNaN(d.getTime()) ? '' : d.toISOString();
-  }, [endLocal]);
-
-  const bucketValidation = useMemo(
-    () => validateBucketRange(startIso, endIso, interval),
-    [startIso, endIso, interval]
-  );
-
-  const applyQuickPreset = (hours: number, suggestedInterval: BucketInterval) => {
-    const now = new Date();
-    const past = new Date(now.getTime() - hours * 3600 * 1000);
-    setStartLocal(toLocalDateTimeInputValue(past));
-    setEndLocal(toLocalDateTimeInputValue(now));
-    setIntervalState(suggestedInterval);
+  const applyQuickRange = (hours: number) => {
+    const end = new Date();
+    const start = new Date(end.getTime() - hours * 60 * 60 * 1000);
+    setEndInput(toLocalDateTimeInputValue(end));
+    setStartInput(toLocalDateTimeInputValue(start));
+    setInterval(recommendIntervalForRange(start, end));
   };
 
-  const handleAutoRecommendInterval = () => {
-    if (!startIso || !endIso) return;
-    const recommended = recommendIntervalForRange(startIso, endIso);
-    setIntervalState(recommended);
-  };
-
-  const roomQuery = useRoomDetailQuery(roomId);
-  const latestQuery = useRoomLatestTelemetryQuery(roomId, stompConnected);
-  useRoomTelemetryStream(roomId, triggerPulse);
+  const startIso = getSafeIso(startInput) ?? '';
+  const endIso = getSafeIso(endInput) ?? '';
+  const rangeCheck = useMemo(() => {
+    if (!startIso || !endIso) {
+      return { valid: false, errorCode: undefined, bucketCount: 0 };
+    }
+    return validateBucketRange(startIso, endIso, interval);
+  }, [startIso, endIso, interval]);
 
   const bucketsQuery = useRoomBucketsQuery({
-    roomId,
+    roomId: startIso && endIso ? roomId || undefined : undefined,
     interval,
     start: startIso,
     end: endIso,
@@ -113,174 +168,253 @@ export default function RoomDetailPage() {
 
   const room = roomQuery.data;
   const latest = latestQuery.data;
-  const overallScore = latest?.comfortScore?.overall ?? null;
-  const grade = latest?.comfortScore?.grade ?? 'N/A';
-  const gradeStyle = getGradeStyle(grade, overallScore);
+  const comfort = latest?.comfortScore;
+  const acoustics = latest?.acoustics;
+  const air = latest?.airQuality;
+  const env = latest?.environment;
 
-  const normalizedScore =
-    overallScore !== null && !Number.isNaN(overallScore)
-      ? Math.max(0, Math.min(100, overallScore))
-      : 0;
-  const gaugeRadius = 76;
-  const gaugeCircumference = Math.PI * gaugeRadius;
-  const gaugeStrokeDashoffset =
-    gaugeCircumference * (1 - normalizedScore / 100);
+  const parsedRoom = useMemo(
+    () =>
+      room
+        ? parseRoomDisplay(room)
+        : { shortName: '—', fullName: '—', code: '—', areaM2: null },
+    [room]
+  );
+
+  const isStale = useMemo(() => {
+    if (!latest?.timestamp || nowMs === 0) return false;
+    const age = nowMs - new Date(latest.timestamp).getTime();
+    return Number.isFinite(age) && age > 180_000;
+  }, [latest?.timestamp, nowMs]);
+
+  const gradeStyle = getGradeStyle(comfort?.grade, comfort?.overall);
+  const overallScore =
+    comfort?.overall !== null && comfort?.overall !== undefined
+      ? Math.max(0, Math.min(100, comfort.overall))
+      : null;
+
+  const radius = 52;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset =
+    overallScore !== null
+      ? circumference * (1 - overallScore / 100)
+      : circumference;
 
   const subScores = [
     {
-      key: 'acousticScore',
-      label: 'Âm học (Độ yên tĩnh)',
-      score: latest?.comfortScore?.acousticScore ?? null,
+      key: 'thermal',
+      label: t.roomDetail.subscores.thermal,
+      value: comfort?.thermalScore ?? null,
     },
     {
-      key: 'airScore',
-      label: 'Chất lượng không khí (PM2.5)',
-      score: latest?.comfortScore?.airScore ?? null,
+      key: 'noise',
+      label: t.roomDetail.subscores.noise,
+      value: comfort?.acousticScore ?? null,
     },
     {
-      key: 'thermalScore',
-      label: 'Vi khí hậu (Nhiệt - Ẩm)',
-      score: latest?.comfortScore?.thermalScore ?? null,
+      key: 'air',
+      label: t.roomDetail.subscores.air,
+      value: comfort?.airScore ?? null,
     },
     {
-      key: 'lightScore',
-      label: 'Chiếu sáng (Độ rọi)',
-      score: latest?.comfortScore?.lightScore ?? null,
+      key: 'lighting',
+      label: t.roomDetail.subscores.lighting,
+      value: comfort?.lightScore ?? null,
     },
   ];
 
-  return (
-    <div className="page">
-      {/* Breadcrumb & Header */}
-      <div className="space-y-1">
-        <div className="flex items-center gap-1.5 text-xs text-slate-500">
-          <Link href="/dashboard" className="text-slate-500 hover:text-slate-900">
-            Tổng quan
-          </Link>
-          <ChevronRight className="h-3 w-3 text-slate-400" />
-          <span className="font-medium text-slate-900">Chi tiết phòng đọc</span>
-        </div>
+  const summaryItems = [
+    {
+      key: 'comfort',
+      label: t.roomDetail.summaryComfort,
+      value: formatMetrics.comfortScore(comfort?.overall, locale),
+      extra: <GradeBadge grade={comfort?.grade} score={comfort?.overall} />,
+    },
+    {
+      key: 'noise',
+      label: t.roomDetail.summaryNoise,
+      value: formatNumber(acoustics?.noiseAvg, 1, undefined, locale),
+      unit: 'dBA',
+    },
+    {
+      key: 'temp',
+      label: t.roomDetail.summaryTemp,
+      value: formatNumber(env?.temperature, 1, undefined, locale),
+      unit: '°C',
+    },
+    {
+      key: 'humidity',
+      label: t.roomDetail.summaryHumidity,
+      value: formatNumber(env?.humidity, 0, undefined, locale),
+      unit: '%RH',
+    },
+    {
+      key: 'pm25',
+      label: t.roomDetail.summaryPm25,
+      value: formatNumber(air?.pm2_5, 1, undefined, locale),
+      unit: 'µg/m³',
+    },
+  ];
 
-        <div className="page-header pt-1">
-          <div>
-            {roomQuery.isLoading ? (
-              <Skeleton className="h-7 w-48" />
-            ) : room ? (
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="page-title">{room.name}</h1>
-                <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-2xs font-medium text-slate-700">
-                  {room.code} · Tầng {room.floor}
-                </span>
-                {room.capacity !== undefined && (
-                  <span className="text-xs text-slate-500">
-                    Sức chứa: {room.capacity} chỗ
-                  </span>
-                )}
-              </div>
-            ) : (
-              <h1 className="page-title">Phòng #{roomId}</h1>
+  const subtitleNode = room ? (
+    <div className="flex flex-wrap items-center gap-3 text-caption text-ink-muted">
+      <span>{t.roomDetail.floorLabel(room.floor)}</span>
+      {parsedRoom.code && <span className="font-mono">{parsedRoom.code}</span>}
+      {parsedRoom.areaM2 !== null && (
+        <span className="tabular-nums">
+          {formatMetrics.area(parsedRoom.areaM2, locale)}
+        </span>
+      )}
+      {typeof room.capacity === 'number' && room.capacity > 0 && (
+        <span className="tabular-nums">
+          {room.capacity} {t.common.seatsUnit}
+        </span>
+      )}
+      <StatusIndicator
+        tone={stompConnected ? 'ok' : 'empty'}
+        label={stompConnected ? t.common.realtime : t.common.pollingFallback}
+        className="text-caption text-ink-muted"
+      />
+      {isStale && (
+        <span className="rounded-badge bg-status-warn-bg px-1.5 py-0.5 text-caption font-medium text-status-warn">
+          {t.roomDetail.staleTag}
+        </span>
+      )}
+      {latest?.isSynthetic && (
+        <span className="rounded-badge bg-status-empty-bg px-1.5 py-0.5 text-caption font-medium text-ink-muted">
+          {t.roomDetail.simulatedTag}
+        </span>
+      )}
+    </div>
+  ) : null;
+
+  if (roomQuery.isError) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title={t.roomDetail.backDashboard}
+          breadcrumb={[
+            { label: t.roomDetail.backDashboard, href: '/dashboard' },
+          ]}
+        />
+        <ErrorBanner
+          message={t.roomDetail.loadError}
+          onRetry={() => void roomQuery.refetch()}
+        />
+      </div>
+    );
+  }
+
+  const roomAlerts = alertsQuery.data?.content ?? [];
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={roomQuery.isLoading ? '...' : parsedRoom.shortName}
+        subtitle={subtitleNode}
+        breadcrumb={[
+          { label: t.roomDetail.backDashboard, href: '/dashboard' },
+          { label: parsedRoom.code || parsedRoom.shortName },
+        ]}
+        actions={
+          <ButtonLink
+            href={`/floorplan?roomId=${encodeURIComponent(roomId)}`}
+            variant="secondary"
+            size="md"
+          >
+            {t.roomDetail.viewFloorplan}
+          </ButtonLink>
+        }
+      />
+
+      {latestQuery.isLoading ? (
+        <Skeleton className="h-24 w-full rounded-surface" />
+      ) : (
+        <SummaryStrip items={summaryItems} ariaLabel={parsedRoom.shortName} />
+      )}
+
+      {!latestQuery.isLoading && !latest && (
+        <EmptyState title={t.roomDetail.waitingSensor} />
+      )}
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+
+        <section className="rounded-surface border border-border-base bg-surface p-5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-section font-semibold text-ink">
+              {t.roomDetail.comfortGaugeTitle}
+            </h2>
+            {typeof room?.targetComfortScore === 'number' && (
+              <span className="text-caption text-ink-muted tabular-nums">
+                {t.roomDetail.targetScore(room.targetComfortScore)}
+              </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <Link href="/floorplan" className="btn-secondary btn-sm">
-              Bản đồ tầng
-            </Link>
-          </div>
-        </div>
-      </div>
-
-      {roomQuery.isError && (
-        <ErrorBanner
-          message="Không thể tải thông tin chi tiết phòng đọc."
-          onRetry={() => void roomQuery.refetch()}
-        />
-      )}
-
-      {/* Top Section: Semicircle Comfort Gauge + 4 Sub-scores & Live Sensor Readout */}
-      <div
-        className={`grid grid-cols-1 gap-4 lg:grid-cols-12 ${
-          pulsing ? 'realtime-pulse' : ''
-        }`}
-      >
-        {/* Semicircle Comfort Score Gauge + Component Progress Bars */}
-        <div className="card flex flex-col justify-between p-5 lg:col-span-5">
-          <div>
-            <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <h2 className="section-title">Điểm tiện nghi</h2>
-              <GradeBadge grade={grade} score={overallScore} />
-            </div>
-
-            {/* Semicircle SVG Gauge */}
-            <div className="mt-4 flex flex-col items-center">
-              <svg
-                viewBox="0 0 200 115"
-                className="w-48 overflow-visible"
-                role="img"
-                aria-label={`Đồng hồ điểm tiện nghi ${formatMetrics.comfortScore(
-                  overallScore
-                )} trên 100`}
-              >
-                <path
-                  d="M 24 96 A 76 76 0 0 1 176 96"
+          <div className="mt-4 flex flex-col items-center">
+            <div className="relative h-36 w-36">
+              <svg viewBox="0 0 128 128" className="h-full w-full -rotate-90">
+                <circle
+                  cx="64"
+                  cy="64"
+                  r={radius}
                   fill="none"
-                  stroke="#F1F5F9"
+                  stroke="#E3E7EA"
                   strokeWidth={10}
-                  strokeLinecap="round"
                 />
-                <path
-                  d="M 24 96 A 76 76 0 0 1 176 96"
+                <circle
+                  cx="64"
+                  cy="64"
+                  r={radius}
                   fill="none"
                   stroke={gradeStyle.hex}
                   strokeWidth={10}
                   strokeLinecap="round"
-                  strokeDasharray={gaugeCircumference}
-                  strokeDashoffset={gaugeStrokeDashoffset}
-                  className="transition-all duration-500 ease-out"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={dashOffset}
                 />
-                <text
-                  x="100"
-                  y="74"
-                  textAnchor="middle"
-                  className="fill-slate-900 text-3xl font-semibold tabular-nums"
-                >
-                  {formatMetrics.comfortScore(overallScore)}
-                </text>
-                <text
-                  x="100"
-                  y="94"
-                  textAnchor="middle"
-                  className="fill-slate-400 text-xs"
-                >
-                  / 100 điểm
-                  {room?.targetComfortScore
-                    ? ` (Mục tiêu ≥ ${room.targetComfortScore})`
-                    : ''}
-                </text>
               </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center">
+                <span className="text-kpi font-semibold text-ink tabular-nums">
+                  {formatMetrics.comfortScore(comfort?.overall, locale)}
+                </span>
+                <span className="text-caption text-ink-muted">/ 100</span>
+              </div>
             </div>
+            <div className="mt-2">
+              <GradeBadge grade={comfort?.grade} score={comfort?.overall} />
+            </div>
+            {latest?.timestamp && (
+              <p className="mt-2 text-caption text-ink-muted tabular-nums">
+                {formatDateTime(latest.timestamp, locale)}
+              </p>
+            )}
+          </div>
 
-            {/* 4 Sub-score Progress Bars */}
-            <div className="mt-4 space-y-2.5">
-              {subScores.map((sub) => {
-                const pct =
-                  sub.score !== null && !Number.isNaN(sub.score)
-                    ? Math.max(0, Math.min(100, sub.score))
+          <div className="mt-5 border-t border-border-base pt-4">
+            <h3 className="mb-3 text-caption font-medium text-ink-muted">
+              {t.roomDetail.subscoresTitle}
+            </h3>
+            <div className="space-y-3">
+              {subScores.map((item) => {
+                const subStyle = getGradeStyle(undefined, item.value);
+                const widthPct =
+                  item.value !== null && item.value !== undefined
+                    ? Math.max(0, Math.min(100, item.value))
                     : 0;
-                const subStyle = getGradeStyle(undefined, sub.score);
                 return (
-                  <div key={sub.key} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-slate-600">{sub.label}</span>
-                      <span className="font-semibold tabular-nums text-slate-800">
-                        {formatNumber(sub.score, 0)} / 100
+                  <div key={item.key} className="space-y-1">
+                    <div className="flex items-center justify-between text-caption">
+                      <span className="text-ink-muted">{item.label}</span>
+                      <span className="font-medium text-ink tabular-nums">
+                        {formatNumber(item.value, 0, undefined, locale)}
                       </span>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-border-base">
                       <div
-                        className="h-full rounded-full transition-all duration-300"
+                        className="h-full rounded-full transition-all"
                         style={{
-                          width: `${pct}%`,
+                          width: `${widthPct}%`,
                           backgroundColor: subStyle.hex,
                         }}
                       />
@@ -290,276 +424,69 @@ export default function RoomDetailPage() {
               })}
             </div>
           </div>
+        </section>
 
-          <div className="mt-4 border-t border-slate-100 pt-2.5 text-2xs text-slate-400">
-            {latest?.timestamp ? (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono text-slate-500">
-                  {latest.metadata?.hardwareId}
-                </span>
-                <span>{formatRelativeTimeVi(latest.timestamp)}</span>
-              </div>
-            ) : (
-              <span>Chờ bản tin cảm biến...</span>
-            )}
-          </div>
-        </div>
-
-        {/* Live Telemetry Matrix */}
-        <div className="card flex flex-col justify-between p-5 lg:col-span-7">
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <h2 className="section-title">Thông số thời gian thực</h2>
-              <span className="badge-neutral">
-                <span
-                  className={`dot ${
-                    stompConnected ? 'bg-emerald-500' : 'bg-slate-400'
-                  }`}
-                  aria-hidden="true"
-                />
-                {stompConnected ? 'Trực tiếp' : 'Định kỳ 15s'}
-              </span>
+        <section className="rounded-surface border border-border-base bg-surface p-5 lg:col-span-2">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-section font-semibold text-ink">
+              {t.roomDetail.chartTitle}
+            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => applyQuickRange(6)}
+              >
+                {t.telemetryExplorer.quickRanges.h6}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => applyQuickRange(24)}
+              >
+                {t.telemetryExplorer.quickRanges.h24}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => applyQuickRange(24 * 7)}
+              >
+                {t.telemetryExplorer.quickRanges.d7}
+              </Button>
             </div>
-
-            {latestQuery.isLoading ? (
-              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
-                <Skeleton className="h-16" />
-                <Skeleton className="h-16" />
-                <Skeleton className="h-16" />
-                <Skeleton className="h-16" />
-                <Skeleton className="h-16" />
-                <Skeleton className="h-16" />
-              </div>
-            ) : (
-              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
-                <div className="rounded-lg border border-slate-100 bg-slate-50/50 p-3">
-                  <span className="metric-label">Nhiệt độ</span>
-                  <span className="mt-1 block metric-value">
-                    {formatMetrics.temperature(
-                      latest?.environment?.temperature
-                    )}
-                  </span>
-                </div>
-
-                <div className="rounded-lg border border-slate-100 bg-slate-50/50 p-3">
-                  <span className="metric-label">Độ ẩm</span>
-                  <span className="mt-1 block metric-value">
-                    {formatMetrics.humidity(latest?.environment?.humidity)}
-                  </span>
-                </div>
-
-                <div className="rounded-lg border border-slate-100 bg-slate-50/50 p-3">
-                  <span className="metric-label">Ánh sáng</span>
-                  <span className="mt-1 block metric-value">
-                    {formatMetrics.lux(latest?.environment?.lux)}
-                  </span>
-                </div>
-
-                <div className="rounded-lg border border-slate-100 bg-slate-50/50 p-3">
-                  <span className="metric-label">Độ ồn TB</span>
-                  <span className="mt-1 block metric-value">
-                    {formatMetrics.noise(latest?.acoustics?.noiseAvg)}
-                  </span>
-                </div>
-
-                <div className="rounded-lg border border-slate-100 bg-slate-50/50 p-3">
-                  <span className="metric-label">Bụi PM2.5</span>
-                  <span className="mt-1 block metric-value">
-                    {formatMetrics.pm(latest?.airQuality?.pm2_5)}
-                  </span>
-                </div>
-
-                <div className="rounded-lg border border-slate-100 bg-slate-50/50 p-3">
-                  <span className="metric-label">Wi-Fi RSSI</span>
-                  <span className="mt-1 block metric-value">
-                    {formatMetrics.rssi(latest?.wifiRssi)}
-                  </span>
-                </div>
-              </div>
-            )}
           </div>
 
-          {/* Collapsible Secondary Metrics & Standard Thresholds */}
-          <div className="mt-4">
-            <CollapsibleSection
-              title="Thông số phụ & Ngưỡng tiêu chuẩn"
-              compact
-              defaultOpen={false}
+          <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Input
+              type="datetime-local"
+              aria-label={t.telemetry.startTime}
+              value={startInput}
+              onChange={(e) => setStartInput(e.target.value)}
+            />
+            <Input
+              type="datetime-local"
+              aria-label={t.telemetry.endTime}
+              value={endInput}
+              onChange={(e) => setEndInput(e.target.value)}
+            />
+            <Select
+              aria-label={t.chart.intervalPrefix}
+              value={interval}
+              onChange={(e) => setInterval(e.target.value as BucketInterval)}
             >
-              <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-                <div>
-                  <span className="text-2xs text-slate-400">Độ ồn đỉnh</span>
-                  <p className="font-mono font-medium text-slate-800">
-                    {formatMetrics.noise(latest?.acoustics?.noisePeak)}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-2xs text-slate-400">Bụi PM1.0</span>
-                  <p className="font-mono font-medium text-slate-800">
-                    {formatMetrics.pm(latest?.airQuality?.pm1_0)}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-2xs text-slate-400">Bụi PM4.0</span>
-                  <p className="font-mono font-medium text-slate-800">
-                    {formatMetrics.pm(latest?.airQuality?.pm4_0)}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-2xs text-slate-400">Bụi PM10</span>
-                  <p className="font-mono font-medium text-slate-800">
-                    {formatMetrics.pm(latest?.airQuality?.pm10)}
-                  </p>
-                </div>
-              </div>
-              <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-100 pt-2 text-2xs text-slate-500">
-                <span>Nhiệt độ chuẩn: 22–25°C</span>
-                <span>Độ ẩm chuẩn: 45–65%RH</span>
-                <span>Ánh sáng chuẩn: 300–500 lux</span>
-                <span>Độ ồn chuẩn: &lt; 45 dBA</span>
-              </div>
-            </CollapsibleSection>
+              <option value="15m">15m</option>
+              <option value="1h">1h</option>
+              <option value="1d">1d</option>
+            </Select>
           </div>
-        </div>
-      </div>
 
-      {/* Historical Downsampled Buckets Chart Section */}
-      <section
-        aria-label="Biểu đồ chuỗi thời gian nén Min-Max-Avg"
-        className="card space-y-4 p-5"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-          <h2 className="section-title">Biểu đồ lịch sử (Min – Max – Avg)</h2>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Quick Presets */}
-            <div className="flex flex-wrap items-center gap-1">
-              <button
-                type="button"
-                onClick={() => applyQuickPreset(6, '15m')}
-                className="btn-secondary btn-sm h-7 px-2 text-xs"
-              >
-                6h
-              </button>
-              <button
-                type="button"
-                onClick={() => applyQuickPreset(24, '15m')}
-                className="btn-secondary btn-sm h-7 px-2 text-xs"
-              >
-                24h
-              </button>
-              <button
-                type="button"
-                onClick={() => applyQuickPreset(24 * 7, '1h')}
-                className="btn-secondary btn-sm h-7 px-2 text-xs"
-              >
-                7 ngày
-              </button>
-              <button
-                type="button"
-                onClick={() => applyQuickPreset(24 * 30, '1d')}
-                className="btn-secondary btn-sm h-7 px-2 text-xs"
-              >
-                30 ngày
-              </button>
-            </div>
-
-            {/* Interval Selector */}
-            <div className="segmented" role="group" aria-label="Độ mịn">
-              {(['15m', '1h', '1d'] as BucketInterval[]).map((iv) => (
-                <button
-                  key={iv}
-                  type="button"
-                  onClick={() => setIntervalState(iv)}
-                  className={`segmented-item px-2 py-0.5 text-xs ${
-                    interval === iv ? 'segmented-item-active' : ''
-                  }`}
-                >
-                  {iv}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowCustomRange((v) => !v)}
-              className={`btn-secondary btn-sm h-7 px-2.5 text-xs ${
-                showCustomRange ? 'bg-slate-100 text-slate-900' : ''
-              }`}
-            >
-              Tùy chỉnh
-            </button>
-          </div>
-        </div>
-
-        {/* Expandable Custom Date-Time Range Controls */}
-        {showCustomRange && (
-          <div className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-100 bg-slate-50 p-3">
-            <div className="min-w-[200px] flex-1">
-              <label htmlFor="bucket-start" className="label">
-                Bắt đầu
-              </label>
-              <input
-                id="bucket-start"
-                type="datetime-local"
-                value={startLocal}
-                onChange={(e) => setStartLocal(e.target.value)}
-                className="input text-xs"
-              />
-            </div>
-
-            <div className="min-w-[200px] flex-1">
-              <label htmlFor="bucket-end" className="label">
-                Kết thúc
-              </label>
-              <input
-                id="bucket-end"
-                type="datetime-local"
-                value={endLocal}
-                onChange={(e) => setEndLocal(e.target.value)}
-                className="input text-xs"
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Client-side Bucket Range Guard Banner */}
-        {!bucketValidation.valid && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900"
-          >
-            <div>
-              <p className="font-semibold">
-                {bucketValidation.errorCode
-                  ? ERROR_MESSAGES_VI[bucketValidation.errorCode]
-                  : ERROR_MESSAGES_VI[7002]}
-              </p>
-              {bucketValidation.errorCode === 7002 && (
-                <p className="mt-0.5 text-amber-700">
-                  Số điểm ước tính: <strong>{bucketValidation.bucketCount}</strong> buckets (vượt giới hạn 1000).
-                </p>
-              )}
-            </div>
-            {bucketValidation.errorCode === 7002 && (
-              <button
-                type="button"
-                onClick={handleAutoRecommendInterval}
-                className="btn-primary btn-sm bg-amber-600 hover:bg-amber-700"
-              >
-                Tự động chọn độ mịn
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Chart Area */}
-        <div className="pt-2">
-          {bucketsQuery.isLoading ? (
-            <Skeleton className="h-72 w-full" />
+          {!rangeCheck.valid && rangeCheck.errorCode ? (
+            <ErrorBanner message={t.errors[rangeCheck.errorCode]} />
+          ) : bucketsQuery.isLoading ? (
+            <Skeleton className="h-[260px] w-full rounded-control" />
           ) : bucketsQuery.isError ? (
             <ErrorBanner
-              message="Không thể tải dữ liệu biểu đồ chuỗi thời gian nén."
+              message={t.telemetryExplorer.loadError}
               onRetry={() => void bucketsQuery.refetch()}
             />
           ) : (
@@ -568,8 +495,124 @@ export default function RoomDetailPage() {
               interval={interval}
             />
           )}
+        </section>
+      </div>
+
+      <CollapsibleSection title={t.roomDetail.secondarySection} defaultOpen={false}>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="rounded-control border border-border-base bg-page px-3 py-2.5">
+            <p className="text-caption text-ink-muted">{t.roomDetail.luxLabel}</p>
+            <p className="mt-1 text-body font-semibold text-ink tabular-nums">
+              {formatMetrics.lux(env?.lux, locale)}
+            </p>
+          </div>
+          <div className="rounded-control border border-border-base bg-page px-3 py-2.5">
+            <p className="text-caption text-ink-muted">{t.roomDetail.pm1Label}</p>
+            <p className="mt-1 text-body font-semibold text-ink tabular-nums">
+              {formatMetrics.pm(air?.pm1_0, locale)}
+            </p>
+          </div>
+          <div className="rounded-control border border-border-base bg-page px-3 py-2.5">
+            <p className="text-caption text-ink-muted">{t.roomDetail.pm10Label}</p>
+            <p className="mt-1 text-body font-semibold text-ink tabular-nums">
+              {formatMetrics.pm(air?.pm10, locale)}
+            </p>
+          </div>
+          <div className="rounded-control border border-border-base bg-page px-3 py-2.5">
+            <p className="text-caption text-ink-muted">{t.roomDetail.areaLabel}</p>
+            <p className="mt-1 text-body font-semibold text-ink tabular-nums">
+              {formatMetrics.area(parsedRoom.areaM2, locale)}
+            </p>
+          </div>
+          <div className="rounded-control border border-border-base bg-page px-3 py-2.5">
+            <p className="text-caption text-ink-muted">
+              {t.roomDetail.capacityLabel}
+            </p>
+            <p className="mt-1 text-body font-semibold text-ink tabular-nums">
+              {typeof room?.capacity === 'number'
+                ? `${room.capacity} ${t.common.seatsUnit}`
+                : '--'}
+            </p>
+          </div>
         </div>
-      </section>
+      </CollapsibleSection>
+
+      {capabilities.canViewAlerts && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-section font-semibold text-ink">
+              {t.roomDetail.alertsSectionTitle}
+            </h2>
+            <ButtonLink href="/alerts" variant="text" size="sm">
+              {t.roomDetail.viewAllAlerts}
+            </ButtonLink>
+          </div>
+
+          {alertsQuery.isLoading ? (
+            <Skeleton className="h-32 w-full rounded-surface" />
+          ) : roomAlerts.length === 0 ? (
+            <EmptyState title={t.roomDetail.emptyAlerts} />
+          ) : (
+            <TableSurface>
+              <TableScroll>
+                <Table>
+                  <TableHead>
+                    <tr>
+                      <TableHeaderCell>{t.alerts.columns.severity}</TableHeaderCell>
+                      <TableHeaderCell>{t.alerts.columns.incident}</TableHeaderCell>
+                      <TableHeaderCell align="right">
+                        {t.alerts.columns.valueThreshold}
+                      </TableHeaderCell>
+                      <TableHeaderCell>{t.alerts.columns.time}</TableHeaderCell>
+                      <TableHeaderCell>{t.alerts.columns.status}</TableHeaderCell>
+                    </tr>
+                  </TableHead>
+                  <TableBody>
+                    {roomAlerts.map((alert) => {
+                      const statusTone =
+                        alert.status === 'RESOLVED'
+                          ? 'ok'
+                          : alert.status === 'ACKNOWLEDGED'
+                            ? 'warn'
+                            : 'danger';
+                      return (
+                        <TableRow key={alert.id}>
+                          <TableCell>
+                            <SeverityBadge severity={alert.severity} />
+                          </TableCell>
+                          <TableCell className="text-ink">
+                            {t.alerts.types[alert.type] ?? alert.type}
+                          </TableCell>
+                          <TableCell align="right" className="tabular-nums text-ink">
+                            {resolveAlertValueCell(
+                              alert,
+                              locale,
+                              t.alerts.disconnectedValue
+                            )}
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap text-ink-muted tabular-nums">
+                            {nowMs > 0
+                              ? formatRelativeTime(alert.startedAt, nowMs, locale)
+                              : formatDateTime(alert.startedAt, locale)}
+                          </TableCell>
+                          <TableCell>
+                            <StatusIndicator
+                              tone={statusTone}
+                              label={
+                                t.alerts.statuses[alert.status] ?? alert.status
+                              }
+                            />
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </TableScroll>
+            </TableSurface>
+          )}
+        </section>
+      )}
     </div>
   );
 }

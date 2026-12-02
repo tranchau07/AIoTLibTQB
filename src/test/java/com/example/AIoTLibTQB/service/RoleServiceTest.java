@@ -158,7 +158,6 @@ class RoleServiceTest {
 
             assertThat(result.getName()).isEqualTo("USER");
 
-            // Xác minh PERF-02: mongoTemplate.updateMulti được gọi chính xác 1 lần
             ArgumentCaptor<Query> queryCaptor = ArgumentCaptor.forClass(Query.class);
             ArgumentCaptor<Update> updateCaptor = ArgumentCaptor.forClass(Update.class);
             verify(mongoTemplate, times(1)).updateMulti(queryCaptor.capture(), updateCaptor.capture(), eq(User.class));
@@ -170,7 +169,6 @@ class RoleServiceTest {
             Update capturedUpdate = updateCaptor.getValue();
             assertThat(capturedUpdate.getUpdateObject().toString()).contains("roles.$");
 
-            // Đảm bảo không gọi userRepository.save theo cách lặp N+1 cũ
             verify(userRepository, never()).save(any(User.class));
         }
     }

@@ -13,11 +13,6 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
 
 import java.util.List;
 
-/**
- * WebSocket STOMP configuration endpoint at /ws-aiot.
- * Enforces allowed origins from property 'cors.allowed-origins' (never "*").
- * Registers simple broker for /topic and intercepts inbound channel with StompChannelInterceptor.
- */
 @Configuration
 @EnableWebSocketMessageBroker
 @RequiredArgsConstructor
@@ -35,19 +30,17 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 ? allowedOrigins.toArray(new String[0])
                 : new String[]{"http://localhost:3000", "http://localhost:8081"};
 
-        // WebSocket endpoint with SockJS fallback
         registry.addEndpoint("/ws-aiot")
                 .setAllowedOrigins(origins)
                 .withSockJS();
 
-        // Direct WebSocket endpoint without SockJS
         registry.addEndpoint("/ws-aiot")
                 .setAllowedOrigins(origins);
     }
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
-        // In-memory message broker for subscription topics: /topic/rooms/{roomId}/telemetry, /topic/alerts
+
         registry.enableSimpleBroker("/topic");
         registry.setApplicationDestinationPrefixes("/app");
     }

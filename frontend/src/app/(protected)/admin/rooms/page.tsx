@@ -1,14 +1,33 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, Map, Pencil, Plus, Trash2 } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { Plus } from 'lucide-react';
 import {
+  Button,
+  ButtonLink,
+  CollapsibleSection,
   EmptyState,
   ErrorBanner,
+  FormField,
+  Input,
   ModalDialog,
+  PageHeader,
   PaginationBar,
+  RowActionMenu,
+  Select,
   Skeleton,
+  StatusIndicator,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeaderCell,
+  TableRow,
+  TableScroll,
+  TableSurface,
+  Textarea,
   useToast,
 } from '@/components/ui/primitives';
 import { useAuthStore } from '@/features/auth/store';
@@ -19,17 +38,11 @@ import {
   useUpdateRoomMutation,
   useUpdateRoomThresholdsMutation,
 } from '@/features/rooms/queries';
+import { useI18n } from '@/i18n';
+import { formatNumber, MISSING_METRIC_PLACEHOLDER } from '@/lib/format/metrics';
+import { parseRoomDisplay, resolveDynamicFloors } from '@/lib/format/roomDisplay';
 import { ApiError } from '@/lib/http/error-mapper';
-import { ERROR_MESSAGES_VI, UI_TEXT_VI } from '@/messages/vi';
 import type { RoomResponse, RoomType } from '@/types/api';
-
-const ROOM_TYPE_LABELS: Record<RoomType, string> = {
-  STUDY_ROOM: 'Phòng tự học / đọc',
-  BOOK_STORAGE: 'Kho lưu trữ sách',
-  CIRCULATION_HALL: 'Sảnh mượn trả',
-};
-
-const FLOOR_OPTIONS = [0, 1, 2, 3, 4, 5];
 
 interface RoomFormState {
   code: string;
@@ -48,6 +61,49 @@ interface RoomFormState {
   pm25Max: string;
 }
 
+function getDefaultThresholdsForType(type: RoomType): Pick<
+  RoomFormState,
+  | 'noiseAvgMax'
+  | 'noisePeakMax'
+  | 'noisePeakImmediate'
+  | 'tempMax'
+  | 'humidityMin'
+  | 'humidityMax'
+  | 'pm25Max'
+> {
+  if (type === 'BOOK_STORAGE') {
+    return {
+      noiseAvgMax: '70',
+      noisePeakMax: '80',
+      noisePeakImmediate: '85',
+      tempMax: '24',
+      humidityMin: '45',
+      humidityMax: '60',
+      pm25Max: '35',
+    };
+  }
+  if (type === 'CIRCULATION_HALL') {
+    return {
+      noiseAvgMax: '70',
+      noisePeakMax: '80',
+      noisePeakImmediate: '85',
+      tempMax: '32',
+      humidityMin: '35',
+      humidityMax: '70',
+      pm25Max: '50',
+    };
+  }
+  return {
+    noiseAvgMax: '65',
+    noisePeakMax: '75',
+    noisePeakImmediate: '85',
+    tempMax: '32',
+    humidityMin: '35',
+    humidityMax: '70',
+    pm25Max: '50',
+  };
+}
+
 const DEFAULT_FORM: RoomFormState = {
   code: '',
   name: '',
@@ -56,22 +112,23 @@ const DEFAULT_FORM: RoomFormState = {
   targetComfortScore: '80',
   type: 'STUDY_ROOM',
   description: '',
-  noiseAvgMax: '65',
-  noisePeakMax: '75',
-  noisePeakImmediate: '85',
-  tempMax: '32',
-  humidityMin: '45',
-  humidityMax: '60',
-  pm25Max: '50',
+  ...getDefaultThresholdsForType('STUDY_ROOM'),
 };
 
 export default function AdminRoomsPage() {
+  const router = useRouter();
   const capabilities = useAuthStore((s) => s.capabilities);
+  const { locale, t } = useI18n();
   const { pushToast } = useToast();
 
   const [page, setPage] = useState(0);
   const [selectedFloor, setSelectedFloor] = useState<number | undefined>(
     undefined
+  );
+
+  const allRoomsForFloorsQuery = useRoomsQuery(
+    { page: 0, size: 100 },
+    capabilities.canManageRooms
   );
 
   const roomsQuery = useRoomsQuery(
@@ -88,29 +145,41 @@ export default function AdminRoomsPage() {
   const updateThresholdsMutation = useUpdateRoomThresholdsMutation();
   const deleteMutation = useDeleteRoomMutation();
 
-  // Create / Edit Modal state
   const [formOpen, setFormOpen] = useState(false);
   const [editingRoom, setEditingRoom] = useState<RoomResponse | null>(null);
   const [form, setForm] = useState<RoomFormState>(DEFAULT_FORM);
+  const [thresholdsCustomized, setThresholdsCustomized] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Delete Confirm Modal state (FE-SEC-06)
   const [deletingRoom, setDeletingRoom] = useState<RoomResponse | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const availableFloors = useMemo(() => {
+    const source =
+      allRoomsForFloorsQuery.data?.content ?? roomsQuery.data?.content ?? [];
+    const floors = resolveDynamicFloors(source);
+    if (selectedFloor !== undefined && !floors.includes(selectedFloor)) {
+      return [...floors, selectedFloor].sort((a, b) => a - b);
+    }
+    return floors;
+  }, [allRoomsForFloorsQuery.data, roomsQuery.data, selectedFloor]);
 
   const openCreateModal = () => {
     setEditingRoom(null);
     setForm({
       ...DEFAULT_FORM,
-      floor: selectedFloor ?? 1,
+      floor: selectedFloor ?? availableFloors[0] ?? 1,
     });
+    setThresholdsCustomized(false);
     setFormError(null);
     setFormOpen(true);
   };
 
   const openEditModal = (room: RoomResponse) => {
     setEditingRoom(room);
+    const rType = room.type ?? 'STUDY_ROOM';
     const th = room.thresholds;
+    const defaults = getDefaultThresholdsForType(rType);
     setForm({
       code: room.code,
       name: room.name,
@@ -120,46 +189,107 @@ export default function AdminRoomsPage() {
         room.targetComfortScore !== undefined
           ? String(room.targetComfortScore)
           : '80',
-      type: room.type ?? 'STUDY_ROOM',
+      type: rType,
       description: room.description ?? '',
-      noiseAvgMax: String(th?.noiseAvgMax ?? 65),
-      noisePeakMax: String(th?.noisePeakMax ?? 75),
-      noisePeakImmediate: String(th?.noisePeakImmediate ?? 85),
-      tempMax: String(th?.tempMax ?? 32),
-      humidityMin: String(th?.humidityMin ?? 45),
-      humidityMax: String(th?.humidityMax ?? 60),
-      pm25Max: String(th?.pm25Max ?? 50),
+      noiseAvgMax: String(th?.noiseAvgMax ?? defaults.noiseAvgMax),
+      noisePeakMax: String(th?.noisePeakMax ?? defaults.noisePeakMax),
+      noisePeakImmediate: String(
+        th?.noisePeakImmediate ?? defaults.noisePeakImmediate
+      ),
+      tempMax: String(th?.tempMax ?? defaults.tempMax),
+      humidityMin: String(th?.humidityMin ?? defaults.humidityMin),
+      humidityMax: String(th?.humidityMax ?? defaults.humidityMax),
+      pm25Max: String(th?.pm25Max ?? defaults.pm25Max),
     });
+    setThresholdsCustomized(true);
     setFormError(null);
     setFormOpen(true);
   };
 
-  const handleFormSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitRoomForm = async (redirectToPolygon = false) => {
     setFormError(null);
 
     const trimmedCode = form.code.trim().toUpperCase();
     const trimmedName = form.name.trim();
 
     if (!editingRoom && !trimmedCode) {
-      setFormError(ERROR_MESSAGES_VI[5003]);
+      setFormError(t.errors[5003]);
       return;
     }
     if (!trimmedName) {
-      setFormError(ERROR_MESSAGES_VI[5004]);
+      setFormError(t.errors[5004]);
       return;
     }
-    if (!Number.isFinite(form.floor) || form.floor < 0) {
-      setFormError(ERROR_MESSAGES_VI[5005]);
+    if (!Number.isFinite(form.floor) || form.floor < 0 || form.floor > 20) {
+      setFormError(t.errors[9002]);
       return;
     }
 
     const parsedCapacity =
       form.capacity.trim() !== '' ? Number(form.capacity) : undefined;
+    if (
+      parsedCapacity !== undefined &&
+      (!Number.isFinite(parsedCapacity) || parsedCapacity < 0)
+    ) {
+      setFormError(t.errors[9002]);
+      return;
+    }
+
     const parsedTarget =
       form.targetComfortScore.trim() !== ''
         ? Number(form.targetComfortScore)
         : undefined;
+    if (
+      parsedTarget !== undefined &&
+      (!Number.isFinite(parsedTarget) || parsedTarget < 0 || parsedTarget > 100)
+    ) {
+      setFormError(t.errors[9002]);
+      return;
+    }
+
+    const defaults = getDefaultThresholdsForType(form.type);
+    const noiseAvg =
+      Number(form.noiseAvgMax) || Number(defaults.noiseAvgMax);
+    const noisePeak =
+      Number(form.noisePeakMax) || Number(defaults.noisePeakMax);
+    const noiseImmediate =
+      Number(form.noisePeakImmediate) || Number(defaults.noisePeakImmediate);
+    const tempMax = Number(form.tempMax) || Number(defaults.tempMax);
+    const pm25Max = Number(form.pm25Max) || Number(defaults.pm25Max);
+    const humMin =
+      form.type === 'BOOK_STORAGE'
+        ? Number(form.humidityMin) || Number(defaults.humidityMin)
+        : editingRoom?.thresholds?.humidityMin ?? null;
+    const humMax =
+      form.type === 'BOOK_STORAGE'
+        ? Number(form.humidityMax) || Number(defaults.humidityMax)
+        : editingRoom?.thresholds?.humidityMax ?? null;
+
+    if (editingRoom || thresholdsCustomized) {
+      if (noiseAvg >= noisePeak || noisePeak > noiseImmediate) {
+        setFormError(t.rooms.form.invalidNoiseThresholds);
+        return;
+      }
+      if (
+        form.type === 'BOOK_STORAGE' &&
+        humMin !== null &&
+        humMax !== null &&
+        humMin >= humMax
+      ) {
+        setFormError(t.rooms.form.invalidHumidityThresholds);
+        return;
+      }
+    }
+
+    const thresholdPayload = {
+      noiseAvgMax: noiseAvg,
+      noisePeakMax: noisePeak,
+      noisePeakImmediate: noiseImmediate,
+      tempMax,
+      humidityMin: humMin,
+      humidityMax: humMax,
+      pm25Max,
+    };
 
     try {
       if (editingRoom) {
@@ -176,29 +306,16 @@ export default function AdminRoomsPage() {
         });
         await updateThresholdsMutation.mutateAsync({
           id: editingRoom.id,
-          body: {
-            noiseAvgMax: Number(form.noiseAvgMax) || 65,
-            noisePeakMax: Number(form.noisePeakMax) || 75,
-            noisePeakImmediate: Number(form.noisePeakImmediate) || 85,
-            tempMax: Number(form.tempMax) || 32,
-            humidityMin:
-              form.type === 'BOOK_STORAGE'
-                ? Number(form.humidityMin) || 45
-                : editingRoom.thresholds?.humidityMin ?? null,
-            humidityMax:
-              form.type === 'BOOK_STORAGE'
-                ? Number(form.humidityMax) || 60
-                : editingRoom.thresholds?.humidityMax ?? null,
-            pm25Max: Number(form.pm25Max) || 50,
-          },
+          body: thresholdPayload,
         });
         pushToast({
-          title: 'Đã cập nhật phòng',
-          message: `Phòng ${editingRoom.code} (${trimmedName}) đã được lưu.`,
+          title: t.rooms.updatedToast,
+          message: editingRoom.code,
           variant: 'success',
         });
+        setFormOpen(false);
       } else {
-        await createMutation.mutateAsync({
+        const created = await createMutation.mutateAsync({
           code: trimmedCode,
           name: trimmedName,
           floor: form.floor,
@@ -206,21 +323,30 @@ export default function AdminRoomsPage() {
           targetComfortScore: parsedTarget,
           type: form.type,
           description: form.description.trim() || undefined,
+          ...(thresholdsCustomized ? { thresholds: thresholdPayload } : {}),
         });
         pushToast({
-          title: 'Đã thêm phòng mới',
-          message: `Phòng ${trimmedCode} (${trimmedName}) đã được tạo.`,
+          title: t.rooms.createdToast,
+          message: trimmedCode,
           variant: 'success',
         });
+        setFormOpen(false);
+        if (redirectToPolygon && created?.id) {
+          router.push(`/admin/rooms/${encodeURIComponent(created.id)}/polygon`);
+        }
       }
-      setFormOpen(false);
     } catch (err) {
       const msg =
         err instanceof ApiError
-          ? err.message
-          : ERROR_MESSAGES_VI[9999];
+          ? t.errors[err.code] ?? err.message
+          : t.errors[9999];
       setFormError(msg);
     }
+  };
+
+  const handleFormSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitRoomForm(false);
   };
 
   const handleConfirmDelete = async () => {
@@ -229,20 +355,16 @@ export default function AdminRoomsPage() {
     try {
       await deleteMutation.mutateAsync(deletingRoom.id);
       pushToast({
-        title: 'Đã xóa phòng',
-        message: `Phòng ${deletingRoom.code} đã được gỡ khỏi hệ thống.`,
+        title: t.rooms.deletedToast,
+        message: deletingRoom.code,
         variant: 'info',
       });
       setDeletingRoom(null);
     } catch (err) {
       if (err instanceof ApiError && err.code === 5006) {
-        setDeleteError(ERROR_MESSAGES_VI[5006]);
+        setDeleteError(t.errors[5006]);
       } else {
-        const msg =
-          err instanceof ApiError
-            ? err.message
-            : ERROR_MESSAGES_VI[9999];
-        setDeleteError(msg);
+        setDeleteError(err instanceof ApiError ? err.message : t.errors[9999]);
       }
     }
   };
@@ -254,38 +376,38 @@ export default function AdminRoomsPage() {
   if (!capabilities.canManageRooms) {
     return (
       <div className="page">
-        <ErrorBanner message={ERROR_MESSAGES_VI[1007]} />
+        <ErrorBanner message={t.errors[1007]} />
       </div>
     );
   }
 
   return (
     <div className="page">
-      {/* Header */}
-      <div className="page-header">
-        <h1 className="page-title">Phòng đọc</h1>
 
-        <div className="flex items-center gap-2">
-          <Link href="/floorplan" className="btn-secondary btn-sm">
-            Bản đồ mặt bằng
-          </Link>
-          {capabilities.canManageRooms && (
-            <button
-              type="button"
-              onClick={openCreateModal}
-              className="btn-primary btn-sm"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Thêm phòng
-            </button>
-          )}
-        </div>
-      </div>
+      <PageHeader
+        title={t.rooms.title}
+        actions={
+          <>
+            <ButtonLink href="/floorplan" variant="secondary" size="md">
+              {t.rooms.floorplanButton}
+            </ButtonLink>
+            <Button variant="primary" size="md" onClick={openCreateModal}>
+              <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+              <span>{t.rooms.addRoom}</span>
+            </Button>
+          </>
+        }
+      />
 
-      {/* Filter Bar */}
       <div className="flex flex-wrap items-center gap-3">
-        <span className="eyebrow">Tầng</span>
-        <div className="segmented" role="group" aria-label="Lọc theo tầng">
+        <span className="text-caption font-medium text-ink-muted">
+          {t.rooms.floorFilterLabel}
+        </span>
+        <div
+          className="flex flex-wrap items-center gap-2"
+          role="group"
+          aria-label={t.rooms.floorFilterLabel}
+        >
           <button
             type="button"
             onClick={() => {
@@ -293,15 +415,15 @@ export default function AdminRoomsPage() {
               setPage(0);
             }}
             aria-pressed={selectedFloor === undefined}
-            className={
+            className={`h-9 whitespace-nowrap rounded-control border px-3 text-body font-medium transition-colors ${
               selectedFloor === undefined
-                ? 'segmented-item-active'
-                : 'segmented-item'
-            }
+                ? 'border-primary bg-primary-soft text-primary'
+                : 'border-border-input bg-surface text-ink-muted hover:bg-page hover:text-ink'
+            }`}
           >
-            Tất cả
+            {t.rooms.allFloors}
           </button>
-          {FLOOR_OPTIONS.map((f) => (
+          {availableFloors.map((f) => (
             <button
               key={f}
               type="button"
@@ -310,174 +432,172 @@ export default function AdminRoomsPage() {
                 setPage(0);
               }}
               aria-pressed={selectedFloor === f}
-              className={
-                selectedFloor === f ? 'segmented-item-active' : 'segmented-item'
-              }
+              className={`h-9 whitespace-nowrap rounded-control border px-3 text-body font-medium transition-colors ${
+                selectedFloor === f
+                  ? 'border-primary bg-primary-soft text-primary'
+                  : 'border-border-input bg-surface text-ink-muted hover:bg-page hover:text-ink'
+              }`}
             >
-              Tầng {f}
+              {t.common.floor(f)}
             </button>
           ))}
         </div>
       </div>
 
-      {/* 4-State Table View (FE-UI-01) */}
       {roomsQuery.isLoading ? (
-        <div className="card card-body space-y-3">
+        <div className="space-y-3 rounded-surface border border-border-base bg-surface p-4">
           <Skeleton className="h-9 w-full" />
-          <Skeleton className="h-11 w-full" />
-          <Skeleton className="h-11 w-full" />
-          <Skeleton className="h-11 w-full" />
-          <Skeleton className="h-11 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
         </div>
       ) : roomsQuery.isError ? (
         <ErrorBanner
           message={
             roomsQuery.error instanceof ApiError
               ? roomsQuery.error.message
-              : ERROR_MESSAGES_VI[9999]
+              : t.errors[9999]
           }
           onRetry={() => void roomsQuery.refetch()}
         />
       ) : rooms.length === 0 ? (
         <EmptyState
-          title={UI_TEXT_VI.emptyRoomsFloor}
-          description="Chưa có phòng nào trong phạm vi lọc hiện tại."
-          actionLabel={
-            capabilities.canManageRooms ? 'Thêm phòng đầu tiên' : undefined
-          }
-          onAction={capabilities.canManageRooms ? openCreateModal : undefined}
+          title={t.rooms.emptyTitle}
+          description={t.rooms.emptyDesc}
+          actionLabel={t.rooms.addRoom}
+          onAction={openCreateModal}
         />
       ) : (
-        <div className="card overflow-hidden">
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Mã phòng</th>
-                  <th>Tên phòng</th>
-                  <th>Tầng</th>
-                  <th>Loại</th>
-                  <th className="text-right">Sức chứa</th>
-                  <th className="text-right">Điểm mục tiêu</th>
-                  <th>Mặt bằng</th>
-                  <th className="text-right">
-                    <span className="sr-only">Thao tác</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
+        <TableSurface>
+          <TableScroll>
+            <Table>
+              <TableHead>
+                <TableRow>
+                  <TableHeaderCell>{t.rooms.columns.room}</TableHeaderCell>
+                  <TableHeaderCell>{t.rooms.columns.floor}</TableHeaderCell>
+                  <TableHeaderCell>{t.rooms.columns.type}</TableHeaderCell>
+                  <TableHeaderCell align="right">
+                    {t.rooms.columns.area}
+                  </TableHeaderCell>
+                  <TableHeaderCell align="right">
+                    {t.rooms.columns.capacity}
+                  </TableHeaderCell>
+                  <TableHeaderCell align="right">
+                    {t.rooms.columns.targetScore}
+                  </TableHeaderCell>
+                  <TableHeaderCell>{t.rooms.columns.floorplan}</TableHeaderCell>
+                  <TableHeaderCell align="right">
+                    {t.rooms.columns.actions}
+                  </TableHeaderCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
                 {rooms.map((room) => {
+                  const parsed = parseRoomDisplay(room);
                   const vertexCount = room.boundaryPolygon?.length ?? 0;
                   const hasValidPolygon = vertexCount >= 3;
 
                   return (
-                    <tr key={room.id}>
-                      <td>
+                    <TableRow key={room.id}>
+                      <TableCell className="max-w-[260px]">
                         <Link
                           href={`/rooms/${room.id}`}
-                          className="font-mono text-[13px] font-medium text-slate-900 hover:text-brand-600"
+                          title={parsed.fullName}
+                          className="block truncate font-medium text-ink hover:text-primary"
                         >
-                          {room.code}
+                          {parsed.shortName}
                         </Link>
-                      </td>
-                      <td>
-                        <div className="font-medium text-slate-900">
-                          {room.name}
+                        <span className="block truncate font-mono text-caption text-ink-muted">
+                          {parsed.code}
+                        </span>
+                      </TableCell>
+
+                      <TableCell nowrap>{t.common.floor(room.floor)}</TableCell>
+
+                      <TableCell nowrap>
+                        <span className="text-ink-muted">
+                          {room.type
+                            ? t.rooms.types[room.type] ?? room.type
+                            : MISSING_METRIC_PLACEHOLDER}
+                        </span>
+                      </TableCell>
+
+                      <TableCell align="right" numeric nowrap>
+                        {parsed.areaM2 !== null
+                          ? formatNumber(parsed.areaM2, 1, undefined, locale)
+                          : MISSING_METRIC_PLACEHOLDER}
+                      </TableCell>
+
+                      <TableCell align="right" numeric nowrap>
+                        {room.capacity !== undefined
+                          ? `${room.capacity} ${t.common.seatsUnit}`
+                          : MISSING_METRIC_PLACEHOLDER}
+                      </TableCell>
+
+                      <TableCell align="right" numeric nowrap>
+                        {room.targetComfortScore !== undefined
+                          ? room.targetComfortScore
+                          : MISSING_METRIC_PLACEHOLDER}
+                      </TableCell>
+
+                      <TableCell nowrap>
+                        <StatusIndicator
+                          tone={hasValidPolygon ? 'ok' : 'warn'}
+                          label={
+                            hasValidPolygon
+                              ? t.rooms.polygonReady(vertexCount)
+                              : t.rooms.polygonMissing
+                          }
+                        />
+                      </TableCell>
+
+                      <TableCell align="right" nowrap>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => openEditModal(room)}
+                          >
+                            {t.common.edit}
+                          </Button>
+                          <RowActionMenu
+                            testId={`rooms-menu-${room.id}`}
+                            items={[
+                              {
+                                key: 'polygon',
+                                label: hasValidPolygon
+                                  ? t.rooms.editFloorplan
+                                  : t.rooms.drawFloorplan,
+                                href: `/admin/rooms/${room.id}/polygon`,
+                              },
+                              {
+                                key: 'details',
+                                label: t.common.details,
+                                href: `/rooms/${room.id}`,
+                              },
+                              ...(capabilities.canDeleteRoom
+                                ? [
+                                    {
+                                      key: 'delete',
+                                      label: t.common.delete,
+                                      danger: true,
+                                      onClick: () => {
+                                        setDeleteError(null);
+                                        setDeletingRoom(room);
+                                      },
+                                    },
+                                  ]
+                                : []),
+                            ]}
+                          />
                         </div>
-                        {room.description && (
-                          <div className="mt-0.5 line-clamp-1 text-xs text-slate-500">
-                            {room.description}
-                          </div>
-                        )}
-                      </td>
-                      <td className="tabular-nums">Tầng {room.floor}</td>
-                      <td className="text-slate-600">
-                        {room.type
-                          ? ROOM_TYPE_LABELS[room.type] ?? room.type
-                          : '—'}
-                      </td>
-                      <td className="text-right tabular-nums">
-                        {room.capacity !== undefined ? (
-                          <>
-                            <span className="text-slate-900">{room.capacity}</span>
-                            <span className="ml-1 text-xs text-slate-400">chỗ</span>
-                          </>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="text-right tabular-nums">
-                        {room.targetComfortScore !== undefined ? (
-                          <span className="font-medium text-slate-900">
-                            {room.targetComfortScore}
-                          </span>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td>
-                        <div className="flex flex-wrap items-center gap-2">
-                          {hasValidPolygon ? (
-                            <span className="badge-success">
-                              <span
-                                className="dot bg-emerald-500"
-                                aria-hidden="true"
-                              />
-                              {vertexCount} đỉnh
-                            </span>
-                          ) : (
-                            <span className="badge-warning">
-                              <span
-                                className="dot bg-amber-500"
-                                aria-hidden="true"
-                              />
-                              Chưa có đa giác
-                            </span>
-                          )}
-                          {capabilities.canManageRooms && (
-                            <Link
-                              href={`/admin/rooms/${room.id}/polygon`}
-                              className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:text-brand-700"
-                            >
-                              {hasValidPolygon ? 'Sửa' : 'Vẽ'}
-                              <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                            </Link>
-                          )}
-                        </div>
-                      </td>
-                      <td className="text-right">
-                        <div className="inline-flex items-center justify-end gap-1">
-                          {capabilities.canManageRooms && (
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(room)}
-                              className="btn-ghost btn-sm"
-                            >
-                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                              Sửa
-                            </button>
-                          )}
-                          {capabilities.canDeleteRoom && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDeleteError(null);
-                                setDeletingRoom(room);
-                              }}
-                              className="btn-danger-ghost btn-sm"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              Xóa
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
+              </TableBody>
+            </Table>
+          </TableScroll>
 
           <PaginationBar
             page={page}
@@ -485,25 +605,25 @@ export default function AdminRoomsPage() {
             totalElements={totalElements}
             onPageChange={setPage}
           />
-        </div>
+        </TableSurface>
       )}
 
-      {/* Modal Thêm / Sửa Phòng */}
       <ModalDialog
         open={formOpen}
-        title={editingRoom ? `Cập nhật phòng ${editingRoom.code}` : 'Thêm phòng'}
-        description="Thông tin không gian, tầng, sức chứa và điểm tiện nghi mục tiêu."
+        size="lg"
+        title={
+          editingRoom
+            ? t.rooms.editTitle(editingRoom.code)
+            : t.rooms.createTitle
+        }
         onClose={() => setFormOpen(false)}
       >
         <form onSubmit={(e) => void handleFormSubmit(e)} className="space-y-4">
           {formError && <ErrorBanner message={formError} />}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="room-code" className="label">
-                Mã phòng <span className="text-red-500">*</span>
-              </label>
-              <input
+            <FormField label={t.rooms.form.code} htmlFor="room-code" required>
+              <Input
                 id="room-code"
                 type="text"
                 required
@@ -512,19 +632,20 @@ export default function AdminRoomsPage() {
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, code: e.target.value }))
                 }
-                placeholder="VD: R-301"
-                className="input font-mono"
+                placeholder="TQB-301"
+                className="font-mono"
               />
-            </div>
+            </FormField>
 
-            <div>
-              <label htmlFor="room-floor" className="label">
-                Tầng <span className="text-red-500">*</span>
-              </label>
-              <input
+            <FormField
+              label={t.rooms.form.floor}
+              htmlFor="room-floor"
+              required
+            >
+              <Input
                 id="room-floor"
                 type="number"
-                min={1}
+                min={0}
                 max={20}
                 required
                 value={form.floor}
@@ -534,57 +655,57 @@ export default function AdminRoomsPage() {
                     floor: Number(e.target.value),
                   }))
                 }
-                className="input tabular-nums"
+                className="tabular-nums"
               />
-            </div>
+            </FormField>
 
             <div className="sm:col-span-2">
-              <label htmlFor="room-name" className="label">
-                Tên phòng <span className="text-red-500">*</span>
-              </label>
-              <input
-                id="room-name"
-                type="text"
+              <FormField
+                label={t.rooms.form.name}
+                htmlFor="room-name"
                 required
-                value={form.name}
-                onChange={(e) =>
-                  setForm((prev) => ({ ...prev, name: e.target.value }))
-                }
-                placeholder="VD: Phòng tự học tầng 3 - cánh Đông"
-                className="input"
-              />
+              >
+                <Input
+                  id="room-name"
+                  type="text"
+                  required
+                  value={form.name}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, name: e.target.value }))
+                  }
+                />
+              </FormField>
             </div>
 
             <div className="sm:col-span-2">
-              <label htmlFor="room-type" className="label">
-                Loại không gian
-              </label>
-              <select
-                id="room-type"
-                value={form.type}
-                onChange={(e) =>
-                  setForm((prev) => ({
-                    ...prev,
-                    type: e.target.value as RoomType,
-                  }))
-                }
-                className="select"
-              >
-                <option value="STUDY_ROOM">{ROOM_TYPE_LABELS.STUDY_ROOM}</option>
-                <option value="BOOK_STORAGE">
-                  {ROOM_TYPE_LABELS.BOOK_STORAGE}
-                </option>
-                <option value="CIRCULATION_HALL">
-                  {ROOM_TYPE_LABELS.CIRCULATION_HALL}
-                </option>
-              </select>
+              <FormField label={t.rooms.form.type} htmlFor="room-type">
+                <Select
+                  id="room-type"
+                  value={form.type}
+                  onChange={(e) => {
+                    const nextType = e.target.value as RoomType;
+                    setForm((prev) => ({
+                      ...prev,
+                      type: nextType,
+                      ...(!editingRoom && !thresholdsCustomized
+                        ? getDefaultThresholdsForType(nextType)
+                        : {}),
+                    }));
+                  }}
+                >
+                  <option value="STUDY_ROOM">{t.rooms.types.STUDY_ROOM}</option>
+                  <option value="BOOK_STORAGE">
+                    {t.rooms.types.BOOK_STORAGE}
+                  </option>
+                  <option value="CIRCULATION_HALL">
+                    {t.rooms.types.CIRCULATION_HALL}
+                  </option>
+                </Select>
+              </FormField>
             </div>
 
-            <div>
-              <label htmlFor="room-capacity" className="label">
-                Sức chứa (chỗ ngồi)
-              </label>
-              <input
+            <FormField label={t.rooms.form.capacity} htmlFor="room-capacity">
+              <Input
                 id="room-capacity"
                 type="number"
                 min={0}
@@ -592,15 +713,16 @@ export default function AdminRoomsPage() {
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, capacity: e.target.value }))
                 }
-                className="input tabular-nums"
+                className="tabular-nums"
               />
-            </div>
+            </FormField>
 
-            <div>
-              <label htmlFor="room-target-score" className="label">
-                Điểm tiện nghi mục tiêu
-              </label>
-              <input
+            <FormField
+              label={t.rooms.form.targetScore}
+              htmlFor="room-target-score"
+              hint={t.rooms.form.targetScoreHint}
+            >
+              <Input
                 id="room-target-score"
                 type="number"
                 min={0}
@@ -612,212 +734,262 @@ export default function AdminRoomsPage() {
                     targetComfortScore: e.target.value,
                   }))
                 }
-                className="input tabular-nums"
+                className="tabular-nums"
               />
-              <p className="hint">Thang điểm 0–100.</p>
-            </div>
+            </FormField>
 
             <div className="sm:col-span-2">
-              <label htmlFor="room-description" className="label">
-                Mô tả
-              </label>
-              <textarea
-                id="room-description"
-                rows={2}
-                value={form.description}
-                onChange={(e) =>
-                  setForm((prev) => ({ ...prev, description: e.target.value }))
-                }
-                placeholder="Ghi chú về vị trí hoặc quy định yên tĩnh…"
-                className="textarea"
-              />
+              <FormField
+                label={t.rooms.form.description}
+                htmlFor="room-description"
+              >
+                <Textarea
+                  id="room-description"
+                  rows={2}
+                  value={form.description}
+                  onChange={(e) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      description: e.target.value,
+                    }))
+                  }
+                />
+              </FormField>
             </div>
 
-            {editingRoom && (
-              <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-                <p className="text-xs font-semibold text-slate-800">
-                  Ngưỡng cảnh báo vận hành theo phòng (Alert Engine)
-                </p>
-                <div className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-                  <div>
-                    <label htmlFor="th-noise-avg" className="label text-2xs">
-                      Ồn TB tối đa (dBA)
-                    </label>
-                    <input
-                      id="th-noise-avg"
-                      type="number"
-                      step="0.5"
-                      value={form.noiseAvgMax}
-                      onChange={(e) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          noiseAvgMax: e.target.value,
-                        }))
-                      }
-                      className="input h-8 text-xs tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="th-noise-peak" className="label text-2xs">
-                      Ồn đỉnh (dBA)
-                    </label>
-                    <input
-                      id="th-noise-peak"
-                      type="number"
-                      step="0.5"
-                      value={form.noisePeakMax}
-                      onChange={(e) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          noisePeakMax: e.target.value,
-                        }))
-                      }
-                      className="input h-8 text-xs tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="th-noise-peak-immediate"
-                      className="label text-2xs"
-                      title="Vượt mức này sẽ phát cảnh báo CRITICAL tức thì (0s), bỏ qua 60s đèn LED nhắc tại chỗ"
+            {(() => {
+              const thresholdFields = (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <FormField
+                      label={t.rooms.form.noiseAvgMax}
+                      htmlFor="th-noise-avg"
                     >
-                      Ồn khẩn cấp 0s (dBA)
-                    </label>
-                    <input
-                      id="th-noise-peak-immediate"
-                      data-testid="th-noise-peak-immediate"
-                      type="number"
-                      step="0.5"
-                      value={form.noisePeakImmediate}
-                      onChange={(e) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          noisePeakImmediate: e.target.value,
-                        }))
-                      }
-                      className="input h-8 text-xs tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="th-temp-max" className="label text-2xs">
-                      Nhiệt tối đa (°C)
-                    </label>
-                    <input
-                      id="th-temp-max"
-                      type="number"
-                      step="0.5"
-                      value={form.tempMax}
-                      onChange={(e) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          tempMax: e.target.value,
-                        }))
-                      }
-                      className="input h-8 text-xs tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="th-pm25-max" className="label text-2xs">
-                      PM2.5 tối đa (µg/m³)
-                    </label>
-                    <input
-                      id="th-pm25-max"
-                      type="number"
-                      step="1"
-                      value={form.pm25Max}
-                      onChange={(e) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          pm25Max: e.target.value,
-                        }))
-                      }
-                      className="input h-8 text-xs tabular-nums"
-                    />
-                  </div>
-                </div>
+                      <Input
+                        id="th-noise-avg"
+                        type="number"
+                        step="0.5"
+                        value={form.noiseAvgMax}
+                        onChange={(e) => {
+                          setThresholdsCustomized(true);
+                          setForm((prev) => ({
+                            ...prev,
+                            noiseAvgMax: e.target.value,
+                          }));
+                        }}
+                        className="tabular-nums"
+                      />
+                    </FormField>
 
-                {form.type === 'BOOK_STORAGE' ? (
-                  <div className="mt-2.5 grid grid-cols-2 gap-2.5 border-t border-slate-200/80 pt-2.5">
-                    <div>
-                      <label htmlFor="th-hum-min" className="label text-2xs">
-                        Độ ẩm tối thiểu kho sách (%RH)
-                      </label>
-                      <input
-                        id="th-hum-min"
+                    <FormField
+                      label={t.rooms.form.noisePeakMax}
+                      htmlFor="th-noise-peak"
+                    >
+                      <Input
+                        id="th-noise-peak"
                         type="number"
-                        step="1"
-                        value={form.humidityMin}
-                        onChange={(e) =>
+                        step="0.5"
+                        value={form.noisePeakMax}
+                        onChange={(e) => {
+                          setThresholdsCustomized(true);
                           setForm((prev) => ({
                             ...prev,
-                            humidityMin: e.target.value,
-                          }))
-                        }
-                        className="input h-8 text-xs tabular-nums"
+                            noisePeakMax: e.target.value,
+                          }));
+                        }}
+                        className="tabular-nums"
                       />
-                    </div>
-                    <div>
-                      <label htmlFor="th-hum-max" className="label text-2xs">
-                        Độ ẩm tối đa kho sách (%RH)
-                      </label>
-                      <input
-                        id="th-hum-max"
+                    </FormField>
+
+                    <FormField
+                      label={t.rooms.form.noisePeakImmediate}
+                      htmlFor="th-noise-peak-immediate"
+                    >
+                      <Input
+                        id="th-noise-peak-immediate"
+                        data-testid="th-noise-peak-immediate"
                         type="number"
-                        step="1"
-                        value={form.humidityMax}
-                        onChange={(e) =>
+                        step="0.5"
+                        value={form.noisePeakImmediate}
+                        onChange={(e) => {
+                          setThresholdsCustomized(true);
                           setForm((prev) => ({
                             ...prev,
-                            humidityMax: e.target.value,
-                          }))
-                        }
-                        className="input h-8 text-xs tabular-nums"
+                            noisePeakImmediate: e.target.value,
+                          }));
+                        }}
+                        className="tabular-nums"
                       />
-                    </div>
+                    </FormField>
+
+                    <FormField
+                      label={t.rooms.form.tempMax}
+                      htmlFor="th-temp-max"
+                    >
+                      <Input
+                        id="th-temp-max"
+                        type="number"
+                        step="0.5"
+                        value={form.tempMax}
+                        onChange={(e) => {
+                          setThresholdsCustomized(true);
+                          setForm((prev) => ({
+                            ...prev,
+                            tempMax: e.target.value,
+                          }));
+                        }}
+                        className="tabular-nums"
+                      />
+                    </FormField>
+
+                    <FormField
+                      label={t.rooms.form.pm25Max}
+                      htmlFor="th-pm25-max"
+                    >
+                      <Input
+                        id="th-pm25-max"
+                        type="number"
+                        step="1"
+                        value={form.pm25Max}
+                        onChange={(e) => {
+                          setThresholdsCustomized(true);
+                          setForm((prev) => ({
+                            ...prev,
+                            pm25Max: e.target.value,
+                          }));
+                        }}
+                        className="tabular-nums"
+                      />
+                    </FormField>
                   </div>
-                ) : (
-                  <p
-                    data-testid="th-humidity-study-room-note"
-                    className="mt-2 rounded border border-slate-200/80 bg-white px-2.5 py-1.5 text-2xs text-slate-500"
-                  >
-                    Lưu ý khí hậu Hà Nội (TQB): Ngưỡng cảnh báo độ ẩm (%RH) chỉ kích hoạt cho{' '}
-                    <strong>Kho lưu trữ sách</strong> có máy hút ẩm chuyên dụng; tại phòng đọc &amp; sảnh mở, độ ẩm chỉ tính vào Điểm tiện nghi (Comfort Score) để tránh báo động giả mùa nồm/mưa.
-                  </p>
-                )}
-              </div>
-            )}
+
+                  {form.type === 'BOOK_STORAGE' ? (
+                    <div className="grid grid-cols-1 gap-4 border-t border-border-base pt-4 sm:grid-cols-2">
+                      <FormField
+                        label={t.rooms.form.humidityMin}
+                        htmlFor="th-hum-min"
+                      >
+                        <Input
+                          id="th-hum-min"
+                          type="number"
+                          step="1"
+                          value={form.humidityMin}
+                          onChange={(e) => {
+                            setThresholdsCustomized(true);
+                            setForm((prev) => ({
+                              ...prev,
+                              humidityMin: e.target.value,
+                            }));
+                          }}
+                          className="tabular-nums"
+                        />
+                      </FormField>
+
+                      <FormField
+                        label={t.rooms.form.humidityMax}
+                        htmlFor="th-hum-max"
+                      >
+                        <Input
+                          id="th-hum-max"
+                          type="number"
+                          step="1"
+                          value={form.humidityMax}
+                          onChange={(e) => {
+                            setThresholdsCustomized(true);
+                            setForm((prev) => ({
+                              ...prev,
+                              humidityMax: e.target.value,
+                            }));
+                          }}
+                          className="tabular-nums"
+                        />
+                      </FormField>
+                    </div>
+                  ) : (
+                    <p
+                      data-testid="th-humidity-study-room-note"
+                      className="text-caption text-ink-muted"
+                    >
+                      {t.rooms.form.humidityStorageNote}
+                    </p>
+                  )}
+                </div>
+              );
+
+              if (editingRoom) {
+                return (
+                  <div className="sm:col-span-2 space-y-4 rounded-surface border border-border-base bg-page p-4">
+                    <p className="text-body font-medium text-ink">
+                      {t.rooms.form.thresholdsTitle}
+                    </p>
+                    {thresholdFields}
+                  </div>
+                );
+              }
+
+              return (
+                <CollapsibleSection
+                  key={`create-thresholds-${String(formOpen)}`}
+                  title={t.rooms.form.thresholdsTitle}
+                  summary={
+                    thresholdsCustomized
+                      ? t.rooms.form.thresholdsCustomSummary
+                      : t.rooms.form.thresholdsDefaultSummary
+                  }
+                  defaultOpen={false}
+                  className="sm:col-span-2"
+                >
+                  {thresholdFields}
+                </CollapsibleSection>
+              );
+            })()}
           </div>
 
-          <div className="-mx-5 -mb-4 flex justify-end gap-2 border-t border-slate-100 bg-slate-50/60 px-5 py-3">
-            <button
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-base pt-4">
+            <Button
               type="button"
+              variant="secondary"
+              size="md"
               onClick={() => setFormOpen(false)}
-              className="btn-secondary"
             >
-              Hủy
-            </button>
-            <button
+              {t.common.cancel}
+            </Button>
+            {!editingRoom && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                disabled={createMutation.isPending}
+                onClick={() => void submitRoomForm(true)}
+              >
+                {t.rooms.createAndDrawSubmit}
+              </Button>
+            )}
+            <Button
               type="submit"
+              variant="primary"
+              size="md"
               disabled={createMutation.isPending || updateMutation.isPending}
-              className="btn-primary"
             >
               {createMutation.isPending || updateMutation.isPending
-                ? 'Đang lưu…'
+                ? t.common.saving
                 : editingRoom
-                ? 'Lưu thay đổi'
-                : 'Tạo phòng'}
-            </button>
+                  ? t.common.save
+                  : t.rooms.createSubmit}
+            </Button>
           </div>
         </form>
       </ModalDialog>
 
-      {/* Modal xác nhận xóa phòng (FE-SEC-06 & 5006 ROOM_HAS_DEVICES guard) */}
       <ModalDialog
         open={Boolean(deletingRoom)}
-        title="Xóa phòng"
+        title={deletingRoom ? t.rooms.deleteTitle(deletingRoom.code) : ''}
         description={
           deletingRoom
-            ? `Bạn có chắc muốn xóa phòng ${deletingRoom.code} (${deletingRoom.name})?`
+            ? t.rooms.deleteConfirm(
+                deletingRoom.code,
+                parseRoomDisplay(deletingRoom).shortName
+              )
             : undefined
         }
         onClose={() => {
@@ -826,48 +998,41 @@ export default function AdminRoomsPage() {
         }}
       >
         <div className="space-y-4">
-          <p className="text-sm text-slate-600">
-            Thao tác này không thể hoàn tác. Chỉ xóa được phòng khi không còn thiết bị cảm biến nào được gắn.
-          </p>
+          <p className="text-body text-ink-muted">{t.rooms.deleteWarning}</p>
 
           {deleteError && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-200 bg-red-50/70 px-4 py-3 text-sm text-red-800"
-            >
-              <p className="font-medium">{deleteError}</p>
-              <p className="mt-1 text-xs text-red-700">
-                Mở{' '}
-                <Link
-                  href={`/admin/devices?roomId=${deletingRoom?.id ?? ''}`}
-                  className="font-medium underline underline-offset-2"
-                >
-                  danh sách thiết bị của phòng
-                </Link>{' '}
-                để chuyển hoặc gỡ thiết bị trước khi xóa.
-              </p>
+            <div className="space-y-2">
+              <ErrorBanner message={deleteError} />
+              <Link
+                href={`/admin/devices?roomId=${deletingRoom?.id ?? ''}`}
+                className="inline-block text-caption font-medium text-primary hover:underline"
+              >
+                {t.rooms.viewDevicesLink}
+              </Link>
             </div>
           )}
 
-          <div className="-mx-5 -mb-4 flex justify-end gap-2 border-t border-slate-100 bg-slate-50/60 px-5 py-3">
-            <button
-              type="button"
+          <div className="flex items-center justify-end gap-2 border-t border-border-base pt-4">
+            <Button
+              variant="secondary"
+              size="md"
               onClick={() => {
                 setDeletingRoom(null);
                 setDeleteError(null);
               }}
-              className="btn-secondary"
             >
-              Hủy
-            </button>
-            <button
-              type="button"
+              {t.common.cancel}
+            </Button>
+            <Button
+              variant="dangerSolid"
+              size="md"
               disabled={deleteMutation.isPending}
               onClick={() => void handleConfirmDelete()}
-              className="btn-danger"
             >
-              {deleteMutation.isPending ? 'Đang xóa…' : 'Xóa vĩnh viễn'}
-            </button>
+              {deleteMutation.isPending
+                ? t.common.deleting
+                : t.common.confirmDelete}
+            </Button>
           </div>
         </div>
       </ModalDialog>

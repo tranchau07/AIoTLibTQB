@@ -42,6 +42,7 @@ import {
   formatDevicePositionMetersVi,
   normalizedToPixel,
   pixelToNormalized,
+  rescaleViewportTransform,
   zoomViewportAtPoint,
   type ViewportTransform,
 } from '@/lib/floorplan/coords';
@@ -104,7 +105,7 @@ import type {
 } from '@/lib/floorplan/timeAnalysis';
 import { formatMetrics } from '@/lib/format/metrics';
 import { isTelemetryStale } from '@/lib/format/datetime';
-import { FLOORPLAN_I18N_VI } from '@/messages/vi';
+import { useFloorplanI18n } from '@/i18n';
 import {
   FloorplanMinimap,
   type MinimapRoomShape,
@@ -193,86 +194,86 @@ export interface FloorplanCanvasProps {
   selectedRoomId: string | null;
   onSelectRoom: (room: RoomResponse) => void;
   onSelectDevice?: (device: DeviceResponse, room?: RoomResponse) => void;
-  /** Bật/tắt chế độ Phóng đại phòng */
+
   zoomedRoomId?: string | null;
   onZoomRoomChange?: (roomId: string | null) => void;
-  /** Phân khu bàn đọc đang được chọn / gợi ý (dành cho Smart Study Spot Finder) */
+
   selectedBayId?: string | null;
   onSelectBay?: (bay: AnonymousMicroZone, room: RoomResponse) => void;
-  /** Hiển thị vùng mù cảm biến (fieldPresence < 0.25) */
+
   showBlindspots?: boolean;
-  /** Lớp Độ tin cậy dữ liệu cho Quản lý (Đo trực tiếp / Nội suy / Vùng mù / Dữ liệu trễ) */
+
   showReliabilityLayer?: boolean;
-  /** Tóm tắt độ tin cậy dữ liệu theo roomId */
+
   roomReliabilityMap?: Record<string, RoomReliabilitySummary>;
-  /** Hiển thị lớp chẩn đoán kỹ thuật (chênh nhiệt cục bộ ΔT, RSSI, % vùng mù) */
+
   showTechOverlay?: boolean;
-  /** Danh sách mã Zone phụ trách của ZONE_MANAGER để làm nổi bật */
+
   highlightedZoneIds?: readonly string[];
-  /** Danh sách roomId đang có cảnh báo FIRING để vẽ vòng cảnh báo */
+
   firingRoomIds?: readonly string[];
-  /** Node cảm biến đang được định vị / chọn trực tiếp từ cảnh báo */
+
   focusedDeviceId?: string | null;
-  /** Danh sách ID hoặc hardwareId của các node cảm biến đang có cảnh báo FIRING / ACKNOWLEDGED */
+
   alertingDeviceIds?: readonly string[];
-  /** Mật độ hiển thị nhãn khởi tạo; người dùng vẫn đổi được qua nút gạt trên bản đồ */
+
   defaultLabelDensity?: LabelDensity;
-  /** Số lượng cảnh báo mở theo roomId để vẽ huy hiệu !N ở lớp trên cùng */
+
   roomAlertCounts?: Record<string, number>;
-  /** Mức cảnh báo cao nhất theo roomId */
+
   roomAlertSeverities?: Record<string, AlertSeverity | undefined>;
-  /** Danh sách roomId có cảnh báo tồn đọng lâu chưa xử lý (> overdueAlertMs) */
+
   overdueRoomIds?: ReadonlySet<string> | readonly string[];
-  /** Trạng thái lọc đang kích hoạt từ Dải tóm tắt Quản lý */
+
   activeStatusFilter?: ManagerStatusFilter;
-  /** Bản đồ đánh dấu phòng nào khớp với bộ lọc (phòng không khớp bị làm mờ) */
+
   roomMatchesFilterMap?: Record<string, boolean>;
-  /** Điều khiển viewport từ bên ngoài (dành cho Deep Link / đồng bộ Minimap) */
+
   viewport?: ViewportTransform;
-  /** Khung nhìn khôi phục ban đầu từ Deep Link (giữ nguyên tương tác zoom/fit sau đó) */
+
   initialViewport?: ViewportTransform | null;
   onViewportChange?: (viewport: ViewportTransform) => void;
-  /** Chế độ toàn màn hình (do trang cha truyền vào để giữ Tree/Drawer hoạt động khi fullscreen) */
+
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
-  /** Giới hạn chiều cao tối đa theo viewport để bản đồ hiển thị trọn vẹn above-the-fold */
+
   maxViewportHeightPx?: number;
-  /** Theo dõi phòng đang hover */
+
   onHoverRoomChange?: (room: RoomResponse | null) => void;
-  /** Bật tắt hiển thị nút lớp nội thất (dành cho GĐ8) */
+
   showFurnitureLayer?: boolean;
-  /** Danh sách đối tượng nội thất (1:100) cần hiển thị / chỉnh sửa trên tầng */
+
   furnitureItems?: readonly FurnitureItem[];
-  /** Độ mờ lớp nội thất [0..1] (mặc định 0.65) */
+
   furnitureOpacity?: number;
-  /** Chế độ kéo thả/xoay chỉnh sửa nội thất (theo quyền RBAC) */
+
   furnitureEditMode?: boolean;
-  /** Các ID nội thất đang được chọn */
+
   selectedFurnitureIds?: readonly string[];
-  /** Các ID nội thất vi phạm ranh giới hoặc va chạm (hiển thị viền đỏ) */
+
   invalidFurnitureIds?: ReadonlySet<string> | readonly string[];
-  /** Ẩn node phần cứng nhạy cảm (IOT_NODE) ở góc nhìn USER/VIEWER/Kiosk */
+
   hideSensitiveFurniture?: boolean;
-  /** Thư viện định nghĩa đối tượng nội thất (mặc định FURNITURE_CATALOG) */
+
   furnitureCatalog?: readonly FurnitureCatalogEntry[];
-  /** Bật tắt snap lưới khi kéo thả nội thất */
+
   snapFurnitureGrid?: boolean;
-  /** Bước hút lưới theo mét (mặc định 0.25m, FloorplanPage truyền 0.10m) */
+
   snapStepM?: number;
-  /** Danh sách thông báo lỗi theo ID đối tượng (Vượt tường / Đè cột / Chồng đồ) */
+
   invalidFurnitureReasons?: Record<string, readonly string[]>;
   onSelectFurnitureIds?: (ids: string[]) => void;
   onUpdateFurnitureItems?: (items: FurnitureItem[]) => void;
   onCommitFurnitureItems?: (items: FurnitureItem[]) => void;
-  /** Chỉ hiện vùng vượt ngưỡng (chế độ lọc ISA-101 Deviation) */
+
   onlyExceedingThreshold?: boolean;
-  /** Chuỗi lịch sử gần nhất theo roomId (để vẽ sparkline trên hover popover) */
+
   roomTelemetryHistoryMap?: Record<string, readonly number[]>;
-  /** Chênh lệch -1h theo roomId để hiển thị mũi tên xu hướng ↑ ↓ → */
+
   roomDeltaMap?: Record<string, OneHourDeltaResult>;
-  /** Trạng thái khởi phát / lan truyền khi phát lại sự kiện */
+
   playbackRoomStateMap?: Record<string, PlaybackRoomState>;
-  /** Bật/tắt popover chi tiết khi di chuột qua phòng */
+
   showHoverPopover?: boolean;
 }
 
@@ -333,6 +334,7 @@ export function FloorplanCanvas({
   roomDeltaMap,
   playbackRoomStateMap,
 }: FloorplanCanvasProps) {
+  const { fp, locale } = useFloorplanI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const staticCanvasRef = useRef<HTMLCanvasElement>(null);
   const dynamicCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -458,7 +460,6 @@ export function FloorplanCanvas({
     [onZoomRoomChange]
   );
 
-  // Sync standalone fullscreen state when onToggleFullscreen is not controlled externally
   useEffect(() => {
     if (typeof document === 'undefined' || onToggleFullscreen) return;
     const handleFsChange = () => {
@@ -490,18 +491,16 @@ export function FloorplanCanvas({
         setInternalFullscreen(true);
       }
     } catch {
-      // Ignore fullscreen denial in headless/sandbox environments
+
     }
   }, [onToggleFullscreen]);
 
-  // Xác định tầng hiện tại từ danh sách phòng
   const activeFloor = useMemo(() => {
     if (rooms.length === 0) return 1;
     const f = rooms[0].floor;
     return f === 0 ? 1 : f;
   }, [rooms]);
 
-  // Cache ảnh SVG lớp nền kiến trúc CAD TQB theo tầng (giới hạn kích thước & dọn dẹp khi unmount)
   const cadImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -536,7 +535,6 @@ export function FloorplanCanvas({
     };
   }, []);
 
-  // Chuẩn hóa danh sách phòng kèm đa giác TQB thực tế và phân khu bàn đọc (readingBays)
   const enrichedRooms = useMemo(() => {
     return rooms
       .map((room, idx) => {
@@ -578,7 +576,6 @@ export function FloorplanCanvas({
     [firingRoomIds]
   );
 
-  // Unified Viewport Transform [1.0, 4.0]
   const zoomViewport = useMemo(() => {
     const base = controlledViewport ?? internalViewport;
     const clamped = clampViewportTransform(
@@ -605,8 +602,19 @@ export function FloorplanCanvas({
   );
   latestViewportRef.current = zoomViewport;
 
+  const userManipulatedViewportRef = useRef<boolean>(false);
+  const prevCanvasSizeRef = useRef<{ width: number; height: number }>(canvasSize);
+  const rawInternalViewportRef = useRef<ViewportTransform>(internalViewport);
+  rawInternalViewportRef.current = internalViewport;
+
   const commitViewport = useCallback(
-    (next: ViewportTransform) => {
+    (
+      next: ViewportTransform,
+      options?: { userInitiated?: boolean }
+    ) => {
+      if (options?.userInitiated !== false) {
+        userManipulatedViewportRef.current = true;
+      }
       const clamped = clampViewportTransform(
         next.scale,
         next.tx,
@@ -620,6 +628,7 @@ export function FloorplanCanvas({
         isZoomed: clamped.scale > 1.01,
       };
       if (!controlledViewport) {
+        rawInternalViewportRef.current = clamped;
         setInternalViewport(clamped);
       }
       onViewportChange?.(clamped);
@@ -632,12 +641,15 @@ export function FloorplanCanvas({
     ]
   );
 
-  // Tự fit-to-view khi zoomedRoomId thay đổi
+  const roomFitSafeInsets = useMemo(
+    () => ({ topInsetPx: 48, bottomInsetPx: 12 }) as const,
+    []
+  );
+
   const prevZoomedRoomIdRef = useRef<string | null>(null);
   const prevFloorRef = useRef<number>(activeFloor);
   const appliedInitialViewportSigRef = useRef<string | null>(null);
 
-  // Khôi phục Viewport từ Deep Link trước các effect auto-fit để không bị ghi đè scale/tx/ty ban đầu
   useEffect(() => {
     if (!initialViewport || controlledViewport) return;
     const sig = `${initialViewport.scale.toFixed(3)}:${initialViewport.tx.toFixed(2)}:${initialViewport.ty.toFixed(2)}`;
@@ -645,7 +657,7 @@ export function FloorplanCanvas({
     appliedInitialViewportSigRef.current = sig;
     prevZoomedRoomIdRef.current = zoomedRoomId ?? null;
     prevFloorRef.current = activeFloor;
-    commitViewport(initialViewport);
+    commitViewport(initialViewport, { userInitiated: true });
   }, [
     initialViewport,
     controlledViewport,
@@ -660,46 +672,115 @@ export function FloorplanCanvas({
   );
 
   useEffect(() => {
+    const prevSize = prevCanvasSizeRef.current;
+    const sizeChanged =
+      prevSize.width !== canvasSize.width ||
+      prevSize.height !== canvasSize.height;
+    prevCanvasSizeRef.current = canvasSize;
+
     if (controlledViewport) return;
+
     if (!zoomedRoomId) {
       if (prevZoomedRoomIdRef.current !== null) {
         prevZoomedRoomIdRef.current = null;
-        commitViewport(fitFloorToViewport());
+        userManipulatedViewportRef.current = false;
+        commitViewport(fitFloorToViewport(), { userInitiated: false });
+        return;
+      }
+      if (sizeChanged && rawInternalViewportRef.current.scale > 1.001) {
+        commitViewport(
+          rescaleViewportTransform(
+            rawInternalViewportRef.current,
+            prevSize.width,
+            prevSize.height,
+            canvasSize.width,
+            canvasSize.height,
+            ZOOM_CONFIG.maxScale
+          ),
+          { userInitiated: false }
+        );
       }
       return;
     }
 
     const target = enrichedRooms.find((er) => er.room.id === zoomedRoomId);
-    if (!target) return;
+    if (!target) {
+      if (sizeChanged && rawInternalViewportRef.current.scale > 1.001) {
+        commitViewport(
+          rescaleViewportTransform(
+            rawInternalViewportRef.current,
+            prevSize.width,
+            prevSize.height,
+            canvasSize.width,
+            canvasSize.height,
+            ZOOM_CONFIG.maxScale
+          ),
+          { userInitiated: false }
+        );
+      }
+      return;
+    }
 
     if (prevZoomedRoomIdRef.current !== zoomedRoomId) {
       prevZoomedRoomIdRef.current = zoomedRoomId;
+      userManipulatedViewportRef.current = false;
       commitViewport(
         fitPolygonToViewport(
           target.polygon,
           canvasSize.width,
           canvasSize.height,
           ZOOM_CONFIG.roomFitPaddingRatio,
-          ZOOM_CONFIG.maxScale
-        )
+          ZOOM_CONFIG.maxScale,
+          roomFitSafeInsets
+        ),
+        { userInitiated: false }
       );
+      return;
+    }
+
+    if (sizeChanged) {
+      if (!userManipulatedViewportRef.current) {
+        commitViewport(
+          fitPolygonToViewport(
+            target.polygon,
+            canvasSize.width,
+            canvasSize.height,
+            ZOOM_CONFIG.roomFitPaddingRatio,
+            ZOOM_CONFIG.maxScale,
+            roomFitSafeInsets
+          ),
+          { userInitiated: false }
+        );
+      } else if (rawInternalViewportRef.current.scale > 1.001) {
+        commitViewport(
+          rescaleViewportTransform(
+            rawInternalViewportRef.current,
+            prevSize.width,
+            prevSize.height,
+            canvasSize.width,
+            canvasSize.height,
+            ZOOM_CONFIG.maxScale
+          ),
+          { userInitiated: false }
+        );
+      }
     }
   }, [
     zoomedRoomId,
     roomPolygonsSignature,
     enrichedRooms,
-    canvasSize.width,
-    canvasSize.height,
+    canvasSize,
     controlledViewport,
     commitViewport,
+    roomFitSafeInsets,
   ]);
 
-  // Reset viewport về 1x khi chuyển sang tầng mới (trừ khi vừa fit theo deep-link/zoomedRoomId)
   useEffect(() => {
     if (prevFloorRef.current !== activeFloor) {
       prevFloorRef.current = activeFloor;
       if (!zoomedRoomId && !controlledViewport) {
-        commitViewport(fitFloorToViewport());
+        userManipulatedViewportRef.current = false;
+        commitViewport(fitFloorToViewport(), { userInitiated: false });
       }
     }
   }, [activeFloor, zoomedRoomId, controlledViewport, commitViewport]);
@@ -720,7 +801,6 @@ export function FloorplanCanvas({
     [labelDensity, zoomViewport.scale]
   );
 
-  // Devices on this floor (Role ADMIN / LIBRARIAN / MAINTENANCE)
   const positionedDevices = useMemo(() => {
     const polygonByRoomId = new Map<string, readonly Point2D[]>();
     for (const item of enrichedRooms) {
@@ -769,7 +849,6 @@ export function FloorplanCanvas({
     [overdueRoomIds]
   );
 
-  // Spatial clustering of dense device pins at low zoom levels (< 1.55x)
   const deviceClusters = useMemo<Array<DeviceCluster<DeviceResponse>>>(() => {
     const inputs = positionedDevices.map((device) => {
       const screenPx = toScreenPx({ x: device.posX!, y: device.posY! });
@@ -848,14 +927,12 @@ export function FloorplanCanvas({
     [canvasSize.width, canvasSize.height, commitViewport]
   );
 
-  // Wayfinding architectural landmarks on this floor (Stairs, Elevators, WC, Gate)
   const floorLandmarks = useMemo(
     () =>
       getFloorLandmarks(activeFloor).filter((lm) => lm.kind !== 'ATRIUM'),
     [activeFloor]
   );
 
-  // Anonymous Reading Bays
   const visibleAnonymousBays = useMemo(() => {
     const items: Array<{ bay: AnonymousMicroZone; room: RoomResponse }> = [];
     for (const { room, preset, microZones } of enrichedRooms) {
@@ -889,7 +966,6 @@ export function FloorplanCanvas({
     return set;
   }, [enrichedRooms, showFurnitureLayer, visibleFurnitureItems]);
 
-  // Animated smooth values map (TIMING_CONFIG.transitionDurationMs = 450ms, reduced-motion aware)
   const animValuesRef = useRef<Map<string, AnimatedMetricState>>(new Map());
   const prevLayerRef = useRef(layer);
 
@@ -941,7 +1017,6 @@ export function FloorplanCanvas({
     }
   }, [devices, deviceTelemetryMap, roomTelemetryMap, layer]);
 
-  // Observe container resize for responsive HiDPI rendering keeping exact 76.0m × 57.2m aspect ratio
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -991,7 +1066,6 @@ export function FloorplanCanvas({
     };
   }, [maxViewportHeightPx]);
 
-  // Cập nhật kích thước buffer Canvas HiDPI CHỈ khi canvasSize hoặc DPR thay đổi (KHÔNG gán lại mỗi frame rAF)
   useEffect(() => {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const targetW = Math.floor(canvasSize.width * dpr);
@@ -1006,7 +1080,6 @@ export function FloorplanCanvas({
     }
   }, [canvasSize]);
 
-  // Non-passive Wheel listener cho phóng to/thu nhỏ mượt quanh con trỏ chuột (hoạt động cả khi đang Chỉnh sửa nội thất)
   useEffect(() => {
     const canvas = dynamicCanvasRef.current;
     const overlay = editOverlayRef.current;
@@ -1057,10 +1130,6 @@ export function FloorplanCanvas({
     showFurnitureLayer,
   ]);
 
-  // ============================================================================
-  // LAYER 1: STATIC BASE CANVAS (Background, Grid, Atrium, CAD SVG Underlay)
-  // Chỉ vẽ lại khi tầng / zoom / kích thước / bật-tắt CAD thay đổi. KHÔNG vẽ lại khi telemetry đổi 1Hz!
-  // ============================================================================
   useEffect(() => {
     const canvas = staticCanvasRef.current;
     if (!canvas) return;
@@ -1078,33 +1147,13 @@ export function FloorplanCanvas({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    // Architectural Blueprint Background
-    ctx.fillStyle = '#0B1120';
+    ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, width, height);
 
     ctx.save();
     ctx.translate(zoomViewport.tx, zoomViewport.ty);
     ctx.scale(zoomViewport.scale, zoomViewport.scale);
 
-    // Coordinate grid (10m x 10m reference)
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
-    ctx.lineWidth = 1 / zoomViewport.scale;
-    const gridStepX = width / 7.6;
-    const gridStepY = height / 5.72;
-    for (let gx = gridStepX; gx < width; gx += gridStepX) {
-      ctx.beginPath();
-      ctx.moveTo(gx, 0);
-      ctx.lineTo(gx, height);
-      ctx.stroke();
-    }
-    for (let gy = gridStepY; gy < height; gy += gridStepY) {
-      ctx.beginPath();
-      ctx.moveTo(0, gy);
-      ctx.lineTo(width, gy);
-      ctx.stroke();
-    }
-
-    // Central Atrium Void (Floors 2..5)
     if (activeFloor >= 2) {
       const atriumX = 0.312 * width;
       const atriumY = 0.405 * height;
@@ -1115,20 +1164,18 @@ export function FloorplanCanvas({
       ctx.save();
       ctx.beginPath();
       ctx.roundRect?.(atriumX, atriumY, atriumW, atriumH, radius);
-      ctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
+      ctx.fillStyle = '#F7F8F9';
       ctx.fill();
-      ctx.setLineDash([6, 4]);
-      ctx.lineWidth = 1.4 / zoomViewport.scale;
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1 / zoomViewport.scale;
+      ctx.strokeStyle = '#C9D0D6';
       ctx.stroke();
       ctx.setLineDash([]);
 
       if (lodConfig.showAtriumText) {
-        ctx.font = `600 ${Math.max(9, Math.round(10.5 / Math.sqrt(zoomViewport.scale)))}px Inter, system-ui, sans-serif`;
-        ctx.fillStyle =
-          labelDensity === 'balanced' && !zoomViewport.isZoomed
-            ? 'rgba(148, 163, 184, 0.38)'
-            : 'rgba(148, 163, 184, 0.55)';
+        const fontPx = Math.max(11, Math.round(12 / Math.sqrt(zoomViewport.scale)));
+        ctx.font = `500 ${fontPx}px Inter, system-ui, sans-serif`;
+        ctx.fillStyle = '#5B6770';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('GIẾNG TRỜI', 0.5 * width, 0.532 * height);
@@ -1136,7 +1183,6 @@ export function FloorplanCanvas({
       ctx.restore();
     }
 
-    // Authentic TQB Architectural CAD Underlay
     if (showCadUnderlay) {
       const svgPath = getFloorCadSvgPath(activeFloor);
       const cadImg = cadImagesRef.current.get(svgPath);
@@ -1148,7 +1194,6 @@ export function FloorplanCanvas({
       }
     }
 
-    // Architectural Furniture Layer (1:100 real-world meters, isolated to Layer 1 StaticBaseCanvas)
     if (showFurnitureLayer && visibleFurnitureItems.length > 0) {
       const clampedOpacity = Math.max(0, Math.min(1, furnitureOpacity));
       const detailLevel = furnitureEditMode || lodConfig.showDetailedFurniture;
@@ -1188,7 +1233,6 @@ export function FloorplanCanvas({
               : entry.strokeColor;
         ctx.stroke();
 
-        // Architectural detail strokes at Detail zoom / Edit mode (không vẽ chữ đè lên mặt bàn ghế)
         if (detailLevel) {
           if (entry.shape === 'bookshelf') {
             const midLeftX = (cornersPx[0].x + cornersPx[3].x) * 0.5;
@@ -1255,9 +1299,6 @@ export function FloorplanCanvas({
     furnitureCatalog,
   ]);
 
-  // ============================================================================
-  // LAYER 2: DYNAMIC HEATMAP & ALERT HIGHLIGHTS CANVAS
-  // ============================================================================
   useEffect(() => {
     const canvas = dynamicCanvasRef.current;
     if (!canvas) return;
@@ -1299,7 +1340,6 @@ export function FloorplanCanvas({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
-      // Apply Zoom Camera Transform
       ctx.save();
       ctx.translate(zoomViewport.tx, zoomViewport.ty);
       ctx.scale(zoomViewport.scale, zoomViewport.scale);
@@ -1338,7 +1378,6 @@ export function FloorplanCanvas({
         role: 'ORIGIN' | 'SPREAD';
       }> = [];
 
-      // Render each room polygon with strict ctx.clip() & area-adaptive Gaussian diffusion
       for (const {
         room,
         preset,
@@ -1485,7 +1524,6 @@ export function FloorplanCanvas({
         );
         ctx.restore();
 
-        // Draw Measured Direct-Coverage Concentric Rings around ONLINE devices when Reliability Layer is active
         if (showReliabilityLayer && !roomIsStale && onlineDevices.length > 0) {
           ctx.save();
           const scaleFactor = Math.sqrt(zoomViewport.scale);
@@ -1500,13 +1538,13 @@ export function FloorplanCanvas({
             );
             ctx.setLineDash([]);
             ctx.lineWidth = 1.2 / scaleFactor;
-            ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+            ctx.strokeStyle = 'rgba(47, 93, 124, 0.45)';
             ctx.beginPath();
             ctx.arc(devPx.x, devPx.y, 11 / scaleFactor, 0, Math.PI * 2);
             ctx.stroke();
 
             ctx.setLineDash([2, 2]);
-            ctx.strokeStyle = 'rgba(186, 230, 253, 0.45)';
+            ctx.strokeStyle = 'rgba(111, 159, 196, 0.35)';
             ctx.beginPath();
             ctx.arc(devPx.x, devPx.y, 18 / scaleFactor, 0, Math.PI * 2);
             ctx.stroke();
@@ -1515,7 +1553,6 @@ export function FloorplanCanvas({
           ctx.restore();
         }
 
-        // Draw Architectural Wall Stroke, BTCT Columns & Door
         const isSelected = room.id === selectedRoomId;
         const isZoomTarget = room.id === zoomedRoomId;
         const isZoneHighlighted =
@@ -1524,13 +1561,7 @@ export function FloorplanCanvas({
           preset &&
           highlightedZoneIds.includes(preset.zoneCode);
 
-        const wallColor = !hasOnlineTelemetry
-          ? '#64748B'
-          : roomIsStale
-            ? '#94A3B8'
-            : isSuppressedNormalRoom
-              ? 'rgba(100, 116, 139, 0.55)'
-              : getContinuousMetricColorCss(layer, primaryValue);
+        const wallColor = isSuppressedNormalRoom ? '#9CA5AE' : '#6B7780';
 
         ctx.beginPath();
         pixelVertices.forEach((p, vIdx) => {
@@ -1540,6 +1571,7 @@ export function FloorplanCanvas({
         ctx.closePath();
 
         const useDashedReliabilityBorder =
+          !hasOnlineTelemetry ||
           roomIsStale ||
           (showReliabilityLayer &&
             (roomReliability?.state === 'BLINDSPOT' ||
@@ -1548,15 +1580,15 @@ export function FloorplanCanvas({
 
         if (isSelected || isZoomTarget) {
           ctx.setLineDash([]);
-          ctx.lineWidth = 3.2 / Math.sqrt(zoomViewport.scale);
-          ctx.strokeStyle = '#38BDF8';
+          ctx.lineWidth = 2.0 / Math.sqrt(zoomViewport.scale);
+          ctx.strokeStyle = '#2F5D7C';
         } else if (isZoneHighlighted) {
           ctx.setLineDash([]);
-          ctx.lineWidth = 2.6 / Math.sqrt(zoomViewport.scale);
-          ctx.strokeStyle = '#F59E0B';
+          ctx.lineWidth = 2.0 / Math.sqrt(zoomViewport.scale);
+          ctx.strokeStyle = '#A66E1B';
         } else {
           ctx.setLineDash(useDashedReliabilityBorder ? [5, 4] : []);
-          ctx.lineWidth = 1.8 / Math.sqrt(zoomViewport.scale);
+          ctx.lineWidth = 1.5 / Math.sqrt(zoomViewport.scale);
           ctx.strokeStyle = wallColor;
         }
         ctx.stroke();
@@ -1580,7 +1612,6 @@ export function FloorplanCanvas({
           });
         }
 
-        // Structural Columns (BTCT 0.60m × 0.60m) & Door Opening (CUA)
         if (
           preset?.structuralColumns &&
           (zoomViewport.isZoomed || furnitureEditMode || preset.areaM2 >= 250)
@@ -1603,8 +1634,8 @@ export function FloorplanCanvas({
             ctx.save();
             if (furnitureEditMode) {
               const pad = 2 / zoomViewport.scale;
-              ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
-              ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+              ctx.fillStyle = 'rgba(217, 119, 6, 0.12)';
+              ctx.strokeStyle = 'rgba(217, 119, 6, 0.50)';
               ctx.lineWidth = 1 / zoomViewport.scale;
               ctx.beginPath();
               ctx.moveTo(left - pad, top - pad);
@@ -1615,9 +1646,9 @@ export function FloorplanCanvas({
               ctx.fill();
               ctx.stroke();
             }
-            ctx.fillStyle = 'rgba(30, 41, 59, 0.92)';
-            ctx.lineWidth = 1.4 / zoomViewport.scale;
-            ctx.strokeStyle = furnitureEditMode ? '#FBBF24' : '#E2E8F0';
+            ctx.fillStyle = '#F7F8F9';
+            ctx.lineWidth = 1 / zoomViewport.scale;
+            ctx.strokeStyle = furnitureEditMode ? '#A66E1B' : '#B8C0C7';
             ctx.beginPath();
             ctx.moveTo(left, top);
             ctx.lineTo(left + colW, top);
@@ -1631,10 +1662,8 @@ export function FloorplanCanvas({
             ctx.lineTo(left + colW, top + colH);
             ctx.moveTo(left + colW, top);
             ctx.lineTo(left, top + colH);
-            ctx.lineWidth = 0.9 / zoomViewport.scale;
-            ctx.strokeStyle = furnitureEditMode
-              ? 'rgba(251, 191, 36, 0.72)'
-              : 'rgba(226, 232, 240, 0.65)';
+            ctx.lineWidth = 1 / zoomViewport.scale;
+            ctx.strokeStyle = furnitureEditMode ? 'rgba(166, 110, 27, 0.65)' : '#B8C0C7';
             ctx.stroke();
             ctx.restore();
           }
@@ -1643,15 +1672,14 @@ export function FloorplanCanvas({
         if (preset?.doorPosition && (zoomViewport.isZoomed || isSelected)) {
           const doorPx = normalizedToPixel(preset.doorPosition, width, height);
           ctx.beginPath();
-          ctx.arc(doorPx.x, doorPx.y, 5, 0, Math.PI * 2);
-          ctx.fillStyle = '#38BDF8';
+          ctx.arc(doorPx.x, doorPx.y, 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = '#FFFFFF';
           ctx.fill();
-          ctx.lineWidth = 1.5 / zoomViewport.scale;
-          ctx.strokeStyle = '#0F172A';
+          ctx.lineWidth = 1 / zoomViewport.scale;
+          ctx.strokeStyle = '#6B7780';
           ctx.stroke();
         }
 
-        // Focus Details: Reading Bays inside zoomed room
         if (isZoomTarget && microZones.length > 1) {
           for (const bay of microZones) {
             const bayPx = normalizedToPixel(
@@ -1664,18 +1692,15 @@ export function FloorplanCanvas({
             ctx.beginPath();
             ctx.arc(bayPx.x, bayPx.y, isBaySelected ? 34 : 26, 0, Math.PI * 2);
             ctx.setLineDash([4, 3]);
-            ctx.lineWidth = (isBaySelected ? 2 : 1.2) / zoomViewport.scale;
-            ctx.strokeStyle = isBaySelected
-              ? '#38BDF8'
-              : 'rgba(226, 232, 240, 0.45)';
+            ctx.lineWidth = (isBaySelected ? 2 : 1) / zoomViewport.scale;
+            ctx.strokeStyle = isBaySelected ? '#2F5D7C' : '#B8C0C7';
             ctx.stroke();
             ctx.restore();
           }
         }
 
-        ctx.restore(); // restore room dimming alpha
+        ctx.restore();
 
-        // Collect label metadata for screen-space decluttered pass
         const centroidNorm = computePolygonCentroid(polygon);
         const anchorScreen = normToScreen(centroidNorm);
         const screenPolygon = polygon.map(normToScreen);
@@ -1800,7 +1825,6 @@ export function FloorplanCanvas({
         });
       }
 
-      // Draw Event Playback Origin (#1) / Spread (#2+) highlights
       for (const pbOutline of playbackRoomOutlines) {
         const isOrigin = pbOutline.role === 'ORIGIN';
         ctx.save();
@@ -1823,7 +1847,6 @@ export function FloorplanCanvas({
         ctx.restore();
       }
 
-      // Draw Highlighted Double Borders for Alerting Rooms ABOVE normal room borders
       for (const alertOutline of alertingRoomOutlines) {
         const isSevere =
           alertOutline.severity === 'CRITICAL' ||
@@ -1842,26 +1865,22 @@ export function FloorplanCanvas({
         });
         ctx.closePath();
 
-        // Outer soft halo
         ctx.lineWidth = 7.0 / Math.sqrt(zoomViewport.scale);
         ctx.strokeStyle = haloColor;
         ctx.stroke();
 
-        // Crisp inner high-contrast alert boundary
         ctx.lineWidth = 2.6 / Math.sqrt(zoomViewport.scale);
         ctx.strokeStyle = mainColor;
         ctx.stroke();
 
-        // Inner highlight hairline (double border)
         ctx.lineWidth = 1.0 / Math.sqrt(zoomViewport.scale);
         ctx.strokeStyle = '#FEE2E2';
         ctx.stroke();
         ctx.restore();
       }
 
-      ctx.restore(); // End zoom camera transform (back to screen-space)
+      ctx.restore();
 
-      // Screen-Space Decluttered Room Labels Pass
       const obstacles: Obstacle[] = [];
 
       if (lodConfig.showSensors) {
@@ -1917,7 +1936,7 @@ export function FloorplanCanvas({
         });
       }
 
-      const labelFontPx = lodConfig.fontSizePx; // clamped strictly [10px, 14px]
+      const labelFontPx = lodConfig.fontSizePx;
       const richTitleFontPx = Math.min(14, Number((labelFontPx + 1.5).toFixed(1)));
       const warnFontPx = Math.max(10, Number((labelFontPx - 0.5).toFixed(1)));
 
@@ -1982,87 +2001,87 @@ export function FloorplanCanvas({
       ) => {
         ctx.save();
         if (item.isDimmed && !isHoverCard) {
-          ctx.globalAlpha = 0.32;
+          ctx.globalAlpha = 0.35;
         }
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
 
         if (style === 'code') {
-          ctx.font = `700 ${labelFontPx}px JetBrains Mono, monospace`;
-          ctx.strokeStyle = 'rgba(2, 6, 23, 0.92)';
-          ctx.lineWidth = 3.2;
+          ctx.font = `500 ${labelFontPx}px Inter, system-ui, sans-serif`;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.90)';
+          ctx.lineWidth = 2.6;
           ctx.lineJoin = 'round';
           ctx.strokeText?.(item.shortCode, cx, cy);
           ctx.fillStyle = item.hasAlert
-            ? '#FCA5A5'
+            ? '#B53D3D'
             : item.isSelected
-              ? '#38BDF8'
-              : '#E2E8F0';
+              ? '#2F5D7C'
+              : '#1F2933';
           ctx.fillText(item.shortCode, cx, cy);
           ctx.restore();
           return;
         }
 
         if (style === 'pill') {
-          ctx.fillStyle = item.hasAlert
-            ? 'rgba(127, 29, 29, 0.92)'
-            : 'rgba(15, 23, 42, 0.90)';
-          ctx.strokeStyle = item.hasAlert
-            ? '#EF4444'
-            : item.isSelected
-              ? '#38BDF8'
-              : 'rgba(255, 255, 255, 0.28)';
-          ctx.lineWidth = item.hasAlert || item.isSelected ? 1.5 : 1;
-          ctx.beginPath();
-          ctx.roundRect?.(cx - boxW / 2, cy - boxH / 2, boxW, boxH, 6);
-          ctx.fill();
-          ctx.stroke();
+          if (isHoverCard || item.isSelected || item.hasAlert) {
+            ctx.fillStyle = item.hasAlert ? '#FDF3F3' : '#FFFFFF';
+            ctx.strokeStyle = item.hasAlert ? '#B53D3D' : '#2F5D7C';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.roundRect?.(cx - boxW / 2, cy - boxH / 2, boxW, boxH, 4);
+            ctx.fill();
+            ctx.stroke();
+          } else {
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+            ctx.lineWidth = 2.6;
+            ctx.lineJoin = 'round';
+            ctx.font = `500 ${labelFontPx}px Inter, system-ui, sans-serif`;
+            ctx.strokeText?.(item.compactText, cx, cy);
+          }
 
-          ctx.font = `700 ${labelFontPx}px JetBrains Mono, monospace`;
-          ctx.fillStyle = '#F8FAFC';
+          ctx.font = `500 ${labelFontPx}px Inter, system-ui, sans-serif`;
+          ctx.fillStyle = item.hasAlert ? '#B53D3D' : '#1F2933';
           ctx.fillText(item.compactText, cx, cy);
           ctx.restore();
           return;
         }
 
-        // 'rich' card
         if (isHoverCard) {
-          ctx.shadowColor = 'rgba(2, 6, 23, 0.75)';
-          ctx.shadowBlur = 12;
+          ctx.shadowColor = 'rgba(31, 41, 51, 0.14)';
+          ctx.shadowBlur = 10;
         }
-        ctx.fillStyle = isHoverCard
-          ? 'rgba(15, 23, 42, 0.96)'
-          : item.hasAlert
-            ? 'rgba(69, 10, 10, 0.92)'
-            : 'rgba(15, 23, 42, 0.90)';
-        ctx.strokeStyle =
-          item.hasAlert
-            ? '#EF4444'
-            : isHoverCard || item.isSelected || item.isZoomTarget
-              ? '#38BDF8'
-              : item.techWarningText
-                ? '#F59E0B'
-                : 'rgba(255, 255, 255, 0.28)';
+        ctx.fillStyle = item.hasAlert ? '#FDF3F3' : '#FFFFFF';
+        ctx.strokeStyle = item.hasAlert
+          ? '#B53D3D'
+          : isHoverCard || item.isSelected || item.isZoomTarget
+            ? '#2F5D7C'
+            : item.techWarningText
+              ? '#A66E1B'
+              : '#C9D0D6';
         ctx.lineWidth =
           item.hasAlert || isHoverCard || item.isSelected || item.isZoomTarget
-            ? 1.6
-            : 1.2;
+            ? 1.5
+            : 1;
         ctx.beginPath();
-        ctx.roundRect?.(cx - boxW / 2, cy - boxH / 2, boxW, boxH, 6);
+        ctx.roundRect?.(cx - boxW / 2, cy - boxH / 2, boxW, boxH, 4);
         ctx.fill();
         ctx.shadowBlur = 0;
         ctx.stroke();
 
-        ctx.font = `bold ${richTitleFontPx}px Inter, system-ui, sans-serif`;
-        ctx.fillStyle = '#F8FAFC';
+        ctx.font = `600 ${richTitleFontPx}px Inter, system-ui, sans-serif`;
+        ctx.fillStyle = '#1F2933';
         ctx.fillText(
           item.titleLine,
           cx,
           cy - (item.techWarningText ? 13 : 7)
         );
 
-        ctx.font = `600 ${labelFontPx}px JetBrains Mono, monospace`;
-        ctx.fillStyle = item.hasOnlineTelemetry ? '#38BDF8' : '#94A3B8';
+        ctx.font = `500 ${labelFontPx}px Inter, system-ui, sans-serif`;
+        ctx.fillStyle = item.hasAlert
+          ? '#B53D3D'
+          : item.hasOnlineTelemetry
+            ? '#2F5D7C'
+            : '#5B6770';
         ctx.fillText(
           item.subLine,
           cx,
@@ -2070,8 +2089,8 @@ export function FloorplanCanvas({
         );
 
         if (item.techWarningText) {
-          ctx.font = `bold ${warnFontPx}px Inter, system-ui, sans-serif`;
-          ctx.fillStyle = '#FBBF24';
+          ctx.font = `600 ${warnFontPx}px Inter, system-ui, sans-serif`;
+          ctx.fillStyle = '#A66E1B';
           ctx.fillText(item.techWarningText, cx, cy + 15);
         }
         ctx.restore();
@@ -2120,7 +2139,6 @@ export function FloorplanCanvas({
         y: number;
       }> = [];
 
-      // Draw non-alerting room labels first, then alerting room labels LAST so alerts stay topmost
       const renderOrderIndices = activeCandidates
         .map((_, idx) => idx)
         .sort((a, b) => {
@@ -2166,7 +2184,6 @@ export function FloorplanCanvas({
         );
       }
 
-      // Update DOM top-layer alert badge anchors only when coordinates change (no loops!)
       setRoomBadgeAnchors((prev) => {
         if (
           prev.length === computedBadges.length &&
@@ -2185,7 +2202,7 @@ export function FloorplanCanvas({
         return computedBadges;
       });
 
-      ctx.restore(); // End HiDPI scale
+      ctx.restore();
 
       if (isTransitioning) {
         rafId = window.requestAnimationFrame(render);
@@ -2325,7 +2342,7 @@ export function FloorplanCanvas({
     try {
       e.currentTarget.setPointerCapture?.(pointerId);
     } catch {
-      // Ignore in jsdom / unsupported environments
+
     }
     activePointersRef.current.set(pointerId, {
       x: e.clientX,
@@ -2406,7 +2423,7 @@ export function FloorplanCanvas({
     try {
       e.currentTarget.releasePointerCapture?.(pointerId);
     } catch {
-      // Ignore if pointer was not captured
+
     }
     if (activePointersRef.current.size < 2) {
       pinchStartRef.current = null;
@@ -2470,12 +2487,14 @@ export function FloorplanCanvas({
 
   const handleResetView = () => {
     prevZoomedRoomIdRef.current = null;
+    userManipulatedViewportRef.current = false;
     setZoomedRoomId(null);
-    commitViewport(fitFloorToViewport());
+    commitViewport(fitFloorToViewport(), { userInitiated: false });
   };
 
   const handleFitRoomOrFloor = () => {
     if (selectedRoomId && zoomedRoomId !== selectedRoomId) {
+      userManipulatedViewportRef.current = false;
       setZoomedRoomId(selectedRoomId);
     } else {
       handleResetView();
@@ -2741,88 +2760,87 @@ export function FloorplanCanvas({
       data-label-density={labelDensity}
       data-anim-cache-size={animValuesRef.current.size}
       data-cad-cache-size={cadImagesRef.current.size}
-      className="relative flex w-full items-center justify-center overflow-hidden rounded-2xl border border-slate-800 bg-[#0B1120] shadow-inner"
+      className="relative flex w-full items-center justify-center overflow-hidden rounded-surface border border-border-base bg-[#FFFFFF]"
     >
       <div
         onMouseLeave={handleCanvasMouseLeave}
         className="relative overflow-hidden"
         style={{ width: canvasSize.width, height: canvasSize.height }}
       >
-        {/* Top Floating Controls: CAD Layer Toggle & Zoom Fit */}
+
         <div className="pointer-events-auto absolute left-3 top-3 z-20 flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setShowCadUnderlay((v) => !v)}
             aria-pressed={showCadUnderlay}
-            className={`rounded-lg border px-2.5 py-1 text-2xs font-semibold shadow-sm backdrop-blur transition-colors ${
+            className={`h-8 rounded-[4px] border px-2.5 text-caption font-medium transition-colors ${
               showCadUnderlay
-                ? 'border-sky-500/60 bg-slate-900/90 text-sky-300'
-                : 'border-slate-700 bg-slate-900/75 text-slate-400 hover:text-slate-200'
+                ? 'border-primary bg-primary-soft text-primary'
+                : 'border-[#C9D0D6] bg-[#FFFFFF] text-ink-muted hover:bg-page hover:text-ink'
             }`}
-            title="Bật/tắt lớp bản vẽ kỹ thuật AutoCAD"
+            title={fp.controls.cadToggleTitle}
           >
-            {FLOORPLAN_I18N_VI.controls.cadToggle}
+            {fp.controls.cadToggle}
           </button>
 
           {zoomViewport.isZoomed ? (
             <button
               type="button"
               onClick={handleResetView}
-              className="rounded-lg border border-amber-400/60 bg-slate-900/90 px-2.5 py-1 text-2xs font-semibold text-amber-300 shadow-sm backdrop-blur hover:bg-slate-800"
+              className="h-8 rounded-[4px] border border-[#C9D0D6] bg-[#FFFFFF] px-2.5 text-caption font-medium text-ink transition-colors hover:bg-page"
             >
-              {FLOORPLAN_I18N_VI.controls.fitFloor}
+              {fp.controls.fitFloor}
             </button>
           ) : (
             selectedRoomObj && (
               <button
                 type="button"
                 onClick={handleFitRoomOrFloor}
-                className="rounded-lg border border-sky-400/60 bg-slate-900/90 px-2.5 py-1 text-2xs font-semibold text-sky-300 shadow-sm backdrop-blur hover:bg-slate-800"
+                className="h-8 rounded-[4px] border border-primary bg-primary-soft px-2.5 text-caption font-medium text-primary transition-colors hover:bg-primary/15"
               >
-                {FLOORPLAN_I18N_VI.controls.fitRoom} {selectedRoomObj.code}
+                {fp.controls.fitRoom} {selectedRoomObj.code}
               </button>
             )
           )}
         </div>
 
-        {/* Top-Right Compact Zoom/Pan/Fullscreen Toolbar + Scale Badge */}
         <div className="pointer-events-auto absolute right-3 top-3 z-20 flex items-center gap-1.5">
-          <div className="hidden items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/85 px-2.5 py-1 font-mono text-2xs text-slate-300 backdrop-blur sm:flex">
-            <span className="font-semibold text-slate-100">BẮC</span>
+          <div className="hidden h-8 items-center gap-1.5 rounded-[4px] border border-[#C9D0D6] bg-[#FFFFFF] px-2.5 font-mono text-caption text-ink-muted sm:flex">
+            <span className="font-medium text-ink">{fp.controls.northLabel}</span>
             <span>·</span>
-            <span>76×57m</span>
+            <span>{fp.controls.scaleLabel}</span>
             <span>·</span>
-            <span data-testid="zoom-scale-label" className="text-sky-300 tabular-nums">
+            <span data-testid="zoom-scale-label" className="text-primary tabular-nums">
               {zoomViewport.scale.toFixed(2)}x
             </span>
           </div>
 
           <div
             role="group"
-            aria-label="Điều khiển phóng to, thu nhỏ và toàn màn hình"
-            className="flex items-center rounded-lg border border-slate-700/90 bg-slate-900/92 p-0.5 shadow-sm backdrop-blur"
+            aria-label={fp.controls.zoomToolbarAriaLabel}
+            className="flex items-center overflow-hidden rounded-[4px] border border-[#C9D0D6] bg-[#FFFFFF] shadow-overlay"
           >
             <button
               type="button"
               data-testid="zoom-out-btn"
               onClick={() => handleZoomByStep(-ZOOM_CONFIG.buttonStep)}
               disabled={zoomViewport.scale <= ZOOM_CONFIG.minScale + 0.001}
-              aria-label={FLOORPLAN_I18N_VI.controls.zoomOut}
-              title={FLOORPLAN_I18N_VI.controls.zoomOut}
-              className="flex h-7 w-7 items-center justify-center rounded-md text-slate-200 transition-colors hover:bg-slate-800 disabled:opacity-40"
+              aria-label={fp.controls.zoomOut}
+              title={fp.controls.zoomOut}
+              className="flex h-8 w-8 items-center justify-center border-r border-border-base text-ink transition-colors hover:bg-page disabled:opacity-40"
             >
-              <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+              <Minus className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
             </button>
             <button
               type="button"
               data-testid="zoom-in-btn"
               onClick={() => handleZoomByStep(ZOOM_CONFIG.buttonStep)}
               disabled={zoomViewport.scale >= ZOOM_CONFIG.maxScale - 0.001}
-              aria-label={FLOORPLAN_I18N_VI.controls.zoomIn}
-              title={FLOORPLAN_I18N_VI.controls.zoomIn}
-              className="flex h-7 w-7 items-center justify-center rounded-md text-slate-200 transition-colors hover:bg-slate-800 disabled:opacity-40"
+              aria-label={fp.controls.zoomIn}
+              title={fp.controls.zoomIn}
+              className="flex h-8 w-8 items-center justify-center border-r border-border-base text-ink transition-colors hover:bg-page disabled:opacity-40"
             >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <Plus className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -2830,27 +2848,27 @@ export function FloorplanCanvas({
               onClick={handleFitRoomOrFloor}
               aria-label={
                 selectedRoomObj
-                  ? FLOORPLAN_I18N_VI.controls.fitRoom
-                  : FLOORPLAN_I18N_VI.controls.fitFloor
+                  ? fp.controls.fitRoom
+                  : fp.controls.fitFloor
               }
               title={
                 selectedRoomObj
-                  ? `${FLOORPLAN_I18N_VI.controls.fitRoom} ${selectedRoomObj.code}`
-                  : FLOORPLAN_I18N_VI.controls.fitFloor
+                  ? `${fp.controls.fitRoom} ${selectedRoomObj.code}`
+                  : fp.controls.fitFloor
               }
-              className="flex h-7 w-7 items-center justify-center rounded-md text-slate-200 transition-colors hover:bg-slate-800"
+              className="flex h-8 w-8 items-center justify-center border-r border-border-base text-ink transition-colors hover:bg-page"
             >
-              <Scan className="h-3.5 w-3.5" aria-hidden="true" />
+              <Scan className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
             </button>
             <button
               type="button"
               data-testid="zoom-reset-btn"
               onClick={handleResetView}
-              aria-label={FLOORPLAN_I18N_VI.controls.resetView}
-              title={FLOORPLAN_I18N_VI.controls.resetView}
-              className="flex h-7 items-center justify-center rounded-md px-1.5 text-2xs font-semibold text-slate-200 transition-colors hover:bg-slate-800"
+              aria-label={fp.controls.resetView}
+              title={fp.controls.resetView}
+              className="flex h-8 w-8 items-center justify-center border-r border-border-base text-ink transition-colors hover:bg-page"
             >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <RotateCcw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
               <span className="sr-only">Reset</span>
             </button>
             <button
@@ -2859,28 +2877,28 @@ export function FloorplanCanvas({
               onClick={() => void handleFullscreenToggle()}
               aria-label={
                 isFullscreen
-                  ? FLOORPLAN_I18N_VI.controls.fullscreenExit
-                  : FLOORPLAN_I18N_VI.controls.fullscreenEnter
+                  ? fp.controls.fullscreenExit
+                  : fp.controls.fullscreenEnter
               }
               title={
                 isFullscreen
-                  ? FLOORPLAN_I18N_VI.controls.fullscreenExit
-                  : FLOORPLAN_I18N_VI.controls.fullscreenEnter
+                  ? fp.controls.fullscreenExit
+                  : fp.controls.fullscreenEnter
               }
-              className="flex h-7 items-center gap-1 rounded-md px-2 text-2xs font-semibold text-sky-300 transition-colors hover:bg-slate-800"
+              className="flex h-8 items-center gap-1.5 px-2.5 text-caption font-medium text-primary transition-colors hover:bg-page"
             >
               {isFullscreen ? (
                 <>
-                  <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Minimize2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
                   <span className="hidden md:inline">
-                    {FLOORPLAN_I18N_VI.controls.fullscreenExit}
+                    {fp.controls.fullscreenExit}
                   </span>
                 </>
               ) : (
                 <>
-                  <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Maximize2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
                   <span className="hidden md:inline">
-                    {FLOORPLAN_I18N_VI.controls.fullscreenEnter}
+                    {fp.controls.fullscreenEnter}
                   </span>
                 </>
               )}
@@ -2888,7 +2906,6 @@ export function FloorplanCanvas({
           </div>
         </div>
 
-        {/* Layer 1 Canvas: Static Base (Grid, Atrium, CAD SVG Underlay) */}
         <canvas
           ref={staticCanvasRef}
           data-testid="static-base-canvas"
@@ -2896,7 +2913,6 @@ export function FloorplanCanvas({
           aria-hidden="true"
         />
 
-        {/* Layer 2 Canvas: Dynamic Thermal Diffusion, Alert Borders & Labels */}
         <canvas
           ref={dynamicCanvasRef}
           data-testid="dynamic-heatmap-canvas"
@@ -2911,7 +2927,6 @@ export function FloorplanCanvas({
           aria-label="Bản đồ không gian mặt bằng và Heatmap 2D Thư viện Tạ Quang Bửu"
         />
 
-        {/* Layer 2.2: Architectural 1:100 Vector Furniture Shapes (5 main furniture types + legacy) */}
         {showFurnitureLayer && visibleFurnitureItems.length > 0 && (
           <svg
             data-testid="furniture-architectural-layer"
@@ -2919,7 +2934,7 @@ export function FloorplanCanvas({
             width={canvasSize.width}
             height={canvasSize.height}
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-[4]"
+            className="pointer-events-none absolute inset-0 z-[1]"
           >
             {visibleFurnitureItems.map((item) => {
               const entry = resolveFurnitureCatalogEntry(
@@ -3023,7 +3038,7 @@ export function FloorplanCanvas({
                         stroke={itemStroke}
                         strokeWidth={isSelected || isInvalid ? 1.7 : 1.1}
                       />
-                      {/* Thanh tựa lưng đậm hơn ở cạnh Bắc để nhận biết hướng xoay */}
+
                       <rect
                         x={-hw + Math.max(0.8, w * 0.1)}
                         y={-hh}
@@ -3128,7 +3143,7 @@ export function FloorplanCanvas({
                         stroke={itemStroke}
                         strokeWidth={isSelected || isInvalid ? 2.0 : 1.4}
                       />
-                      {/* Gờ quầy giao dịch phía trước */}
+
                       <rect
                         x={-hw + 1.5}
                         y={hh - Math.max(3, h * 0.26)}
@@ -3189,7 +3204,6 @@ export function FloorplanCanvas({
           </svg>
         )}
 
-        {/* Layer 2A: Architectural Landmarks (Stairs, Elevators, WC, Entrance) */}
         <div className="pointer-events-none absolute inset-0 z-[5]">
           {floorLandmarks.map((lm) => {
             const px = toScreenPx(lm.position);
@@ -3208,7 +3222,7 @@ export function FloorplanCanvas({
                 className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2"
                 title={lm.labelVi}
               >
-                <div className="flex items-center justify-center rounded border border-slate-700/80 bg-slate-900/85 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-300 shadow-xs backdrop-blur">
+                <div className="flex items-center justify-center rounded border border-border-base bg-surface/95 px-1.5 py-0.5 font-mono text-caption font-medium text-ink">
                   <span>
                     {lodConfig.showLandmarkText
                       ? lm.shortLabel
@@ -3220,7 +3234,6 @@ export function FloorplanCanvas({
           })}
         </div>
 
-        {/* Layer 2B: Anonymous Reading Bay Micro-zones (FE-VIZ-09, >= 44x44px hit-box) */}
         <div
           data-testid="reading-bays-layer"
           className={`pointer-events-none absolute inset-0 z-[6] transition-opacity ${
@@ -3276,25 +3289,22 @@ export function FloorplanCanvas({
                     onSelectBay?.(bay, room);
                   }}
                   aria-label={`Phân khu bàn đọc ${bay.nameVi} (${room.name})`}
-                  className="group flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                  className="group flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 >
                   {showFullPill ? (
                     <span
-                      className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-semibold shadow-md transition-transform group-hover:scale-110 ${
+                      className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-caption font-medium transition-transform group-hover:scale-105 ${
                         isSelectedBay
-                          ? 'scale-110 border-sky-300 bg-sky-950/95 text-sky-100 ring-2 ring-sky-400'
-                          : 'border-white/40 bg-slate-900/90 text-slate-100'
+                          ? 'scale-105 border-primary bg-primary-soft text-primary ring-1 ring-primary'
+                          : 'border-border-base bg-surface/95 text-ink'
                       }`}
-                      style={{
-                        boxShadow: `0 0 10px ${colorCss}`,
-                      }}
                     >
                       <span
-                        className="inline-block h-2 w-2 rounded-full"
+                        className="inline-block h-2 w-2 rounded-full border border-border-base"
                         style={{ backgroundColor: colorCss }}
                       />
                       <span>{bay.shortLabel}</span>
-                      <span className="font-mono text-sky-300">
+                      <span className="font-mono text-primary">
                         {formatLayerMetricValue(bayVal, layer)}
                       </span>
                     </span>
@@ -3313,7 +3323,6 @@ export function FloorplanCanvas({
           })}
         </div>
 
-        {/* Layer 2C: Clustered & Individual Hardware Device Pins Overlay (>= 44x44px hit-box) */}
         <div
           data-testid="device-pins-layer"
           className={`pointer-events-none absolute inset-0 z-[8] transition-opacity ${
@@ -3380,21 +3389,21 @@ export function FloorplanCanvas({
                     }}
                     aria-label={`Cụm ${cluster.count} trạm cảm biến — bấm để phóng to và tách cụm`}
                     title={`Cụm ${cluster.count} trạm cảm biến (${cluster.onlineCount}/${cluster.count} trực tuyến) — Bấm để phóng to`}
-                    className="group relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-transparent focus:outline-none focus:ring-2 focus:ring-sky-400"
+                    className="group relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-transparent focus:outline-none focus:ring-2 focus:ring-primary"
                   >
                     <span
                       data-testid={`device-visual-${cluster.id}`}
                       data-visual-size={clusterVisualPx}
                       style={{
-                        width: `${clusterVisualPx}px`,
-                        height: `${clusterVisualPx}px`,
+                        width: `${Math.max(24, clusterVisualPx)}px`,
+                        height: `${Math.max(24, clusterVisualPx)}px`,
                       }}
-                      className={`flex items-center justify-center rounded-full border-[1.5px] font-mono text-[10px] font-bold shadow-md transition-transform group-hover:scale-110 ${
+                      className={`flex items-center justify-center rounded-full border-[1.5px] font-mono text-caption font-semibold transition-transform group-hover:scale-110 ${
                         isSevereCluster
-                          ? 'border-red-300 bg-red-900/95 text-white ring-1 ring-red-500/80'
+                          ? 'border-status-danger bg-status-danger-bg text-status-danger'
                           : isWarningCluster
-                            ? 'border-amber-300 bg-amber-900/95 text-amber-50 ring-1 ring-amber-400/75'
-                            : 'border-sky-300 bg-slate-900/95 text-sky-100 ring-1 ring-sky-400/50'
+                            ? 'border-status-warn bg-status-warn-bg text-status-warn'
+                            : 'border-primary bg-surface text-primary'
                       }`}
                     >
                       <span data-testid="device-cluster-count">
@@ -3438,10 +3447,10 @@ export function FloorplanCanvas({
             const usePinStyle =
               isFocusedDevice ||
               isAlertingDevice ||
-              (labelDensity !== 'clean' && lodConfig.sensorStyle === 'pin');
+              lodConfig.sensorStyle === 'pin';
             const showBadge =
               isFocusedDevice ||
-              (labelDensity !== 'clean' && lodConfig.showSensorBadge);
+              lodConfig.showSensorBadge;
 
             const nodeVisualPx = Math.max(
               8,
@@ -3473,7 +3482,7 @@ export function FloorplanCanvas({
                 {isFocusedDevice && (
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-2 rounded-full border-2 border-rose-400 shadow-[0_0_10px_rgba(244,63,94,0.85)]"
+                    className="pointer-events-none absolute inset-2 rounded-full border-2 border-status-danger"
                   />
                 )}
 
@@ -3492,18 +3501,18 @@ export function FloorplanCanvas({
                   aria-label={`Trạm cảm biến ${device.name} (${device.hardwareId}) - ${
                     device.online ? 'Trực tuyến' : 'Mất kết nối'
                   }`}
-                  className="group relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-transparent focus:outline-none focus:ring-2 focus:ring-sky-400"
+                  className="group relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-transparent focus:outline-none focus:ring-2 focus:ring-primary"
                 >
                   {usePinStyle ? (
                     <span
                       data-testid={`device-visual-${device.id}`}
                       data-visual-size={nodeVisualPx}
-                      className={`flex items-center justify-center rounded-full text-[7px] font-bold leading-none transition-transform group-hover:scale-125 group-focus:scale-125 ${
+                      className={`flex items-center justify-center rounded-full text-caption font-semibold leading-none transition-transform group-hover:scale-125 group-focus:scale-125 ${
                         isFocusedDevice
-                          ? 'scale-110 border-[1.5px] border-rose-200 ring-2 ring-rose-500 shadow-md'
+                          ? 'scale-110 border-[1.5px] border-status-danger ring-2 ring-status-danger/40'
                           : device.online
-                            ? 'border-[1.5px] border-white shadow-sm'
-                            : 'border-[1.5px] border-dashed border-slate-400 bg-slate-800/95 text-slate-300 opacity-85'
+                            ? 'border-[1.5px] border-[#1F2933]'
+                            : 'border-[1.5px] border-dashed border-[#6B7780] bg-[#F1F3F4] text-ink-muted'
                       }`}
                       style={{
                         width: `${nodeVisualPx}px`,
@@ -3511,12 +3520,9 @@ export function FloorplanCanvas({
                         ...(device.online
                           ? {
                               backgroundColor: isFocusedDevice
-                                ? '#F43F5E'
+                                ? '#B53D3D'
                                 : colorHex,
-                              color: isFocusedDevice ? '#FFFFFF' : '#0F172A',
-                              boxShadow: isFocusedDevice
-                                ? '0 0 10px #F43F5E, 0 1px 3px rgba(0,0,0,0.75)'
-                                : `0 0 6px ${colorHex}, 0 1px 2px rgba(0,0,0,0.6)`,
+                              color: isFocusedDevice ? '#FFFFFF' : '#1F2933',
                               transition: pinTransitionCss,
                             }
                           : undefined),
@@ -3530,8 +3536,8 @@ export function FloorplanCanvas({
                       data-visual-size={nodeVisualPx}
                       className={`flex items-center justify-center rounded-full transition-transform group-hover:scale-150 group-focus:scale-150 ${
                         device.online
-                          ? 'border-[1.5px] border-white/95 shadow-sm'
-                          : 'border-[1.5px] border-dashed border-slate-400 bg-slate-800/95 text-slate-300 opacity-85'
+                          ? 'border-[1.5px] border-[#1F2933]'
+                          : 'border-[1.5px] border-dashed border-[#6B7780] bg-[#F1F3F4] text-ink-muted'
                       }`}
                       style={{
                         width: `${nodeVisualPx}px`,
@@ -3539,7 +3545,6 @@ export function FloorplanCanvas({
                         ...(device.online
                           ? {
                               backgroundColor: colorHex,
-                              boxShadow: `0 0 6px ${colorHex}, 0 1px 2px rgba(0,0,0,0.65)`,
                               transition: pinTransitionCss,
                             }
                           : undefined),
@@ -3552,17 +3557,15 @@ export function FloorplanCanvas({
 
                 {showBadge && activeVal !== null ? (
                   <div
-                    className="pointer-events-none absolute left-1/2 top-full -mt-1 -translate-x-1/2 rounded border px-1.5 py-0.5 text-center font-mono text-2xs font-bold shadow-md"
+                    className="pointer-events-none absolute left-1/2 top-full -mt-1 -translate-x-1/2 rounded border px-1.5 py-0.5 text-center font-mono text-caption font-medium tabular-nums"
                     style={{
-                      backgroundColor: isFocusedDevice
-                        ? 'rgba(136, 19, 55, 0.95)'
-                        : 'rgba(15, 23, 42, 0.92)',
+                      backgroundColor: isFocusedDevice ? '#FDF3F3' : '#FFFFFF',
                       borderColor: isFocusedDevice
-                        ? '#FB7185'
+                        ? '#B53D3D'
                         : device.online
-                          ? colorHex
-                          : '#64748B',
-                      color: '#F8FAFC',
+                          ? '#C9D0D6'
+                          : '#B8C0C7',
+                      color: isFocusedDevice ? '#B53D3D' : '#1F2933',
                       whiteSpace: 'nowrap',
                       transition: isReducedMotionPreferred()
                         ? 'none'
@@ -3579,7 +3582,6 @@ export function FloorplanCanvas({
           })}
         </div>
 
-        {/* Layer 2.5: Gentle Breathing Alert Halo Overlay (respects prefers-reduced-motion) */}
         {alertingScreenOutlines.length > 0 && (
           <svg
             data-testid="alert-breathing-overlay"
@@ -3615,7 +3617,6 @@ export function FloorplanCanvas({
           </svg>
         )}
 
-        {/* Layer 3 (Topmost DOM Alert Badges !N — >= 44x44px touch target) */}
         <div
           data-testid="room-alert-badges-layer"
           className="pointer-events-none absolute inset-0 z-[15]"
@@ -3642,21 +3643,21 @@ export function FloorplanCanvas({
                 aria-label={`${badge.code}: ${badge.count} cảnh báo đang mở${
                   isOverdue ? ' (có cảnh báo tồn đọng lâu)' : ''
                 }`}
-                className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 <span
-                  className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-bold text-white shadow-md motion-safe:animate-pulse ${
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-caption font-semibold text-surface ${
                     isOverdue
-                      ? 'border-amber-200 bg-red-700 ring-2 ring-amber-400'
+                      ? 'border-status-warn-border bg-status-danger ring-2 ring-status-warn'
                       : isSevere
-                        ? 'border-white bg-red-600'
-                        : 'border-white bg-amber-600'
+                        ? 'border-surface bg-status-danger'
+                        : 'border-surface bg-status-warn'
                   }`}
                 >
                   <span>!{badge.count}</span>
                   {isOverdue && (
-                    <span className="font-sans text-[9px] uppercase tracking-tight text-amber-100">
-                      Tồn đọng
+                    <span className="font-sans text-caption font-medium text-surface">
+                      {fp.summary.overdue}
                     </span>
                   )}
                 </span>
@@ -3665,7 +3666,6 @@ export function FloorplanCanvas({
           })}
         </div>
 
-        {/* Interactive Furniture Edit Overlay (Visible strictly when furnitureEditMode && showFurnitureLayer) */}
         {furnitureEditMode && showFurnitureLayer && (
           <div
             ref={editOverlayRef}
@@ -3841,7 +3841,7 @@ export function FloorplanCanvas({
               aria-hidden="true"
               className="pointer-events-none absolute inset-0"
             >
-              {/* Đường gióng căn hàng tự động khi đang kéo */}
+
               {activeAlignGuides.map((g, idx) => {
                 const sp = toScreenPx(
                   g.orientation === 'vertical'
@@ -3856,7 +3856,7 @@ export function FloorplanCanvas({
                     y1={0}
                     x2={sp.x}
                     y2={canvasSize.height}
-                    stroke="#38BDF8"
+                    stroke="#2F5D7C"
                     strokeWidth={1.3}
                     strokeDasharray="5 3"
                   />
@@ -3868,14 +3868,13 @@ export function FloorplanCanvas({
                     y1={sp.y}
                     x2={canvasSize.width}
                     y2={sp.y}
-                    stroke="#38BDF8"
+                    stroke="#2F5D7C"
                     strokeWidth={1.3}
                     strokeDasharray="5 3"
                   />
                 );
               })}
 
-              {/* Khung chọn nhiều đối tượng (Shift + Kéo) */}
               {marqueeBoxPx && (
                 <rect
                   x={Math.min(marqueeBoxPx.startX, marqueeBoxPx.currX)}
@@ -3883,13 +3882,12 @@ export function FloorplanCanvas({
                   width={Math.abs(marqueeBoxPx.currX - marqueeBoxPx.startX)}
                   height={Math.abs(marqueeBoxPx.currY - marqueeBoxPx.startY)}
                   fill="rgba(56, 189, 248, 0.14)"
-                  stroke="#38BDF8"
+                  stroke="#2F5D7C"
                   strokeWidth={1.5}
                   strokeDasharray="4 3"
                 />
               )}
 
-              {/* Viền OBB tương tác khi Chọn / Hover / Vi phạm va chạm */}
               {visibleFurnitureItems.map((item) => {
                 const cornersScreen = getFurnitureObbCornersNorm(item).map(toScreenPx);
                 const points = cornersScreen
@@ -3960,7 +3958,7 @@ export function FloorplanCanvas({
 
               return (
                 <React.Fragment key={item.id}>
-                  {/* Hit-box trong suốt xoay khớp chính xác hình học từng món đồ (không vẽ cục chữ đè mặt bàn) */}
+
                   <button
                     type="button"
                     data-testid={`furniture-gizmo-${item.id}`}
@@ -4030,7 +4028,6 @@ export function FloorplanCanvas({
                     </span>
                   </button>
 
-                  {/* Nút xoay +45° gọn gàng bên trên khi chọn 1 vật thể */}
                   {isSelected &&
                     !item.locked &&
                     selectedFurnitureIds.length === 1 &&
@@ -4054,13 +4051,12 @@ export function FloorplanCanvas({
                           onUpdateFurnitureItems?.(nextItems);
                           onCommitFurnitureItems?.(nextItems);
                         }}
-                        className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-sky-400 bg-slate-950/95 px-2 py-0.5 font-mono text-[9px] font-bold text-sky-200 shadow-md hover:bg-sky-900"
+                        className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-primary bg-surface px-2 py-0.5 font-mono text-caption font-medium text-primary shadow-overlay hover:bg-primary-soft"
                       >
                         ↻ 45°
                       </button>
                     )}
 
-                  {/* Nhãn báo lỗi va chạm gọn (Vượt tường / Đè cột / Chồng đồ) */}
                   {isInvalid && !isRenaming && (
                     <div
                       data-testid={`furniture-invalid-badge-${item.id}`}
@@ -4068,27 +4064,25 @@ export function FloorplanCanvas({
                         left: `${centerScreen.x}px`,
                         top: `${Math.min(canvasSize.height - 14, centerScreen.y + boxH * 0.5 + 14)}px`,
                       }}
-                      className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded border border-red-400 bg-red-950/95 px-1.5 py-0.5 text-[9px] font-semibold text-red-100 shadow"
+                      className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded border border-status-danger-border bg-status-danger-bg px-2 py-0.5 text-caption font-medium text-status-danger shadow-overlay"
                     >
                       {invalidTag}
                     </div>
                   )}
 
-                  {/* Tooltip tên nổi khi hover trong chế độ sửa */}
                   {isHoveredEdit && !isRenaming && !furnitureDragRef.current && (
                     <div
                       style={{
                         left: `${centerScreen.x}px`,
                         top: `${Math.max(16, centerScreen.y - boxH * 0.5 - (isSelected && !item.locked ? 36 : 16))}px`,
                       }}
-                      className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md border border-sky-300/70 bg-slate-950/95 px-2 py-0.5 text-[10px] font-semibold text-white shadow-lg"
+                      className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md border border-primary bg-surface/95 px-2 py-0.5 text-caption font-medium text-ink shadow-overlay"
                     >
                       {item.label || entry.labelVi}
                       {item.locked ? ' 🔒' : ''}
                     </div>
                   )}
 
-                  {/* Hộp đổi tên trực tiếp tại chỗ khi Double-click (Enter lưu, Escape hủy) */}
                   {isRenaming && (
                     <input
                       type="text"
@@ -4132,7 +4126,7 @@ export function FloorplanCanvas({
                         }
                         setInlineRenameId(null);
                       }}
-                      className="absolute z-40 h-7 w-44 -translate-x-1/2 -translate-y-1/2 rounded-md border-2 border-sky-400 bg-slate-950 px-2 text-xs font-medium text-white shadow-xl focus:outline-none"
+                      className="absolute z-40 h-8 w-44 -translate-x-1/2 -translate-y-1/2 rounded-control border border-primary bg-surface px-2.5 text-caption font-medium text-ink shadow-overlay focus:outline-none focus:ring-2 focus:ring-primary/30"
                     />
                   )}
                 </React.Fragment>
@@ -4141,7 +4135,6 @@ export function FloorplanCanvas({
           </div>
         )}
 
-        {/* Edge-flipped Reading Bay Tooltip */}
         {hoveredBayTooltipData && (
           <div
             role="tooltip"
@@ -4152,15 +4145,15 @@ export function FloorplanCanvas({
               left: `${hoveredBayTooltipData.left}px`,
               top: `${hoveredBayTooltipData.top}px`,
             }}
-            className="pointer-events-none absolute z-30 w-56 rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-800 shadow-xl"
+            className="pointer-events-none absolute z-30 w-56 rounded-surface border border-border-base bg-surface p-2.5 text-caption text-ink shadow-overlay"
           >
             <p className="font-semibold text-slate-900">
               {hoveredBayTooltipData.bay.nameVi}
             </p>
-            <p className="mt-0.5 text-2xs text-slate-500">
+            <p className="mt-0.5 text-caption text-slate-500">
               {hoveredBayTooltipData.bay.descriptionVi}
             </p>
-            <div className="mt-1.5 grid grid-cols-2 gap-1 border-t border-slate-100 pt-1.5 font-mono text-2xs text-slate-700">
+            <div className="mt-1.5 grid grid-cols-2 gap-1 border-t border-slate-100 pt-1.5 font-mono text-caption text-slate-700">
               <span>Tiện nghi: {hoveredBayTooltipData.bay.metrics.comfortScore}</span>
               <span>Sức chứa: {hoveredBayTooltipData.bay.seatCapacity} chỗ</span>
               <span>Nhiệt: {hoveredBayTooltipData.bay.metrics.temperature}°C</span>
@@ -4171,7 +4164,6 @@ export function FloorplanCanvas({
           </div>
         )}
 
-        {/* Hovered Furniture OBB Highlight Overlay */}
         {hoveredFurnitureTooltipData && (
           <svg
             viewBox={`0 0 ${canvasSize.width} ${canvasSize.height}`}
@@ -4183,13 +4175,12 @@ export function FloorplanCanvas({
             <polygon
               points={hoveredFurnitureTooltipData.cornersPoints}
               fill="rgba(56, 189, 248, 0.16)"
-              stroke="#38BDF8"
+              stroke="#2F5D7C"
               strokeWidth={2}
             />
           </svg>
         )}
 
-        {/* Edge-flipped Device Tooltip (Hover-to-Reveal: Tên + Vị trí cấu hình + Bảng thông số môi trường) */}
         {hoveredDeviceTooltipData && (
           <div
             role="tooltip"
@@ -4200,14 +4191,14 @@ export function FloorplanCanvas({
               left: `${hoveredDeviceTooltipData.left}px`,
               top: `${hoveredDeviceTooltipData.top}px`,
             }}
-            className={`pointer-events-none absolute z-30 w-64 rounded-lg border bg-white p-2.5 text-xs text-slate-800 shadow-xl ${
+            className={`pointer-events-none absolute z-30 w-64 rounded-surface border bg-surface p-2.5 text-caption text-ink shadow-overlay ${
               hoveredDeviceTooltipData.isFocusedDevice
                 ? 'border-rose-400 ring-2 ring-rose-500/30'
                 : 'border-slate-200'
             }`}
           >
             {hoveredDeviceTooltipData.isFocusedDevice && (
-              <div className="mb-1.5 rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
+              <div className="mb-1.5 rounded bg-rose-50 px-1.5 py-0.5 text-caption font-semibold text-rose-700">
                 Node cảnh báo đang định vị
               </div>
             )}
@@ -4227,20 +4218,20 @@ export function FloorplanCanvas({
                   : 'Mất kết nối'}
               </span>
             </div>
-            <p className="mt-0.5 font-mono text-[10px] text-slate-400">
+            <p className="mt-0.5 font-mono text-caption text-slate-400">
               {hoveredDeviceTooltipData.device.hardwareId}
             </p>
 
             <div
               data-testid="device-tooltip-location"
-              className="mt-1.5 rounded-md border border-slate-100 bg-slate-50 px-2 py-1 text-[11px]"
+              className="mt-1.5 rounded-md border border-slate-100 bg-slate-50 px-2 py-1 text-caption"
             >
               <p className="font-medium text-slate-800">
                 <span className="text-slate-500">Vị trí đặt: </span>
                 {hoveredDeviceTooltipData.device.location?.trim() ||
                   'Chưa cấu hình vị trí đặt'}
               </p>
-              <p className="mt-0.5 truncate text-[10px] text-slate-500">
+              <p className="mt-0.5 truncate text-caption text-slate-500">
                 {hoveredDeviceTooltipData.room
                   ? `${hoveredDeviceTooltipData.room.code} — ${hoveredDeviceTooltipData.room.name}`
                   : hoveredDeviceTooltipData.device.zoneId}
@@ -4261,7 +4252,7 @@ export function FloorplanCanvas({
                   return (
                     <p
                       data-testid="device-tooltip-coords"
-                      className="mt-0.5 font-mono text-[10px] font-medium text-sky-700 tabular-nums"
+                      className="mt-0.5 font-mono text-caption font-medium text-sky-700 tabular-nums"
                     >
                       Tọa độ: {posText}
                     </p>
@@ -4273,18 +4264,18 @@ export function FloorplanCanvas({
               data-testid="device-tooltip-metrics"
               className="mt-1.5 border-t border-slate-100 pt-1.5"
             >
-              <div className="mb-1.5 flex items-center justify-between rounded bg-sky-50 px-2 py-1 text-[11px]">
+              <div className="mb-1.5 flex items-center justify-between rounded bg-sky-50 px-2 py-1 text-caption">
                 <span className="font-medium text-sky-900">
                   {METRIC_LAYER_META[layer].shortLabel}
                 </span>
-                <span className="font-mono font-bold text-sky-700 tabular-nums">
+                <span className="font-mono font-semibold text-primary tabular-nums">
                   {formatLayerMetricValue(
                     extractLayerMetricValue(hoveredDeviceTooltipData.devTel, layer),
                     layer
                   )}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-x-2 gap-y-1 font-mono text-[10px] text-slate-600 tabular-nums">
+              <div className="grid grid-cols-2 gap-x-2 gap-y-1 font-mono text-caption text-slate-600 tabular-nums">
                 <span>
                   Nhiệt:{' '}
                   {formatMetrics.temperature(
@@ -4330,7 +4321,6 @@ export function FloorplanCanvas({
           </div>
         )}
 
-        {/* Edge-flipped Furniture Tooltip (Hover-to-Reveal: Tên cấu hình + Loại + Kích thước) */}
         {hoveredFurnitureTooltipData && (
           <div
             role="tooltip"
@@ -4341,13 +4331,13 @@ export function FloorplanCanvas({
               left: `${hoveredFurnitureTooltipData.left}px`,
               top: `${hoveredFurnitureTooltipData.top}px`,
             }}
-            className="pointer-events-none absolute z-30 min-w-[164px] max-w-[220px] rounded-lg border border-sky-300 bg-slate-950/95 px-2.5 py-1.5 text-xs text-slate-50 shadow-xl backdrop-blur"
+            className="pointer-events-none absolute z-30 min-w-[164px] max-w-[220px] rounded-surface border border-border-base bg-surface px-2.5 py-2 text-caption text-ink shadow-overlay"
           >
-            <p className="truncate font-semibold text-white">
+            <p className="truncate font-semibold text-ink">
               {hoveredFurnitureTooltipData.item.label?.trim() ||
                 hoveredFurnitureTooltipData.entry.labelVi}
             </p>
-            <p className="mt-0.5 font-mono text-[10px] text-sky-200 tabular-nums">
+            <p className="mt-0.5 font-mono text-caption text-primary tabular-nums">
               {hoveredFurnitureTooltipData.entry.labelVi} ·{' '}
               {hoveredFurnitureTooltipData.item.widthM.toFixed(1)}×
               {hoveredFurnitureTooltipData.item.depthM.toFixed(1)}m
@@ -4355,7 +4345,6 @@ export function FloorplanCanvas({
           </div>
         )}
 
-        {/* Edge-flipped Room Compact Tooltip (Hover-to-Reveal khi scale < 1.6) */}
         {hoveredRoomTooltipData && (
           <div
             role="tooltip"
@@ -4366,32 +4355,31 @@ export function FloorplanCanvas({
               left: `${hoveredRoomTooltipData.left}px`,
               top: `${hoveredRoomTooltipData.top}px`,
             }}
-            className="pointer-events-none absolute z-30 w-56 rounded-lg border border-slate-700 bg-slate-950/95 px-2.5 py-1.5 text-xs text-slate-50 shadow-xl backdrop-blur"
+            className="pointer-events-none absolute z-30 w-56 rounded-surface border border-border-base bg-surface px-2.5 py-2 text-caption text-ink shadow-overlay"
           >
             <div className="flex items-center justify-between gap-1.5">
-              <p className="truncate font-semibold text-white">
+              <p className="truncate font-semibold text-ink">
                 {hoveredRoomTooltipData.room.code} —{' '}
                 {hoveredRoomTooltipData.room.name}
               </p>
               {hoveredRoomTooltipData.openAlerts > 0 && (
-                <span className="shrink-0 rounded bg-rose-600 px-1 py-0.5 font-mono text-[9px] font-bold text-white">
+                <span className="shrink-0 rounded bg-status-danger-bg px-1.5 py-0.5 font-mono text-caption font-semibold text-status-danger">
                   !{hoveredRoomTooltipData.openAlerts}
                 </span>
               )}
             </div>
-            <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-sky-300 tabular-nums">
+            <p className="mt-0.5 flex items-center gap-1.5 font-mono text-caption text-primary tabular-nums">
               <span aria-hidden="true">{hoveredRoomTooltipData.status.symbol}</span>
               <span>
                 {formatLayerMetricValue(hoveredRoomTooltipData.value, layer)}
               </span>
-              <span className="font-sans text-[10px] text-slate-300">
+              <span className="font-sans text-caption text-ink-muted">
                 · {hoveredRoomTooltipData.status.labelVi}
               </span>
             </p>
           </div>
         )}
 
-        {/* Minimap Navigation Overlay (Visible when scale > 1.15) */}
         <FloorplanMinimap
           viewport={zoomViewport}
           canvasWidth={canvasSize.width}
@@ -4399,7 +4387,7 @@ export function FloorplanCanvas({
           rooms={minimapRooms}
           activeFloor={activeFloor}
           onNavigate={(nextVp) => commitViewport(nextVp)}
-          positionCorner={selectedRoomId ? 'bottom-left' : 'bottom-right'}
+          positionCorner="bottom-right"
         />
       </div>
     </div>

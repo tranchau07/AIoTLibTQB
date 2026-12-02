@@ -103,7 +103,6 @@ class AlertControllerTest {
         assertThat(response.getResult().getHandlingNote()).isEqualTo("Đang chỉnh AHU");
         verify(alertService).updateAlertWorkflow("alert-99", req, "manager.tqb");
 
-        // Null payload falls back safely to empty AlertWorkflowUpdateRequest
         when(alertService.updateAlertWorkflow(eq("alert-99"), any(AlertWorkflowUpdateRequest.class), eq("manager.tqb")))
                 .thenReturn(updated);
         alertController.updateAlertWorkflow("alert-99", null);

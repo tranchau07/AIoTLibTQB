@@ -6,13 +6,11 @@ import { useRouter } from 'next/navigation';
 import { useQueries } from '@tanstack/react-query';
 import {
   Building2,
-  ArrowRight,
-  ChevronDown,
   LayoutDashboard,
   LogOut,
+  Radio,
 } from 'lucide-react';
 import {
-  getGradeStyle,
   resolveGradeFromScore,
   type HeatmapLayerMetric,
 } from '@/config/thresholds';
@@ -20,10 +18,16 @@ import {
   getFloorRoomPresets,
   resolveRoomPolygon,
   resolveRoomPreset,
+  TQB_ROOM_PRESETS,
 } from '@/config/tqb-floorplan-presets';
 import { FloorplanCanvas } from '@/features/floorplan/components/FloorplanCanvas';
-import { UI_TEXT_VI } from '@/messages/vi';
+import { FloorplanLegend } from '@/features/floorplan/components/FloorplanLegend';
+import { useFloorplanI18n } from '@/i18n';
 import { formatMetrics } from '@/lib/format/metrics';
+import {
+  parseRoomDisplay,
+  resolveDynamicFloors,
+} from '@/lib/format/roomDisplay';
 import { stompManager } from '@/lib/realtime/stomp-client';
 import {
   useRoomTelemetryStream,
@@ -52,15 +56,32 @@ import type {
   FurnitureItem,
   RoomResponse,
   TelemetryResponse,
+  TelemetrySummaryResponse,
 } from '@/types/api';
+
+function toComfortGrade(
+  grade: ComfortGrade | 'N/A' | null | undefined
+): ComfortGrade | null {
+  return grade && grade !== 'N/A' ? grade : null;
+}
 
 function KioskRoomStreamSubscriber({ roomId }: { roomId: string }) {
   useRoomTelemetryStream(roomId);
   return null;
 }
 
+const KIOSK_LAYERS: readonly HeatmapLayerMetric[] = [
+  'comfortScore',
+  'noiseAvg',
+  'temperature',
+  'humidity',
+  'lux',
+  'pm2_5',
+];
+
 export default function KioskLobbyPage() {
   const router = useRouter();
+  const { fp, locale, setLocale } = useFloorplanI18n();
   const accessToken = useAuthStore((s) => s.accessToken);
   const refreshToken = useAuthStore((s) => s.refreshToken);
   const hydrated = useAuthStore((s) => s.hydrated);
@@ -82,15 +103,13 @@ export default function KioskLobbyPage() {
 
   const handleExitKiosk = () => {
     clearSession();
-    router.push('/login');
+    router.replace('/login');
   };
 
-  // Restore Kiosk session from localStorage (hydrateFromStorage(true))
   useEffect(() => {
-    hydrateFromStorage(true);
+    hydrateFromStorage();
   }, [hydrateFromStorage]);
 
-  // Real-time lobby clock
   useEffect(() => {
     setNow(new Date());
     const timer = window.setInterval(() => {
@@ -101,7 +120,6 @@ export default function KioskLobbyPage() {
 
   const hasSession = Boolean(accessToken || refreshToken);
 
-  // Activate anonymous Kiosk STOMP mode (/topic/public/rooms/{id}/telemetry) when unauthenticated
   useEffect(() => {
     if (hydrated && !hasSession) {
       stompManager.activate(true);
@@ -109,6 +127,7 @@ export default function KioskLobbyPage() {
         stompManager.deactivate();
       };
     }
+    return undefined;
   }, [hydrated, hasSession]);
 
   const summaryQuery = useOverviewSummaryQuery(hasSession, 10000);
@@ -124,11 +143,26 @@ export default function KioskLobbyPage() {
       code: pr.code,
       name: pr.name,
       floor: pr.floor,
-      capacity: pr.capacity,
-      type: pr.type,
+      type: pr.type ?? 'STUDY_ROOM',
+      capacity: pr.capacity ?? 0,
       boundaryPolygon: pr.boundaryPolygon,
     }));
   }, [hasSession, roomsQuery.data, publicRoomsQuery.data]);
+
+  const kioskFloorOptions = useMemo(() => {
+    const dbFloors = resolveDynamicFloors(rooms);
+    const set = new Set<number>(dbFloors);
+    for (const p of TQB_ROOM_PRESETS) {
+      set.add(p.floor);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [rooms]);
+
+  useEffect(() => {
+    if (kioskFloorOptions.length > 0 && !kioskFloorOptions.includes(kioskMapFloor)) {
+      setKioskMapFloor(kioskFloorOptions[0]);
+    }
+  }, [kioskFloorOptions, kioskMapFloor]);
 
   const roomMap = useMemo(() => {
     const map = new Map<string, RoomResponse>();
@@ -138,13 +172,12 @@ export default function KioskLobbyPage() {
     return map;
   }, [rooms]);
 
-  // Subscribe and query latest telemetry for each room so floor ranking cards stay live
   const roomLatestQueries = useQueries({
     queries: rooms.map((room) => ({
       queryKey: telemetryKeys.roomLatest(room.id),
       queryFn: () => telemetryApi.getRoomLatest(room.id),
-      enabled: hasSession,
-      refetchInterval: stompConnected ? (false as const) : 15000,
+      enabled: Boolean(room.id) && hasSession,
+      refetchInterval: stompConnected ? false : (15000 as const),
     })),
   });
 
@@ -152,7 +185,7 @@ export default function KioskLobbyPage() {
     const map: Record<string, TelemetryResponse | null | undefined> = {};
     if (hasSession) {
       rooms.forEach((room, idx) => {
-        map[room.id] = roomLatestQueries[idx]?.data ?? null;
+        map[room.id] = roomLatestQueries[idx]?.data;
       });
     } else {
       const streamCacheByRoom = new Map<string, TelemetryResponse>();
@@ -167,136 +200,121 @@ export default function KioskLobbyPage() {
         const live = streamCacheByRoom.get(pr.id);
         if (live) {
           map[pr.id] = live;
-        } else if (
+          return;
+        }
+        const hasTelemetryData = Boolean(
           pr.timestamp ||
-          pr.comfortScore != null ||
-          pr.environment?.temperature != null
-        ) {
+            pr.comfortScore ||
+            pr.environment ||
+            pr.acoustics ||
+            pr.airQuality
+        );
+        if (hasTelemetryData) {
           map[pr.id] = {
-            id: `PUBLIC_${pr.id}`,
+            id: `pub-${pr.id}`,
             timestamp: pr.timestamp ?? new Date().toISOString(),
             metadata: {
-              deviceId: 'PUBLIC',
-              hardwareId: 'PUBLIC',
+              deviceId: `pub-${pr.id}`,
+              hardwareId: pr.code,
               roomId: pr.id,
             },
-            acoustics: pr.acoustics ?? {
-              noiseAvg: null,
-              noisePeak: null,
-            },
-            airQuality: pr.airQuality ?? {
-              pm1_0: null,
-              pm2_5: null,
-              pm4_0: null,
-              pm10: null,
-            },
-            environment: pr.environment ?? {
-              temperature: null,
-              humidity: null,
-              lux: null,
-            },
-            comfortScore: pr.comfortScore ?? {
-              overall: null,
-              grade: null,
-              acousticScore: null,
-              airScore: null,
-              thermalScore: null,
-              lightScore: null,
-            },
+            acoustics: pr.acoustics ?? null,
+            airQuality: pr.airQuality ?? null,
+            environment: pr.environment ?? null,
+            comfortScore: pr.comfortScore ?? null,
             wifiRssi: null,
           };
-        } else {
-          map[pr.id] = null;
         }
       });
     }
     return map;
   }, [hasSession, rooms, roomLatestQueries, publicRoomsQuery.data]);
 
-  // Group and rank rooms by floor (sorted by comfortScore descending)
-  const roomsByFloor = useMemo(() => {
-    const grouped = new Map<number, RoomResponse[]>();
-    for (const r of rooms) {
-      const list = grouped.get(r.floor) ?? [];
-      list.push(r);
-      grouped.set(r.floor, list);
-    }
-    const entries = Array.from(grouped.entries()).sort((a, b) => a[0] - b[0]);
-    return entries.map(([floor, list]) => {
-      const sorted = [...list].sort((ra, rb) => {
-        const sa = roomTelemetryMap[ra.id]?.comfortScore?.overall ?? -1;
-        const sb = roomTelemetryMap[rb.id]?.comfortScore?.overall ?? -1;
-        return sb - sa;
-      });
-      return { floor, rooms: sorted };
-    });
-  }, [rooms, roomTelemetryMap]);
-
-  const summary = useMemo(() => {
-    if (hasSession) {
+  const summary: TelemetrySummaryResponse = useMemo(() => {
+    if (hasSession && summaryQuery.data) {
       return summaryQuery.data;
     }
-    if (rooms.length === 0) return undefined;
+
     const scoredRooms = rooms.filter(
       (r) => typeof roomTelemetryMap[r.id]?.comfortScore?.overall === 'number'
     );
     const avgScore =
       scoredRooms.length > 0
         ? Math.round(
-            scoredRooms.reduce(
-              (acc, r) =>
-                acc + (roomTelemetryMap[r.id]?.comfortScore?.overall ?? 0),
+            (scoredRooms.reduce(
+              (acc, r) => acc + (roomTelemetryMap[r.id]?.comfortScore?.overall ?? 0),
               0
-            ) / scoredRooms.length
-          )
-        : null;
+            ) /
+              scoredRooms.length) *
+              10
+          ) / 10
+        : 0;
+
     const optimalCount = scoredRooms.filter(
       (r) => (roomTelemetryMap[r.id]?.comfortScore?.overall ?? 0) >= 75
     ).length;
+
     const bestRoom =
-      [...scoredRooms].sort(
-        (a, b) =>
-          (roomTelemetryMap[b.id]?.comfortScore?.overall ?? -1) -
-          (roomTelemetryMap[a.id]?.comfortScore?.overall ?? -1)
-      )[0] ?? null;
+      scoredRooms.length > 0
+        ? [...scoredRooms].sort(
+            (a, b) =>
+              (roomTelemetryMap[b.id]?.comfortScore?.overall ?? -1) -
+              (roomTelemetryMap[a.id]?.comfortScore?.overall ?? -1)
+          )[0]
+        : null;
+
     const bestTel = bestRoom ? roomTelemetryMap[bestRoom.id] : null;
+    const bestScoreVal = bestTel?.comfortScore?.overall ?? null;
+
     return {
       totalRooms: rooms.length,
-      activeDevices: 0,
-      offlineDevices: 0,
-      activeAlertsCount: 0,
-      averageComfortScore: avgScore,
-      overallGrade: resolveGradeFromScore(avgScore),
       optimalRoomsCount: optimalCount,
-      bestRoom:
-        bestRoom && bestTel
-          ? {
-              roomId: bestRoom.id,
-              roomName: `${bestRoom.code} — ${bestRoom.name}`,
-              comfortScore: bestTel.comfortScore?.overall ?? null,
-              grade: (bestTel.comfortScore?.grade as ComfortGrade | null) ?? null,
-              noiseAvg: bestTel.acoustics?.noiseAvg ?? null,
-              pm25: bestTel.airQuality?.pm2_5 ?? null,
-              temperature: bestTel.environment?.temperature ?? null,
-              humidity: bestTel.environment?.humidity ?? null,
-            }
-          : null,
+      averageComfortScore: avgScore,
+      overallGrade:
+        scoredRooms.length > 0 ? resolveGradeFromScore(avgScore) : 'N/A',
+      bestRoom: bestRoom
+        ? {
+            roomId: bestRoom.id,
+            roomName: bestRoom.name,
+            comfortScore: bestScoreVal,
+            grade: toComfortGrade(
+              bestTel?.comfortScore?.grade ?? resolveGradeFromScore(bestScoreVal)
+            ),
+            temperature: bestTel?.environment?.temperature ?? null,
+            humidity: bestTel?.environment?.humidity ?? null,
+            noiseAvg: bestTel?.acoustics?.noiseAvg ?? null,
+            pm25: bestTel?.airQuality?.pm2_5 ?? null,
+            bottleneckReason: null,
+          }
+        : null,
       attentionRoom: null,
+      worstRoom: null,
     };
   }, [hasSession, summaryQuery.data, rooms, roomTelemetryMap]);
-  const bestRoomInfo = summary?.bestRoom ?? null;
-  const bestRoomEntity = bestRoomInfo
-    ? roomMap.get(bestRoomInfo.roomId)
-    : undefined;
 
-  // Build Kiosk Interactive Floorplan rooms & telemetry (combining live DB rooms with TQB architectural floor presets)
+  const bestRoomInfo = summary.bestRoom;
+  const bestRoomEntity = bestRoomInfo
+    ? (roomMap.get(bestRoomInfo.roomId) ?? ({
+        id: bestRoomInfo.roomId,
+        code: bestRoomInfo.roomName,
+        name: bestRoomInfo.roomName,
+        floor: kioskMapFloor,
+      } as RoomResponse))
+    : null;
+  const bestRoomTelemetry = bestRoomInfo
+    ? roomTelemetryMap[bestRoomInfo.roomId]
+    : null;
+
   const kioskFloorRooms: RoomResponse[] = useMemo(() => {
     const dbOnFloor = rooms
-      .filter((r) => (r.floor === 0 ? 1 : r.floor) === kioskMapFloor)
+      .filter((r) => r.floor === kioskMapFloor)
       .map((r, idx) => {
         const poly = resolveRoomPolygon(r, idx);
+        const preset = resolveRoomPreset(r, idx);
         return {
           ...r,
+          type: r.type ?? preset?.roomType ?? 'STUDY_ROOM',
+          capacity: r.capacity ?? preset?.capacity ?? 60,
           boundaryPolygon: poly ? [...poly] : r.boundaryPolygon,
         };
       });
@@ -307,20 +325,28 @@ export default function KioskLobbyPage() {
       if (p) matchedCodes.add(p.code);
     });
 
-    const presetAdditions: RoomResponse[] = getFloorRoomPresets(kioskMapFloor)
+    const floorPresets = getFloorRoomPresets(kioskMapFloor)
       .filter((p) => !matchedCodes.has(p.code))
       .map((p) => ({
         id: `PRESET_${p.code}`,
         code: p.code,
         name: p.name,
-        floor: kioskMapFloor,
-        capacity: p.capacity,
+        floor: p.floor,
         type: p.roomType,
-        boundaryPolygon: [...p.boundaryPolygon],
+        capacity: p.capacity,
+        boundaryPolygon: p.boundaryPolygon.map((pt) => ({ ...pt })),
       }));
 
-    return [...dbOnFloor, ...presetAdditions];
+    return [...dbOnFloor, ...floorPresets];
   }, [rooms, kioskMapFloor]);
+
+  const sortedFloorRooms = useMemo(() => {
+    return [...kioskFloorRooms].sort((a, b) => {
+      const sa = roomTelemetryMap[a.id]?.comfortScore?.overall ?? -1;
+      const sb = roomTelemetryMap[b.id]?.comfortScore?.overall ?? -1;
+      return sb - sa;
+    });
+  }, [kioskFloorRooms, roomTelemetryMap]);
 
   const realKioskFloorRooms = useMemo(
     () => kioskFloorRooms.filter((r) => !r.id.startsWith('PRESET_')),
@@ -329,31 +355,29 @@ export default function KioskLobbyPage() {
 
   const kioskFurnitureQueries = useQueries({
     queries: realKioskFloorRooms.map((room) => ({
-      queryKey: roomKeys.furniture(room.id, !hasSession),
-      queryFn: () =>
-        hasSession
-          ? roomsApi.getFurniture(room.id)
-          : roomsApi.getPublicFurniture(room.id),
-      retry: false,
+      queryKey: roomKeys.furniture(room.id),
+      queryFn: () => roomsApi.getFurniture(room.id),
+      enabled: Boolean(room.id) && hasSession,
+      staleTime: 60000,
     })),
   });
 
   const kioskFurnitureSig = realKioskFloorRooms
     .map((r, idx) => {
       const q = kioskFurnitureQueries[idx];
-      return `${r.id}:${q?.data?.version ?? 'none'}:${q?.data?.items?.length ?? 0}:${q?.dataUpdatedAt ?? 0}`;
+      return `${r.id}:${q?.data?.version ?? 0}:${q?.dataUpdatedAt ?? 0}`;
     })
     .join('|');
 
   const kioskFloorFurnitureItems: FurnitureItem[] = useMemo(() => {
-    const combined: FurnitureItem[] = [];
-    realKioskFloorRooms.forEach((_room, idx) => {
+    const merged: FurnitureItem[] = [];
+    realKioskFloorRooms.forEach((room, idx) => {
       const items = kioskFurnitureQueries[idx]?.data?.items;
       if (Array.isArray(items) && items.length > 0) {
-        combined.push(...items);
+        merged.push(...items);
       }
     });
-    return combined;
+    return merged;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [realKioskFloorRooms, kioskFurnitureSig]);
 
@@ -361,32 +385,32 @@ export default function KioskLobbyPage() {
     const map: Record<string, TelemetryResponse | null | undefined> = {
       ...roomTelemetryMap,
     };
-    kioskFloorRooms.forEach((r, idx) => {
-      if (!map[r.id]) {
+    kioskFloorRooms.forEach((room, idx) => {
+      if (!map[room.id]) {
         const seed = (idx + 1) * 1.4 + kioskMapFloor * 0.8;
         const temp = +(22.4 + (seed % 1.8)).toFixed(1);
         const noiseAvg = +(39.0 + (seed % 6.0)).toFixed(1);
         const overall = Math.round(88 - (seed % 8));
-        map[r.id] = {
-          id: `KIOSK_SYNTH_${r.id}`,
+        map[room.id] = {
+          id: `syn-${room.id}`,
           timestamp: new Date().toISOString(),
           metadata: {
-            deviceId: `KIOSK_DEV_${r.id}`,
-            hardwareId: `KIOSK_${r.code}`,
-            roomId: r.id,
+            deviceId: `syn-${room.id}`,
+            hardwareId: room.code,
+            roomId: room.id,
           },
           acoustics: { noiseAvg, noisePeak: +(noiseAvg + 4.5).toFixed(1) },
           airQuality: { pm1_0: 9, pm2_5: 13.5, pm4_0: 16, pm10: 19 },
           environment: { temperature: temp, humidity: 53, lux: 420 },
           comfortScore: {
             overall,
-            grade: overall >= 90 ? 'Platinum' : 'Gold',
-            acousticScore: 88,
-            airScore: 90,
-            thermalScore: 87,
-            lightScore: 90,
+            grade: toComfortGrade(resolveGradeFromScore(overall)),
+            acousticScore: overall + 2,
+            airScore: overall + 1,
+            thermalScore: overall - 1,
+            lightScore: overall,
           },
-          wifiRssi: -56,
+          wifiRssi: -55,
           isSynthetic: true,
         };
       }
@@ -394,458 +418,463 @@ export default function KioskLobbyPage() {
     return map;
   }, [roomTelemetryMap, kioskFloorRooms, kioskMapFloor]);
 
+  const dateLocaleTag = locale === 'en' ? 'en-GB' : 'vi-VN';
+
   const formattedTime = now
-    ? now.toLocaleTimeString('vi-VN', {
+    ? new Intl.DateTimeFormat(dateLocaleTag, {
+        timeZone: 'Asia/Ho_Chi_Minh',
         hour: '2-digit',
         minute: '2-digit',
         second: '2-digit',
-      })
+        hour12: false,
+      }).format(now)
     : '--:--:--';
 
   const formattedDate = now
-    ? now.toLocaleDateString('vi-VN', {
-        weekday: 'long',
+    ? new Intl.DateTimeFormat(dateLocaleTag, {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        weekday: 'short',
         day: '2-digit',
         month: '2-digit',
         year: 'numeric',
-      })
+      }).format(now)
     : '';
 
-  if (!hydrated || (!accessToken && Boolean(refreshToken))) {
-    return (
-      <main className="min-h-screen bg-slate-950 p-8 text-slate-100">
-        <Skeleton className="h-24 w-full bg-slate-900" />
-      </main>
-    );
-  }
-
   const isLoadingOverview = hasSession
-    ? summaryQuery.isLoading
+    ? summaryQuery.isLoading || roomsQuery.isLoading
     : publicRoomsQuery.isLoading;
 
+  const isOverviewError = hasSession
+    ? summaryQuery.isError && roomsQuery.isError
+    : publicRoomsQuery.isError;
+
+  const bestDisplay = bestRoomEntity ? parseRoomDisplay(bestRoomEntity) : null;
+  const bestGrade: ComfortGrade | null =
+    bestRoomInfo?.grade ??
+    (bestRoomInfo?.comfortScore !== null && bestRoomInfo?.comfortScore !== undefined
+      ? toComfortGrade(resolveGradeFromScore(bestRoomInfo.comfortScore))
+      : null);
+
   return (
-    <main className="min-h-screen bg-slate-950 px-6 py-6 text-slate-100 lg:px-10">
-      {/* Subscribe live STOMP telemetry for all rooms (authenticated or public Kiosk) */}
-      {rooms.map((room) => (
-        <KioskRoomStreamSubscriber key={room.id} roomId={room.id} />
+    <main className="min-h-screen bg-page text-ink">
+      {rooms.map((r) => (
+        <KioskRoomStreamSubscriber key={r.id} roomId={r.id} />
       ))}
 
-      {/* Top Bar: Library Identity + Live Clock */}
-      <header className="flex flex-col justify-between gap-4 border-b border-slate-800/80 pb-5 lg:flex-row lg:items-center">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <span
-              className={`h-2.5 w-2.5 rounded-full ${
-                stompConnected ? 'bg-emerald-400' : 'bg-amber-400'
-              }`}
-            />
-            <span className="text-2xs font-semibold tracking-wider text-slate-400 uppercase">
-              Thư viện Tạ Quang Bửu · Bảng điều hành không gian đọc sách
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border-base bg-surface px-4 lg:px-6">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-border-base bg-primary-soft text-primary">
+            <Building2 className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
+          </div>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-base font-semibold text-ink">
+              {fp.kiosk.brandTitle}
+            </span>
+            <span className="hidden rounded border border-border-base bg-primary-soft px-2 py-0.5 text-caption font-medium text-primary sm:inline-flex">
+              {fp.kiosk.kioskBadge}
             </span>
           </div>
-          <h1 className="mt-1 text-xl font-bold tracking-tight text-white lg:text-2xl">
-            {UI_TEXT_VI.appSubtitle}
-          </h1>
         </div>
 
-        <div className="flex items-center gap-4 lg:gap-6">
-          {/* Quick Exit / Back navigation for operators or Public Login link */}
-          <div className="flex items-center gap-2">
-            {hasSession ? (
-              <>
-                <Link
-                  href="/dashboard"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-slate-700 hover:text-white"
-                  title="Quay lại Bảng điều khiển quản trị"
-                >
-                  <LayoutDashboard className="h-3.5 w-3.5 text-slate-400" />
-                  <span>Bảng điều khiển</span>
-                </Link>
-                <button
-                  type="button"
-                  onClick={handleExitKiosk}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/70 p-1.5 text-xs text-slate-400 transition-colors hover:border-red-900/50 hover:bg-red-950/40 hover:text-red-300"
-                  title="Thoát chế độ Kiosk"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                </button>
-              </>
-            ) : (
-              <Link
-                href="/login"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-slate-700 hover:text-white"
-                title="Đăng nhập dành cho Thủ thư & Quản trị viên"
-              >
-                <Building2 className="h-3.5 w-3.5 text-slate-400" />
-                <span>Đăng nhập vận hành</span>
-                <ArrowRight className="h-3 w-3 text-slate-400" />
-              </Link>
-            )}
+        <div className="flex shrink-0 items-center gap-2.5">
+          <div className="hidden items-center gap-2 rounded-control border border-border-base bg-page px-2.5 py-1 text-caption tabular-nums sm:flex">
+            <span className="font-mono font-semibold text-ink">
+              {formattedTime}
+            </span>
+            <span className="text-ink-muted">·</span>
+            <span className="text-ink-muted">{formattedDate}</span>
           </div>
 
-          <div className="text-right">
-            <p
-              aria-live="off"
-              className="font-mono text-3xl font-bold tracking-tight text-white lg:text-4xl"
+          <div
+            role="group"
+            aria-label="Language"
+            className="inline-flex h-8 items-center overflow-hidden rounded-control border border-border-base bg-page p-0.5"
+          >
+            <button
+              type="button"
+              data-testid="kiosk-locale-vi"
+              onClick={() => setLocale('vi')}
+              className={`h-7 rounded-[4px] px-2 text-caption font-medium transition-colors ${
+                locale === 'vi'
+                  ? 'bg-surface text-primary shadow-none'
+                  : 'text-ink-muted hover:text-ink'
+              }`}
             >
-              {formattedTime}
-            </p>
-            <p className="text-xs font-normal text-slate-400 capitalize">
-              {formattedDate}
-            </p>
+              VN
+            </button>
+            <button
+              type="button"
+              data-testid="kiosk-locale-en"
+              onClick={() => setLocale('en')}
+              className={`h-7 rounded-[4px] px-2 text-caption font-medium transition-colors ${
+                locale === 'en'
+                  ? 'bg-surface text-primary shadow-none'
+                  : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              EN
+            </button>
           </div>
+
+          {hasSession && capabilities.canViewDashboard ? (
+            <Link
+              href="/dashboard"
+              className="inline-flex h-8 items-center gap-1.5 rounded-control border border-border-strong bg-surface px-2.5 text-caption font-medium text-ink transition-colors hover:bg-page"
+            >
+              <LayoutDashboard className="h-4 w-4 text-ink-muted" strokeWidth={1.5} aria-hidden="true" />
+              <span className="hidden md:inline">{fp.kiosk.dashboard}</span>
+            </Link>
+          ) : (
+            <Link
+              href="/login"
+              className="inline-flex h-8 items-center rounded-control border border-border-strong bg-surface px-2.5 text-caption font-medium text-ink transition-colors hover:bg-page"
+            >
+              {fp.kiosk.signIn}
+            </Link>
+          )}
+
+          {hasSession && (
+            <button
+              type="button"
+              onClick={handleExitKiosk}
+              className="inline-flex h-8 items-center gap-1.5 rounded-control border border-border-strong bg-surface px-2.5 text-caption font-medium text-ink transition-colors hover:bg-page"
+            >
+              <LogOut className="h-4 w-4 text-ink-muted" strokeWidth={1.5} aria-hidden="true" />
+              <span className="hidden md:inline">{fp.kiosk.exitKiosk}</span>
+            </button>
+          )}
         </div>
       </header>
 
-      {/* Error Banner if summary fails */}
-      {(summaryQuery.isError || publicRoomsQuery.isError) && (
-        <div className="mt-6">
+      <div className="mx-auto max-w-[1440px] space-y-4 px-4 py-4 lg:px-6">
+        {isOverviewError && (
           <ErrorBanner
-            message="Đang gián đoạn kết nối tới máy chủ tổng hợp số liệu. Hệ thống sẽ tự động thử lại."
-            onRetry={() =>
-              void (hasSession
-                ? summaryQuery.refetch()
-                : publicRoomsQuery.refetch())
-            }
+            message={fp.panels.noSensorData}
+            onRetry={() => {
+              if (hasSession) {
+                summaryQuery.refetch();
+                roomsQuery.refetch();
+              } else {
+                publicRoomsQuery.refetch();
+              }
+            }}
           />
-        </div>
-      )}
+        )}
 
-      {/* Hero Section: Best Reading Room Recommendation + Library Overview KPIs */}
-      <section
-        aria-label="Gợi ý phòng đọc lý tưởng nhất hiện tại"
-        className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12"
-      >
-        {/* Best Room Spotlight Card (7 cols) */}
-        <div className="flex flex-col justify-between rounded-xl border border-border-strong bg-slate-900/70 p-6 backdrop-blur-sm lg:col-span-7">
-          {isLoadingOverview ? (
-            <Skeleton className="h-48 w-full bg-slate-900" />
-          ) : !bestRoomInfo ? (
-            <div className="py-8">
-              <EmptyState
-                title="Đang tổng hợp gợi ý phòng đọc tối ưu"
-                description={UI_TEXT_VI.emptySummaryWaiting}
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
+
+          <section className="space-y-3 lg:col-span-8">
+
+            <div className="flex h-9 flex-nowrap items-center gap-1.5 overflow-x-auto rounded-surface border border-border-base bg-surface px-1.5">
+              <div
+                className="flex shrink-0 items-center gap-0.5"
+                role="group"
+                aria-label={fp.floorsAllGroupAriaLabel}
+              >
+                {kioskFloorOptions.map((f) => {
+                  const active = kioskMapFloor === f;
+                  return (
+                    <button
+                      key={f}
+                      type="button"
+                      data-testid={`kiosk-floor-btn-${f}`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        setKioskMapFloor(f);
+                        setKioskSelectedRoomId(null);
+                        setKioskZoomedRoomId(null);
+                      }}
+                      className={`h-7 whitespace-nowrap rounded-control border px-2 text-caption font-medium transition-colors ${
+                        active
+                          ? 'border-primary bg-primary-soft text-primary'
+                          : 'border-transparent text-ink-muted hover:bg-page hover:text-ink'
+                      }`}
+                    >
+                      {fp.floorOption(f)}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span className="h-4 w-px shrink-0 bg-border-base" aria-hidden="true" />
+
+              <div
+                className="flex shrink-0 items-center gap-0.5"
+                role="group"
+                aria-label={fp.metricGroupAriaLabel}
+              >
+                {KIOSK_LAYERS.map((metric) => {
+                  const active = kioskMapLayer === metric;
+                  return (
+                    <button
+                      key={metric}
+                      type="button"
+                      data-testid={`kiosk-layer-btn-${metric}`}
+                      aria-pressed={active}
+                      onClick={() => setKioskMapLayer(metric)}
+                      className={`h-7 whitespace-nowrap rounded-control border px-2 text-caption font-medium transition-colors ${
+                        active
+                          ? 'border-primary bg-primary-soft text-primary'
+                          : 'border-transparent text-ink-muted hover:bg-page hover:text-ink'
+                      }`}
+                    >
+                      {metric === 'comfortScore' && locale === 'en'
+                        ? 'Comfort (LCS)'
+                        : fp.metricShortLabels[metric]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="relative overflow-hidden rounded-surface border border-border-base bg-[#FFFFFF]">
+              <FloorplanCanvas
+                rooms={kioskFloorRooms}
+                devices={[]}
+                roomTelemetryMap={kioskFloorTelemetryMap}
+                layer={kioskMapLayer}
+                selectedRoomId={kioskSelectedRoomId}
+                zoomedRoomId={kioskZoomedRoomId}
+                onZoomRoomChange={setKioskZoomedRoomId}
+                onSelectRoom={(rm) => {
+                  setKioskSelectedRoomId(rm.id);
+                  setKioskZoomedRoomId((prev) => (prev === rm.id ? null : rm.id));
+                }}
+                showFurnitureLayer={true}
+                furnitureItems={kioskFloorFurnitureItems}
+                hideSensitiveFurniture={true}
+              />
+
+              <FloorplanLegend
+                layer={kioskMapLayer}
+                floating
+                className="m-2 lg:absolute lg:bottom-3 lg:left-3 lg:z-20 lg:m-0 lg:max-w-sm"
               />
             </div>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-start justify-between gap-4">
+          </section>
+
+          <aside className="space-y-4 lg:col-span-4">
+
+            <section
+              data-testid="kiosk-best-room-card"
+              className="rounded-surface border border-border-base bg-surface p-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-section font-semibold text-ink">
+                  {fp.kiosk.bestRoomHeading}
+                </h2>
+                {bestGrade && (
+                  <GradeBadge
+                    grade={bestGrade}
+                    score={bestRoomInfo?.comfortScore}
+                  />
+                )}
+              </div>
+
+              {isLoadingOverview ? (
+                <div className="mt-3 space-y-2">
+                  <Skeleton className="h-7 w-2/3" />
+                  <Skeleton className="h-10 w-1/3" />
+                </div>
+              ) : bestRoomInfo && bestDisplay ? (
+                <div className="mt-3 space-y-3">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-base font-semibold text-ink">
+                        {bestDisplay.shortName}
+                      </p>
+                      <p className="text-caption text-ink-muted">
+                        {bestRoomEntity?.code ?? bestRoomInfo.roomName} ·{' '}
+                        {fp.floorOption(bestRoomEntity?.floor ?? kioskMapFloor)}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <span className="font-mono text-hero font-semibold leading-none text-ink tabular-nums">
+                        {formatMetrics.comfortScore(bestRoomInfo.comfortScore)}
+                      </span>
+                      <span className="ml-0.5 text-caption text-ink-muted">
+                        {fp.kiosk.comfortUnit}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 border-t border-border-subtle pt-3 text-caption">
+                    <div className="rounded-control border border-border-subtle bg-page px-2.5 py-1.5">
+                      <span className="block text-ink-muted">
+                        {fp.kiosk.noise}
+                      </span>
+                      <span className="font-mono font-medium text-ink tabular-nums">
+                        {formatMetrics.noise(
+                          bestRoomTelemetry?.acoustics?.noiseAvg ??
+                            bestRoomInfo.noiseAvg
+                        )}
+                      </span>
+                    </div>
+                    <div className="rounded-control border border-border-subtle bg-page px-2.5 py-1.5">
+                      <span className="block text-ink-muted">
+                        {fp.kiosk.pm25}
+                      </span>
+                      <span className="font-mono font-medium text-ink tabular-nums">
+                        {formatMetrics.pm(
+                          bestRoomTelemetry?.airQuality?.pm2_5 ??
+                            bestRoomInfo.pm25
+                        )}
+                      </span>
+                    </div>
+                    <div className="rounded-control border border-border-subtle bg-page px-2.5 py-1.5">
+                      <span className="block text-ink-muted">
+                        {fp.kiosk.temperature}
+                      </span>
+                      <span className="font-mono font-medium text-ink tabular-nums">
+                        {formatMetrics.temperature(
+                          bestRoomTelemetry?.environment?.temperature ??
+                            bestRoomInfo.temperature
+                        )}
+                      </span>
+                    </div>
+                    <div className="rounded-control border border-border-subtle bg-page px-2.5 py-1.5">
+                      <span className="block text-ink-muted">
+                        {fp.kiosk.humidity}
+                      </span>
+                      <span className="font-mono font-medium text-ink tabular-nums">
+                        {formatMetrics.humidity(
+                          bestRoomTelemetry?.environment?.humidity ??
+                            bestRoomInfo.humidity
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-3">
+                  <EmptyState
+                    title={fp.kiosk.noData}
+                    description={fp.panels.noSensorData}
+                  />
+                </div>
+              )}
+            </section>
+
+            <section
+              data-testid="kiosk-overview-card"
+              className="rounded-surface border border-border-base bg-surface p-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-section font-semibold text-ink">
+                  {fp.kiosk.overviewHeading}
+                </h2>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-caption font-medium ${
+                    stompConnected
+                      ? 'border-status-good-border bg-status-good-bg text-status-good'
+                      : 'border-status-warn-border bg-status-warn-bg text-status-warn'
+                  }`}
+                >
+                  <Radio className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  <span>
+                    {stompConnected
+                      ? fp.kiosk.realtimeLive
+                      : fp.kiosk.realtimePolling}
+                  </span>
+                </span>
+              </div>
+
+              <div className="mt-3 grid grid-cols-2 gap-3 border-t border-border-subtle pt-3">
                 <div>
-                  <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-2xs font-medium text-emerald-300">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                    <span>Phòng đọc lý tưởng nhất hiện tại</span>
-                  </div>
-
-                  <h2 className="mt-2.5 text-2xl font-bold tracking-tight text-white lg:text-3xl">
-                    {bestRoomEntity
-                      ? `${bestRoomEntity.code} — ${bestRoomEntity.name}`
-                      : bestRoomInfo.roomName}
-                  </h2>
-                  {bestRoomEntity && (
-                    <p className="mt-1 text-xs font-medium text-slate-400">
-                      Tầng {bestRoomEntity.floor} · Sức chứa{' '}
-                      {bestRoomEntity.capacity ?? '--'} chỗ
-                    </p>
-                  )}
+                  <span className="block text-caption text-ink-muted">
+                    {fp.kiosk.avgComfort}
+                  </span>
+                  <span className="mt-0.5 block font-mono text-2xl font-semibold text-ink tabular-nums">
+                    {summary.totalRooms > 0 && summary.averageComfortScore > 0
+                      ? `${formatMetrics.comfortScore(summary.averageComfortScore)}${fp.kiosk.comfortUnit}`
+                      : '—'}
+                  </span>
                 </div>
-
-                <div className="text-right">
-                  <div className="font-mono text-4xl font-bold tracking-tight text-emerald-400 lg:text-5xl">
-                    {formatMetrics.comfortScore(bestRoomInfo.comfortScore)}
-                    <span className="text-base font-normal text-slate-400">
-                      /100
-                    </span>
-                  </div>
-                  <div className="mt-1.5 flex justify-end">
-                    <GradeBadge
-                      grade={bestRoomInfo.grade}
-                      score={bestRoomInfo.comfortScore}
-                    />
-                  </div>
+                <div>
+                  <span className="block text-caption text-ink-muted">
+                    {fp.kiosk.optimalRooms}
+                  </span>
+                  <span className="mt-0.5 block font-mono text-2xl font-semibold text-ink tabular-nums">
+                    {summary.optimalRoomsCount} / {summary.totalRooms}
+                  </span>
                 </div>
               </div>
+            </section>
 
-              <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-                  <span className="text-2xs text-slate-400">Độ ồn TB</span>
-                  <p className="mt-1 font-mono text-lg font-bold text-white">
-                    {formatMetrics.noise(bestRoomInfo.noiseAvg)}
-                  </p>
-                </div>
-
-                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-                  <span className="text-2xs text-slate-400">Bụi PM2.5</span>
-                  <p className="mt-1 font-mono text-lg font-bold text-white">
-                    {formatMetrics.pm(bestRoomInfo.pm25)}
-                  </p>
-                </div>
-
-                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-                  <span className="text-2xs text-slate-400">Nhiệt độ</span>
-                  <p className="mt-1 font-mono text-lg font-bold text-white">
-                    {formatMetrics.temperature(bestRoomInfo.temperature)}
-                  </p>
-                </div>
-
-                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-                  <span className="text-2xs text-slate-400">Độ ẩm</span>
-                  <p className="mt-1 font-mono text-lg font-bold text-white">
-                    {formatMetrics.humidity(bestRoomInfo.humidity)}
-                  </p>
-                </div>
+            <section
+              data-testid="kiosk-floor-rooms-list"
+              className="rounded-surface border border-border-base bg-surface p-4"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2">
+                <h2 className="text-section font-semibold text-ink">
+                  {fp.kiosk.floorRoomsTitle(kioskMapFloor)}
+                </h2>
+                <span className="font-mono text-caption text-ink-muted tabular-nums">
+                  {fp.roomsCountLabel(sortedFloorRooms.length)}
+                </span>
               </div>
-            </>
-          )}
-        </div>
 
-        {/* Library Aggregate KPIs (5 cols) */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-5">
-          <div className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-900/60 p-5">
-            <p className="text-2xs font-semibold tracking-wider text-slate-400 uppercase">
-              Điểm tiện nghi TB
-            </p>
-            <div className="my-2 flex items-baseline gap-2">
-              <span className="font-mono text-4xl font-bold tracking-tight text-white">
-                {summary
-                  ? formatMetrics.comfortScore(summary.averageComfortScore)
-                  : '--'}
-              </span>
-              <span className="text-xs text-slate-400">/ 100</span>
-            </div>
-            <div>
-              <GradeBadge
-                grade={summary?.overallGrade}
-                score={summary?.averageComfortScore}
-              />
-            </div>
-          </div>
+              {sortedFloorRooms.length === 0 ? (
+                <p className="py-4 text-center text-caption text-ink-muted">
+                  {fp.kiosk.emptyFloor}
+                </p>
+              ) : (
+                <ul className="mt-2 max-h-[340px] space-y-1.5 overflow-y-auto pr-1">
+                  {sortedFloorRooms.map((room) => {
+                    const tel = kioskFloorTelemetryMap[room.id];
+                    const score = tel?.comfortScore?.overall ?? null;
+                    const grade = (tel?.comfortScore?.grade ??
+                      (score !== null
+                        ? resolveGradeFromScore(score)
+                        : 'POOR')) as ComfortGrade;
+                    const disp = parseRoomDisplay(room);
+                    const isSelected = kioskSelectedRoomId === room.id;
 
-          <div className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-900/60 p-5">
-            <p className="text-2xs font-semibold tracking-wider text-slate-400 uppercase">
-              Phòng đạt chuẩn
-            </p>
-            <div className="my-2 flex items-baseline gap-2">
-              <span className="font-mono text-4xl font-bold tracking-tight text-emerald-400">
-                {summary?.optimalRoomsCount ?? 0}
-              </span>
-              <span className="font-mono text-xl font-medium text-slate-400">
-                / {summary?.totalRooms ?? rooms.length}
-              </span>
-            </div>
-            <p className="text-2xs text-slate-400">Hạng Tốt &amp; Tối ưu</p>
-          </div>
-
-          {/* Only show internal attention room note if user has canViewAlerts (§9 M02 RBAC rule) */}
-          {capabilities.canViewAlerts && summary?.attentionRoom ? (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 p-4 sm:col-span-2">
-              <span className="text-2xs font-semibold text-amber-300 uppercase">
-                Lưu ý vận hành
-              </span>
-              <p className="mt-1 text-xs font-medium text-slate-200">
-                Cần chú ý:{' '}
-                {roomMap.get(summary.attentionRoom.roomId)?.name ??
-                  summary.attentionRoom.roomName}{' '}
-                ({formatMetrics.comfortScore(summary.attentionRoom.comfortScore)}
-                đ)
-              </p>
-            </div>
-          ) : (
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 sm:col-span-2">
-              <span className="text-2xs font-semibold text-slate-400 uppercase">
-                Hướng dẫn
-              </span>
-              <p className="mt-1 text-xs text-slate-300">
-                Chọn phòng đọc bất kỳ trên sơ đồ mặt bằng bên dưới để xem chi tiết vi khí hậu.
-              </p>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* Kiosk Live Architectural Floorplan Section */}
-      <section
-        aria-label="Sơ đồ Mặt bằng Nhiệt Tầng Thư viện Tạ Quang Bửu"
-        className="mt-6 rounded-2xl border border-slate-800 bg-slate-900/60 p-5"
-      >
-        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-bold text-white">
-            Sơ đồ mặt bằng nhiệt
-          </h2>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 p-1">
-              {[1, 2, 3, 4, 5].map((fl) => (
-                <button
-                  key={fl}
-                  type="button"
-                  onClick={() => {
-                    setKioskMapFloor(fl);
-                    setKioskSelectedRoomId(null);
-                    setKioskZoomedRoomId(null);
-                  }}
-                  className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
-                    kioskMapFloor === fl
-                      ? 'bg-sky-600 text-white'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  Tầng {fl}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 p-1">
-              {(
-                [
-                  { key: 'comfortScore', label: 'Tiện nghi' },
-                  { key: 'noiseAvg', label: 'Độ ồn' },
-                  { key: 'temperature', label: 'Nhiệt độ' },
-                  { key: 'lux', label: 'Ánh sáng' },
-                ] as const
-              ).map((ly) => (
-                <button
-                  key={ly.key}
-                  type="button"
-                  onClick={() => setKioskMapLayer(ly.key)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                    kioskMapLayer === ly.key
-                      ? 'bg-slate-800 text-white'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {ly.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <FloorplanCanvas
-          rooms={kioskFloorRooms}
-          devices={[]}
-          roomTelemetryMap={kioskFloorTelemetryMap}
-          layer={kioskMapLayer}
-          selectedRoomId={kioskSelectedRoomId}
-          onSelectRoom={(r) => {
-            setKioskSelectedRoomId(r.id);
-            setKioskZoomedRoomId(r.id);
-          }}
-          zoomedRoomId={kioskZoomedRoomId}
-          onZoomRoomChange={setKioskZoomedRoomId}
-          defaultLabelDensity="clean"
-          showFurnitureLayer={true}
-          furnitureItems={kioskFloorFurnitureItems}
-          hideSensitiveFurniture={true}
-          furnitureEditMode={false}
-        />
-      </section>
-
-      {/* Collapsible Floor-by-Floor Room Ranking Board */}
-      <details className="group mt-6 rounded-2xl border border-slate-800 bg-slate-900/50">
-        <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-3.5 text-sm font-semibold text-white">
-          <div className="flex items-center gap-2">
-            <ChevronDown className="h-4 w-4 text-slate-400 transition-transform group-open:rotate-180" />
-            <span>Danh sách trạng thái các phòng đọc theo tầng</span>
-          </div>
-          <span className="text-2xs font-normal text-slate-400">
-            {rooms.length} phòng đọc
-          </span>
-        </summary>
-
-        <div className="border-t border-slate-800 p-5">
-          {(hasSession ? roomsQuery.isLoading : publicRoomsQuery.isLoading) ? (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <Skeleton className="h-32 w-full bg-slate-900" />
-              <Skeleton className="h-32 w-full bg-slate-900" />
-              <Skeleton className="h-32 w-full bg-slate-900" />
-            </div>
-          ) : roomsByFloor.length === 0 ? (
-            <EmptyState
-              title="Chưa có dữ liệu phòng đọc"
-              description={UI_TEXT_VI.emptySummaryWaiting}
-            />
-          ) : (
-            <div className="space-y-5">
-              {roomsByFloor.map(({ floor, rooms: floorRoomList }) => (
-                <div key={floor}>
-                  <div className="mb-2.5 flex items-center justify-between">
-                    <h3 className="text-xs font-bold tracking-wider text-slate-400 uppercase">
-                      Tầng {floor}
-                    </h3>
-                    <span className="text-2xs text-slate-500">
-                      {floorRoomList.length} phòng
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {floorRoomList.map((room) => {
-                      const tel = roomTelemetryMap[room.id];
-                      const score = tel?.comfortScore?.overall ?? null;
-                      const grade = tel?.comfortScore?.grade ?? null;
-                      const style = getGradeStyle(grade, score);
-
-                      return (
-                        <article
-                          key={room.id}
-                          className="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-950/80 p-3"
-                          style={{
-                            borderLeftWidth: '3px',
-                            borderLeftColor: style.hex,
+                    return (
+                      <li key={room.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setKioskSelectedRoomId(room.id);
+                            setKioskZoomedRoomId((prev) =>
+                              prev === room.id ? null : room.id
+                            );
                           }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-control border px-3 py-2 text-left transition-colors ${
+                            isSelected
+                              ? 'border-primary bg-primary-soft text-primary'
+                              : 'border-border-subtle bg-page text-ink hover:border-border-base'
+                          }`}
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <span className="font-mono text-2xs text-slate-400">
-                                {room.code}
-                              </span>
-                              <h4 className="truncate text-xs font-semibold text-white">
-                                {room.name}
-                              </h4>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-2">
-                              <span className="font-mono text-sm font-bold text-white">
-                                {formatMetrics.comfortScore(score)}
-                              </span>
-                              <GradeBadge grade={grade} score={score} />
-                            </div>
-                          </div>
-
-                          <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-slate-800/60 pt-2 font-mono text-2xs text-slate-300">
-                            <div>
-                              <span className="block font-sans text-slate-500">
-                                Độ ồn
-                              </span>
-                              {formatMetrics.noise(tel?.acoustics?.noiseAvg)}
-                            </div>
-                            <div>
-                              <span className="block font-sans text-slate-500">
-                                PM2.5
-                              </span>
-                              {formatMetrics.pm(tel?.airQuality?.pm2_5)}
-                            </div>
-                            <div>
-                              <span className="block font-sans text-slate-500">
-                                Nhiệt / Ẩm
-                              </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-caption font-semibold">
+                              {disp.shortName}
+                            </p>
+                            <p className="font-mono text-caption text-ink-muted tabular-nums">
+                              {formatMetrics.noise(tel?.acoustics?.noiseAvg)} ·{' '}
                               {formatMetrics.temperature(
                                 tel?.environment?.temperature
-                              )}{' '}
-                              ·{' '}
-                              {formatMetrics.humidity(
-                                tel?.environment?.humidity
                               )}
-                            </div>
+                            </p>
                           </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+                          <div className="flex shrink-0 items-center gap-2">
+                            <span className="font-mono text-xs font-semibold text-ink tabular-nums">
+                              {formatMetrics.comfortScore(score)}
+                            </span>
+                            {score !== null && (
+                              <GradeBadge grade={grade} score={score} />
+                            )}
+                          </div>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          </aside>
         </div>
-      </details>
+      </div>
     </main>
   );
 }

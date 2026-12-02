@@ -12,10 +12,6 @@ import lombok.experimental.FieldDefaults;
 import java.time.Instant;
 import java.util.List;
 
-/**
- * DTO công khai tối giản cho Kiosk và cổng tra cứu sinh viên (GĐ4).
- * Tuyệt đối KHÔNG chứa deviceId, hardwareId hay thông tin hạ tầng nội bộ.
- */
 @Data
 @Builder
 @NoArgsConstructor

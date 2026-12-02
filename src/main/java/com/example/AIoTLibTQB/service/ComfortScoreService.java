@@ -18,16 +18,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 
-/**
- * Động cơ Tính toán Điểm Tiện nghi Môi trường Thư viện Đa Cấu hình (Profile-based Comfort Score Engine).
- * <p>
- * Hỗ trợ 3 không gian với tiêu chuẩn chuyên ngành riêng biệt:
- * 1. STUDY_ROOM (Phòng đọc sách & tự học - Chuẩn ANSI/ASA S12.60, EN 12464-1, ASHRAE 55)
- * 2. BOOK_STORAGE (Kho bảo quản & lưu trữ sách - Chuẩn ISO 11799, IFLA)
- * 3. CIRCULATION_HALL (Phòng / Sảnh mượn trả sách & dịch vụ bạn đọc)
- * <p>
- * Áp dụng Nguyên lý Thùng gỗ Liebig (Non-linear Gating Formula) và Tái phân bổ trọng số động (Dynamic Re-weighting).
- */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -42,9 +32,6 @@ public class ComfortScoreService {
             .expireAfterWrite(Duration.ofMinutes(10))
             .build();
 
-    /**
-     * Tra cứu phân loại phòng (RoomType) có hỗ trợ bộ đệm Caffeine RAM Cache để tránh nghẽn CSDL.
-     */
     public RoomType resolveRoomType(String roomId) {
         if (roomId == null || roomId.isBlank()) {
             return RoomType.STUDY_ROOM;
@@ -54,33 +41,21 @@ public class ComfortScoreService {
                 .orElse(RoomType.STUDY_ROOM));
     }
 
-    /**
-     * Xóa cache phân loại phòng khi thông tin phòng bị thay đổi.
-     */
     public void invalidateRoomTypeCache(String roomId) {
         if (roomId != null) {
             roomTypeCache.invalidate(roomId);
         }
     }
 
-    /**
-     * Tính toán điểm tiện nghi với roomId (tự động phân giải profile phòng).
-     */
     public ComfortScoreRecord calculateForRoom(TelemetrySanitizerService.SanitizedMetrics metrics, String roomId) {
         RoomType roomType = resolveRoomType(roomId);
         return calculate(metrics, roomType);
     }
 
-    /**
-     * Tính toán điểm tiện nghi theo profile mặc định (STUDY_ROOM).
-     */
     public ComfortScoreRecord calculate(TelemetrySanitizerService.SanitizedMetrics metrics) {
         return calculate(metrics, RoomType.STUDY_ROOM);
     }
 
-    /**
-     * Phương thức tính toán cốt lõi với SanitizedMetrics và RoomType rõ ràng.
-     */
     public ComfortScoreRecord calculate(TelemetrySanitizerService.SanitizedMetrics metrics, RoomType roomType) {
         if (metrics == null) {
             return null;
@@ -137,7 +112,6 @@ public class ComfortScoreService {
             weightedSum += (weights.light() / totalAvailableWeight) * sLight;
         }
 
-        // Áp dụng Nguyên lý Thùng gỗ Liebig: non-linear gating
         double bottleneckRatio = (weightedSum > 0.0) ? (minScore / weightedSum) : 0.0;
         bottleneckRatio = Math.max(0.0, Math.min(1.0, bottleneckRatio));
         double lcsRaw = weightedSum * (0.30 + 0.70 * bottleneckRatio);

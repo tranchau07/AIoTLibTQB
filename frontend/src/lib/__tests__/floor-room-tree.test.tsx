@@ -213,9 +213,9 @@ describe('Giai đoạn 2: Cây Điều Hướng WAI-ARIA Tầng -> Phòng, Đồ
 
     const telMap: Record<string, TelemetryResponse> = {};
     floor3Rooms.forEach((r, idx) => {
-      if (idx === 0) telMap[r.id] = makeTelemetry(r.id, 42); // CRITICAL alert room
-      else if (idx === 1) telMap[r.id] = makeTelemetry(r.id, 65); // ATTENTION
-      else telMap[r.id] = makeTelemetry(r.id, 88); // GOOD
+      if (idx === 0) telMap[r.id] = makeTelemetry(r.id, 42);
+      else if (idx === 1) telMap[r.id] = makeTelemetry(r.id, 65);
+      else telMap[r.id] = makeTelemetry(r.id, 88);
     });
 
     const alerts: AlertResponse[] = [
@@ -359,21 +359,18 @@ describe('Giai đoạn 2: Cây Điều Hướng WAI-ARIA Tầng -> Phòng, Đồ
     expect(floor2).toHaveAttribute('aria-expanded', 'false');
 
     floor2.focus();
-    // Lần 1 → mở rộng Tầng 2
+
     fireEvent.keyDown(floor2, { key: 'ArrowRight' });
     expect(floor2).toHaveAttribute('aria-expanded', 'true');
     expect(document.activeElement).toBe(floor2);
 
-    // Lần 2 → focus vào phòng con đầu tiên (TQB_201)
     fireEvent.keyDown(floor2, { key: 'ArrowRight' });
     const firstRoomF2 = screen.getByTestId('tree-room-TQB_201');
     expect(document.activeElement).toBe(firstRoomF2);
 
-    // ← lần 1 quay lại node cha Tầng 2
     fireEvent.keyDown(firstRoomF2, { key: 'ArrowLeft' });
     expect(document.activeElement).toBe(floor2);
 
-    // ← lần 2 thu gọn Tầng 2
     fireEvent.keyDown(floor2, { key: 'ArrowLeft' });
     expect(floor2).toHaveAttribute('aria-expanded', 'false');
   });
@@ -462,12 +459,10 @@ describe('Giai đoạn 2: Cây Điều Hướng WAI-ARIA Tầng -> Phòng, Đồ
 
     render(<TwoWaySyncHarness />);
 
-    // Ban đầu Tầng 3 bị đóng
     const floor3Node = screen.getByTestId('tree-floor-3');
     expect(floor3Node).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByTestId('tree-room-TQB_301')).not.toBeInTheDocument();
 
-    // Tính tâm đa giác P.301 theo viewport 960x723 mặc định
     const canvas = screen.getByTestId('dynamic-heatmap-canvas');
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
       left: 0,
@@ -512,19 +507,16 @@ describe('Giai đoạn 2: Cây Điều Hướng WAI-ARIA Tầng -> Phòng, Đồ
 
     const searchInput = screen.getByTestId('tree-search-input');
 
-    // Nhập từ khóa không dấu "doc dong" (Cánh Đông: 203, 303, 503; không khớp Cánh Tây 202 hay Cánh Bắc 501)
     fireEvent.change(searchInput, { target: { value: 'doc dong' } });
     expect(screen.getByTestId('tree-room-TQB_203')).toBeInTheDocument();
     expect(screen.getByTestId('tree-room-TQB_303')).toBeInTheDocument();
     expect(screen.queryByTestId('tree-room-TQB_202')).not.toBeInTheDocument();
     expect(screen.queryByTestId('tree-room-TQB_501')).not.toBeInTheDocument();
 
-    // Nhập mã phòng "302"
     fireEvent.change(searchInput, { target: { value: '302' } });
     expect(screen.getByTestId('tree-room-TQB_302')).toBeInTheDocument();
     expect(screen.queryByTestId('tree-room-TQB_203')).not.toBeInTheDocument();
 
-    // Từ khóa không khớp -> thông báo rỗng
     fireEvent.change(searchInput, { target: { value: 'khongtontaiphong' } });
     expect(screen.getByTestId('tree-empty-state')).toBeInTheDocument();
   });
@@ -628,10 +620,8 @@ describe('Giai đoạn 2: Cây Điều Hướng WAI-ARIA Tầng -> Phòng, Đồ
       </QueryClientProvider>
     );
 
-    // Thành phần "Tầng & Phòng" không còn gắn trên trang Bản đồ mặt bằng
     expect(screen.queryByTestId('floor-room-tree-panel')).not.toBeInTheDocument();
 
-    // Breadcrumb hiện "Tầng 3 › TQB_302 — ..." và bản đồ zoom vào P.302
     const roomCrumb = await screen.findByTestId('breadcrumb-room-label');
     expect(roomCrumb).toHaveTextContent(room302.code);
     const wrapper = screen.getByTestId('floorplan-canvas-wrapper');
@@ -639,7 +629,6 @@ describe('Giai đoạn 2: Cây Điều Hướng WAI-ARIA Tầng -> Phòng, Đồ
       expect(Number(wrapper.getAttribute('data-scale'))).toBeGreaterThan(1.05);
     });
 
-    // Click nút "Tầng 3" trên Breadcrumb -> bỏ zoom & bỏ chọn phòng, scale về 1.00
     const floorCrumbBtn = screen.getByTestId('breadcrumb-floor-btn');
     fireEvent.click(floorCrumbBtn);
 
@@ -677,7 +666,6 @@ describe('Giai đoạn 2: Cây Điều Hướng WAI-ARIA Tầng -> Phòng, Đồ
       expect(screen.getByTestId(`collapsed-floor-dot-${f}`)).toBeInTheDocument();
     }
 
-    // Bấm mở lại cây
     fireEvent.click(screen.getByTestId('tree-collapse-toggle'));
     expect(screen.getByTestId('floor-room-tree-panel')).toHaveAttribute(
       'data-collapsed',

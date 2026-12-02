@@ -21,10 +21,6 @@ export function useStompConnectionState(): boolean {
   return connected;
 }
 
-/**
- * Subscribes to `/topic/rooms/{roomId}/telemetry` for the lifecycle of the component
- * and updates TanStack Query cache directly (FE-RT-03, FE-RT-04, FE-RT-05).
- */
 export function useRoomTelemetryStream(
   roomId: string | null | undefined,
   onPulse?: (latest: TelemetryResponse) => void
@@ -68,11 +64,6 @@ export interface AlertZoneScope {
   allowedDeviceIds?: ReadonlySet<string>;
 }
 
-/**
- * Client-side zone isolation check for incoming STOMP alerts (P0-1 / H1).
- * Fails closed for non-admins without assignedZones. When alert.zoneId is present,
- * it is authoritative (no fall-through to room/device fallback).
- */
 export function isAlertInUserZones(
   alert: AlertResponse,
   isAdmin: boolean,
@@ -98,9 +89,6 @@ export function isAlertInUserZones(
   return false;
 }
 
-/**
- * Subscribes to `/topic/alerts` when user has VIEW_ALERTS permission (FE-RT-06, FE-RBAC-05).
- */
 export function useGlobalAlertStream(
   enabled: boolean,
   onNewAlert?: (alert: AlertResponse) => void,

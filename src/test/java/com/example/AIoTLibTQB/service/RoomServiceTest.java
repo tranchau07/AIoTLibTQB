@@ -19,6 +19,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -58,10 +59,10 @@ class RoomServiceTest {
                 .description("Phòng đọc yên tĩnh")
                 .targetComfortScore(85.0)
                 .boundaryPolygon(List.of(
-                        new Point2D(0.0, 0.0),
-                        new Point2D(10.0, 0.0),
-                        new Point2D(10.0, 8.0),
-                        new Point2D(0.0, 8.0)
+                        new Point2D(0.1, 0.1),
+                        new Point2D(0.4, 0.1),
+                        new Point2D(0.4, 0.4),
+                        new Point2D(0.1, 0.4)
                 ))
                 .createdAt(Instant.now())
                 .updatedAt(Instant.now())
@@ -77,7 +78,12 @@ class RoomServiceTest {
                 .floor(1)
                 .capacity(50)
                 .targetComfortScore(85.0)
-                .boundaryPolygon(List.of(new Point2D(0.0, 0.0), new Point2D(10.0, 10.0)))
+                .boundaryPolygon(List.of(
+                        new Point2D(0.1, 0.1),
+                        new Point2D(0.4, 0.1),
+                        new Point2D(0.4, 0.4),
+                        new Point2D(0.1, 0.4)
+                ))
                 .build();
 
         when(roomRepository.existsByCode("ROOM_101")).thenReturn(false);
@@ -92,7 +98,7 @@ class RoomServiceTest {
         assertThat(response).isNotNull();
         assertThat(response.getId()).isEqualTo("room-id-101");
         assertThat(response.getCode()).isEqualTo("ROOM_101");
-        assertThat(response.getBoundaryPolygon()).hasSize(2);
+        assertThat(response.getBoundaryPolygon()).hasSize(4);
         verify(roomRepository).save(any(Room.class));
     }
 
@@ -301,7 +307,6 @@ class RoomServiceTest {
         when(roomRepository.findById("r1")).thenReturn(Optional.of(room));
         when(roomRepository.save(any(Room.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        // Giữ nguyên BOOK_STORAGE -> chỉ invalidate cache, KHÔNG đóng cảnh báo độ ẩm
         RoomUpdateRequest keepStorageReq = RoomUpdateRequest.builder()
                 .type(RoomType.BOOK_STORAGE)
                 .build();
@@ -309,7 +314,6 @@ class RoomServiceTest {
         verify(alertRuleEngine).invalidateRoomCache("r1");
         verify(alertRuleEngine, never()).onRoomTypeChanged(any(), any());
 
-        // Chuyển sang STUDY_ROOM -> gọi onRoomTypeChanged
         RoomUpdateRequest switchStudyReq = RoomUpdateRequest.builder()
                 .type(RoomType.STUDY_ROOM)
                 .build();
@@ -317,5 +321,138 @@ class RoomServiceTest {
         assertThat(updated.getType()).isEqualTo(RoomType.STUDY_ROOM);
         verify(alertRuleEngine, times(2)).invalidateRoomCache("r1");
         verify(alertRuleEngine, times(1)).onRoomTypeChanged("r1", RoomType.STUDY_ROOM);
+    }
+
+    @Test
+    @DisplayName("create() - Bắt DuplicateKeyException khi 2 request tạo trùng mã đồng thời và ném ROOM_EXISTED")
+    void create_duplicateKeyException_mapsToRoomExisted() {
+        RoomCreationRequest request = RoomCreationRequest.builder()
+                .code("ROOM_101")
+                .name("Phòng đọc 101")
+                .floor(1)
+                .build();
+
+        when(roomRepository.existsByCode("ROOM_101")).thenReturn(false);
+        when(roomRepository.save(any(Room.class))).thenThrow(new DuplicateKeyException("duplicate key"));
+
+        assertThatThrownBy(() -> roomService.create(request))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.ROOM_EXISTED);
+    }
+
+    @Test
+    @DisplayName("create() - Từ chối boundaryPolygon không hợp lệ (< 3 đỉnh, ngoài [0,1], tự cắt)")
+    void create_invalidBoundaryPolygon_throwsInvalidParameter() {
+        RoomCreationRequest tooFew = RoomCreationRequest.builder()
+                .code("P_BAD1").name("Bad 1").floor(1)
+                .boundaryPolygon(List.of(new Point2D(0.1, 0.1), new Point2D(0.5, 0.5)))
+                .build();
+        assertThatThrownBy(() -> roomService.create(tooFew))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_PARAMETER);
+
+        RoomCreationRequest outOfRange = RoomCreationRequest.builder()
+                .code("P_BAD2").name("Bad 2").floor(1)
+                .boundaryPolygon(List.of(
+                        new Point2D(0.0, 0.0),
+                        new Point2D(10.0, 0.0),
+                        new Point2D(10.0, 10.0)
+                ))
+                .build();
+        assertThatThrownBy(() -> roomService.create(outOfRange))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_PARAMETER);
+
+        RoomCreationRequest selfIntersecting = RoomCreationRequest.builder()
+                .code("P_BAD3").name("Bad 3").floor(1)
+                .boundaryPolygon(List.of(
+                        new Point2D(0.1, 0.1),
+                        new Point2D(0.5, 0.5),
+                        new Point2D(0.5, 0.1),
+                        new Point2D(0.1, 0.5)
+                ))
+                .build();
+        assertThatThrownBy(() -> roomService.create(selfIntersecting))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_PARAMETER);
+
+        verify(roomRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("create() - Từ chối floor, capacity, targetComfortScore ngoài miền hợp lệ")
+    void create_invalidNumericBounds_throwsInvalidParameter() {
+        RoomCreationRequest badFloor = RoomCreationRequest.builder()
+                .code("P_F1").name("Floor neg").floor(-1).build();
+        assertThatThrownBy(() -> roomService.create(badFloor))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_PARAMETER);
+
+        RoomCreationRequest badCapacity = RoomCreationRequest.builder()
+                .code("P_C1").name("Cap neg").floor(1).capacity(-5).build();
+        assertThatThrownBy(() -> roomService.create(badCapacity))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_PARAMETER);
+
+        RoomCreationRequest badScore = RoomCreationRequest.builder()
+                .code("P_S1").name("Score > 100").floor(1).targetComfortScore(105.0).build();
+        assertThatThrownBy(() -> roomService.create(badScore))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_PARAMETER);
+    }
+
+    @Test
+    @DisplayName("create() - Hỗ trợ thresholds tùy chỉnh lúc tạo phòng và kiểm tra ràng buộc")
+    void create_withThresholds_mergesAndValidates() {
+        RoomThresholdUpdateRequest custom = RoomThresholdUpdateRequest.builder()
+                .noiseAvgMax(60.0)
+                .noisePeakMax(72.0)
+                .tempMax(23.5)
+                .humidityMin(42.0)
+                .humidityMax(58.0)
+                .build();
+
+        RoomCreationRequest validReq = RoomCreationRequest.builder()
+                .code("KHO_405")
+                .name("Kho tài liệu 405")
+                .floor(4)
+                .type(RoomType.BOOK_STORAGE)
+                .thresholds(custom)
+                .build();
+
+        when(roomRepository.existsByCode("KHO_405")).thenReturn(false);
+        when(roomRepository.save(any(Room.class))).thenAnswer(inv -> {
+            Room r = inv.getArgument(0);
+            r.setId("room-405");
+            return r;
+        });
+
+        RoomResponse res = roomService.create(validReq);
+        assertThat(res.getThresholds()).isNotNull();
+        assertThat(res.getThresholds().getNoiseAvgMax()).isEqualTo(60.0);
+        assertThat(res.getThresholds().getTempMax()).isEqualTo(23.5);
+        assertThat(res.getThresholds().getHumidityMax()).isEqualTo(58.0);
+        assertThat(res.getThresholds().getPm25Max()).isEqualTo(35.0);
+
+        RoomCreationRequest invalidNoise = RoomCreationRequest.builder()
+                .code("P_NOISE_BAD")
+                .name("Noise bad")
+                .floor(3)
+                .thresholds(RoomThresholdUpdateRequest.builder()
+                        .noiseAvgMax(80.0)
+                        .noisePeakMax(75.0)
+                        .build())
+                .build();
+        assertThatThrownBy(() -> roomService.create(invalidNoise))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_PARAMETER);
     }
 }

@@ -15,66 +15,56 @@ export interface ColorStop {
   label?: string;
 }
 
-/**
- * Thang màu chuẩn HMI ISA-101 & An toàn mù màu (Deuteranopia / Protanopia):
- * - Vùng đạt chuẩn sử dụng tông Teal/Sky-Blue dịu với độ mờ vừa phải (0.58–0.62) tránh mỏi mắt.
- * - Vùng Lưu ý / Vượt ngưỡng sử dụng chuyển bậc đơn điệu độ sáng & bão hòa cao:
- *   Vàng sáng (#FACC15, L≈0.64) -> Cam (#EA580C, L≈0.24) -> Đỏ (#DC2626) -> Đỏ thẫm (#991B1B, L≈0.08).
- */
 export const WEATHER_PALETTES: Record<HeatmapLayerMetric, ColorStop[]> = {
   temperature: [
-    { val: 18.5, r: 30, g: 64, b: 175, a: 0.86, label: '≤ 18.5°C Rất lạnh' },
-    { val: 21.0, r: 12, g: 74, b: 130, a: 0.58, label: '21.0°C Mát (Chuẩn)' },
-    { val: 23.5, r: 14, g: 116, b: 144, a: 0.56, label: '23.5°C Lý tưởng' },
-    { val: 26.5, r: 250, g: 204, b: 21, a: 0.90, label: '26.5°C Ấm (Lưu ý)' },
-    { val: 29.0, r: 249, g: 115, b: 22, a: 0.94, label: '29.0°C Nóng' },
-    { val: 32.0, r: 244, g: 67, b: 54, a: 0.97, label: '≥ 32.0°C Quá nóng' },
+    { val: 18.5, r: 237, g: 243, b: 247, a: 0.74, label: '18.5°C' },
+    { val: 21.5, r: 206, g: 222, b: 234, a: 0.78, label: '21.5°C' },
+    { val: 24.5, r: 174, g: 201, b: 222, a: 0.82, label: '24.5°C' },
+    { val: 28.0, r: 143, g: 180, b: 209, a: 0.85, label: '28.0°C' },
+    { val: 32.0, r: 111, g: 159, b: 196, a: 0.88, label: '≥ 32°C' },
   ],
   noiseAvg: [
-    { val: 36.0, r: 29, g: 78, b: 216, a: 0.56, label: '≤ 36 dBA Rất yên tĩnh' },
-    { val: 42.0, r: 12, g: 74, b: 130, a: 0.58, label: '42 dBA Thì thầm' },
-    { val: 48.0, r: 14, g: 116, b: 144, a: 0.60, label: '48 dBA Chuẩn học' },
-    { val: 55.0, r: 250, g: 204, b: 21, a: 0.90, label: '55 dBA Xao nhãng' },
-    { val: 62.0, r: 249, g: 115, b: 22, a: 0.94, label: '62 dBA Ồn' },
-    { val: 68.0, r: 239, g: 68, b: 68, a: 0.96, label: '68 dBA Vượt ngưỡng' },
-    { val: 75.0, r: 244, g: 67, b: 54, a: 0.98, label: '≥ 75 dBA Khẩn cấp' },
+    { val: 35.0, r: 237, g: 243, b: 247, a: 0.74, label: '35 dBA' },
+    { val: 45.0, r: 206, g: 222, b: 234, a: 0.78, label: '45 dBA' },
+    { val: 55.0, r: 174, g: 201, b: 222, a: 0.82, label: '55 dBA' },
+    { val: 65.0, r: 143, g: 180, b: 209, a: 0.85, label: '65 dBA' },
+    { val: 75.0, r: 111, g: 159, b: 196, a: 0.88, label: '≥ 75 dBA' },
   ],
   pm2_5: [
-    { val: 8.0, r: 12, g: 74, b: 130, a: 0.56, label: '≤ 8 Trong lành' },
-    { val: 15.0, r: 14, g: 116, b: 144, a: 0.58, label: '15 Đạt chuẩn sạch' },
-    { val: 25.0, r: 250, g: 204, b: 21, a: 0.90, label: '25 Lưu ý' },
-    { val: 40.0, r: 249, g: 115, b: 22, a: 0.94, label: '40 Hơi bí khí' },
-    { val: 55.0, r: 244, g: 67, b: 54, a: 0.97, label: '≥ 55 Bụi cao' },
+    { val: 8.0, r: 237, g: 243, b: 247, a: 0.74, label: '8 µg/m³' },
+    { val: 15.0, r: 206, g: 222, b: 234, a: 0.78, label: '15' },
+    { val: 25.0, r: 174, g: 201, b: 222, a: 0.82, label: '25' },
+    { val: 40.0, r: 143, g: 180, b: 209, a: 0.85, label: '40' },
+    { val: 55.0, r: 111, g: 159, b: 196, a: 0.88, label: '≥ 55 µg/m³' },
   ],
   comfortScore: [
-    { val: 40.0, r: 244, g: 67, b: 54, a: 0.97, label: '< 45 Cảnh báo' },
-    { val: 55.0, r: 249, g: 115, b: 22, a: 0.94, label: '55 Kém' },
-    { val: 65.0, r: 250, g: 204, b: 21, a: 0.91, label: '65 Lưu ý' },
-    { val: 76.0, r: 14, g: 116, b: 144, a: 0.60, label: '76 Khá tốt' },
-    { val: 88.0, r: 12, g: 74, b: 130, a: 0.58, label: '88 Tốt' },
-    { val: 98.0, r: 30, g: 64, b: 175, a: 0.56, label: '≥ 98 Tối ưu' },
+    { val: 0.0, r: 233, g: 163, b: 155, a: 0.60, label: '< 60đ' },
+    { val: 59.9, r: 233, g: 163, b: 155, a: 0.60, label: '' },
+    { val: 60.0, r: 242, g: 213, b: 138, a: 0.60, label: '60–74đ' },
+    { val: 74.9, r: 242, g: 213, b: 138, a: 0.60, label: '' },
+    { val: 75.0, r: 168, g: 213, b: 186, a: 0.60, label: '≥ 75đ' },
+    { val: 100.0, r: 168, g: 213, b: 186, a: 0.60, label: '100' },
   ],
   humidity: [
-    { val: 32.0, r: 250, g: 204, b: 21, a: 0.90, label: '≤ 32% Khô hanh' },
-    { val: 46.0, r: 12, g: 74, b: 130, a: 0.58, label: '46% Thoáng khô' },
-    { val: 53.0, r: 14, g: 116, b: 144, a: 0.56, label: '53% Chuẩn bảo quản' },
-    { val: 60.0, r: 250, g: 204, b: 21, a: 0.91, label: '60% Ngưỡng Kho sách' },
-    { val: 68.0, r: 249, g: 115, b: 22, a: 0.95, label: '68% Ẩm cao' },
-    { val: 75.0, r: 244, g: 67, b: 54, a: 0.97, label: '≥ 75% Nguy cơ mốc' },
+    { val: 35.0, r: 237, g: 243, b: 247, a: 0.74, label: '35%' },
+    { val: 45.0, r: 206, g: 222, b: 234, a: 0.78, label: '45%' },
+    { val: 60.0, r: 174, g: 201, b: 222, a: 0.82, label: '60%' },
+    { val: 68.0, r: 143, g: 180, b: 209, a: 0.85, label: '68%' },
+    { val: 75.0, r: 111, g: 159, b: 196, a: 0.88, label: '≥ 75%' },
   ],
   lux: [
-    { val: 120.0, r: 249, g: 115, b: 22, a: 0.92, label: '≤ 120 lx Thiếu sáng' },
-    { val: 240.0, r: 12, g: 74, b: 130, a: 0.58, label: '240 lx Dịu nhẹ' },
-    { val: 400.0, r: 14, g: 116, b: 144, a: 0.56, label: '400 lx Chuẩn đọc' },
-    { val: 650.0, r: 250, g: 204, b: 21, a: 0.90, label: '650 lx Nắng cửa sổ' },
-    { val: 850.0, r: 244, g: 67, b: 54, a: 0.96, label: '≥ 850 lx Chói gắt' },
+    { val: 120.0, r: 237, g: 243, b: 247, a: 0.74, label: '120 lx' },
+    { val: 240.0, r: 206, g: 222, b: 234, a: 0.78, label: '240 lx' },
+    { val: 400.0, r: 174, g: 201, b: 222, a: 0.82, label: '400 lx' },
+    { val: 600.0, r: 143, g: 180, b: 209, a: 0.85, label: '600 lx' },
+    { val: 850.0, r: 111, g: 159, b: 196, a: 0.88, label: '≥ 850 lx' },
   ],
   wifiRssi: [
-    { val: -84.0, r: 244, g: 67, b: 54, a: 0.96, label: '≤ -84 dBm Mất sóng' },
-    { val: -75.0, r: 249, g: 115, b: 22, a: 0.93, label: '-75 dBm Yếu' },
-    { val: -67.0, r: 250, g: 204, b: 21, a: 0.90, label: '-67 dBm Trung bình' },
-    { val: -58.0, r: 14, g: 116, b: 144, a: 0.58, label: '-58 dBm Sóng tốt' },
-    { val: -46.0, r: 12, g: 74, b: 130, a: 0.56, label: '≥ -46 dBm Rất mạnh' },
+    { val: -85.0, r: 237, g: 243, b: 247, a: 0.74, label: '-85 dBm' },
+    { val: -75.0, r: 206, g: 222, b: 234, a: 0.78, label: '-75' },
+    { val: -67.0, r: 174, g: 201, b: 222, a: 0.82, label: '-67' },
+    { val: -58.0, r: 143, g: 180, b: 209, a: 0.85, label: '-58' },
+    { val: -45.0, r: 111, g: 159, b: 196, a: 0.88, label: '≥ -45 dBm' },
   ],
 };
 
@@ -319,9 +309,6 @@ export function getMetricStatusSymbol(
   };
 }
 
-/**
- * Độ sáng tương đối chuẩn WCAG 2.2 (Relative Luminance trong [0.0, 1.0]).
- */
 export function getRelativeLuminance(rgb: readonly [number, number, number]): number {
   const [r, g, b] = rgb.map((c) => {
     const s = Math.max(0, Math.min(255, c)) / 255;
@@ -330,9 +317,6 @@ export function getRelativeLuminance(rgb: readonly [number, number, number]): nu
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-/**
- * Tỷ lệ tương phản WCAG 2.2 giữa 2 màu RGB (từ 1.0 đến 21.0).
- */
 export function getWcagContrastRatio(
   fgRgb: readonly [number, number, number],
   bgRgb: readonly [number, number, number]
@@ -344,9 +328,6 @@ export function getWcagContrastRatio(
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-/**
- * Chuyển đổi mã hex #RRGGBB sang tuple RGB.
- */
 export function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
   const full =
@@ -361,9 +342,6 @@ export function hexToRgb(hex: string): [number, number, number] {
   return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
 }
 
-/**
- * Mô phỏng thị giác mù màu (Deuteranopia / Protanopia) theo ma trận Viénot (1999) để kiểm chứng bảng màu.
- */
 export function simulateColorVisionDeficiency(
   rgb: readonly [number, number, number],
   type: 'deuteranopia' | 'protanopia'
@@ -383,15 +361,12 @@ export function simulateColorVisionDeficiency(
   ];
 }
 
-/**
- * Linearly interpolates continuous RGBA components for any arbitrary floating value.
- */
 export function getContinuousMetricColor(
   layer: HeatmapLayerMetric,
   value: number | null | undefined
 ): [number, number, number, number] {
   if (value === null || value === undefined || Number.isNaN(value)) {
-    return [100, 116, 139, 0.40]; // Slate neutral #64748B
+    return [241, 243, 244, 0.90];
   }
 
   const stops = WEATHER_PALETTES[layer] || WEATHER_PALETTES.temperature;
@@ -428,9 +403,6 @@ export function getContinuousMetricColorCss(
   return `rgba(${r}, ${g}, ${b}, ${a.toFixed(2)})`;
 }
 
-/**
- * Creates CSS linear-gradient string for building continuous weather radar legends.
- */
 export function getPaletteCssGradient(layer: HeatmapLayerMetric): string {
   const stops = WEATHER_PALETTES[layer] || WEATHER_PALETTES.temperature;
   const gradientStops = stops
@@ -442,11 +414,6 @@ export function getPaletteCssGradient(layer: HeatmapLayerMetric): string {
   return `linear-gradient(to right, ${gradientStops})`;
 }
 
-/**
- * Tính bán kính khuếch tán Gaussian thích ứng theo diện tích đa giác phòng (`adaptiveSigma`).
- * - Phòng làm việc nhóm nhỏ (25.97 – 41.47 m² Tầng 5, diện tích chuẩn hóa ~0.006–0.009): sigma nhỏ (~0.055–0.075) giữ vùng nhiệt gọn trong phòng.
- * - Phòng đọc / Multimedia lớn (301.30 – 570.57 m², diện tích chuẩn hóa ~0.065–0.125): sigma lớn (~0.135–0.195) giúp các dãy bàn đọc giao thoa mượt mà.
- */
 export function computeAdaptiveSigma(
   normalizedPolygon: readonly Point2D[] | undefined | null,
   sampleCount: number,
@@ -464,7 +431,6 @@ export function computeAdaptiveSigma(
   const characteristicSpan = Math.sqrt(polyArea / effectiveSamples);
   const rawSigma = characteristicSpan * 0.78;
 
-  // Co giãn mềm theo diện tích phòng thực tế: phòng nhóm nhỏ < 0.012 nhận cận dưới 0.052, phòng đọc lớn nhận tới 0.21
   const minSigma = polyArea < 0.015 ? 0.052 : 0.085;
   const maxSigma = polyArea < 0.02 ? 0.095 : 0.215;
 
@@ -472,17 +438,13 @@ export function computeAdaptiveSigma(
 }
 
 export interface RoomBlindspotAnalysis {
-  /** Tỷ lệ diện tích bên trong đa giác phòng có fieldPresence < 0.25 (0.0 -> 1.0) */
+
   readonly blindspotRatio: number;
-  /** Cảnh báo phòng thiếu độ phủ cảm biến khi blindspotRatio >= 0.22 */
+
   readonly isUnderCovered: boolean;
   readonly effectiveSigma: number;
 }
 
-/**
- * Đánh giá tỷ lệ Vùng mù Cảm biến (`Coverage Blindspots`, `fieldPresence < 0.25`) bên trong đa giác phòng
- * phục vụ Role `MAINTENANCE` kiểm tra vị trí lắp đặt trạm ESP32.
- */
 export function computeRoomBlindspotRatio(
   normalizedPolygon: readonly Point2D[],
   idwSamples: readonly IdwSamplePoint[],
@@ -608,7 +570,7 @@ function drawStaleStippleOverlay(
   maxY: number
 ) {
   ctx.save();
-  ctx.fillStyle = 'rgba(226, 232, 240, 0.24)';
+  ctx.fillStyle = 'rgba(107, 119, 128, 0.24)';
   const step = 14;
   for (let y = Math.floor(minY) + 5; y <= maxY; y += step) {
     const offset = ((Math.floor(y / step) % 2) * step) / 2;
@@ -650,7 +612,7 @@ export function renderWeatherDiffusionHeatmap(
   coverageRadius = 0.26,
   options?: RenderHeatmapOptions
 ): void {
-  // 1. Calculate polygon bounding box
+
   let minX = canvasWidth;
   let maxX = 0;
   let minY = canvasHeight;
@@ -665,7 +627,6 @@ export function renderWeatherDiffusionHeatmap(
   const roomW = Math.max(10, Math.ceil(maxX - minX));
   const roomH = Math.max(10, Math.ceil(maxY - minY));
 
-  // 2. Setup Polygon Clipping (Strict barrier prevents leaking outside room walls)
   ctx.save();
   ctx.beginPath();
   pixelVertices.forEach((p, idx) => {
@@ -675,32 +636,8 @@ export function renderWeatherDiffusionHeatmap(
   ctx.closePath();
   ctx.clip();
 
-  if (!options?.skipDarkBase) {
-    // Semi-translucent dark background within room so the CAD architectural underlay remains visible
-    ctx.fillStyle = 'rgba(11, 17, 32, 0.72)';
-    ctx.fillRect(minX, minY, roomW, roomH);
-
-    // Subtle architectural desk tile grid inside room
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)';
-    ctx.lineWidth = 1;
-    const tileStep = 24;
-    for (let tx = minX; tx <= maxX; tx += tileStep) {
-      ctx.beginPath();
-      ctx.moveTo(tx, minY);
-      ctx.lineTo(tx, maxY);
-      ctx.stroke();
-    }
-    for (let ty = minY; ty <= maxY; ty += tileStep) {
-      ctx.beginPath();
-      ctx.moveTo(minX, ty);
-      ctx.lineTo(maxX, ty);
-      ctx.stroke();
-    }
-  }
-
-  // ISA-101 Deviation Mode: Muting rooms within normal limits so threshold breaches pop out immediately
   if (options?.onlyExceedingThreshold && !options?.roomExceedsThreshold) {
-    ctx.fillStyle = 'rgba(30, 41, 59, 0.36)';
+    ctx.fillStyle = 'rgba(247, 248, 249, 0.78)';
     ctx.fillRect(minX, minY, roomW, roomH);
     ctx.restore();
     return;
@@ -710,10 +647,9 @@ export function renderWeatherDiffusionHeatmap(
     options?.showBlindspots || options?.reliabilityMode
   );
 
-  // Case A: No online devices and no telemetry -> neutral dark slate or hatch in reliability/blindspot mode
   if (idwSamples.length === 0 && fallbackValue === null) {
-    ctx.fillStyle = revealBlindspots ? 'rgba(245, 158, 11, 0.28)' : '#64748B';
-    ctx.globalAlpha = revealBlindspots ? 0.55 : 0.22;
+    ctx.fillStyle = revealBlindspots ? 'rgba(245, 158, 11, 0.22)' : '#F1F3F4';
+    ctx.globalAlpha = revealBlindspots ? 0.65 : 0.9;
     ctx.fillRect(minX, minY, roomW, roomH);
     if (revealBlindspots) {
       drawDiagonalHatchOverlay(
@@ -722,14 +658,13 @@ export function renderWeatherDiffusionHeatmap(
         minY,
         maxX,
         maxY,
-        'rgba(245, 158, 11, 0.42)'
+        'rgba(180, 83, 9, 0.35)'
       );
     }
     ctx.restore();
     return;
   }
 
-  // Case B: No desk sensors, but room-level telemetry exists (or Preset reference room / offline-sensor room in reliability mode)
   if (
     idwSamples.length === 0 &&
     fallbackValue !== null
@@ -742,8 +677,8 @@ export function renderWeatherDiffusionHeatmap(
       options?.reliabilityMode &&
         (options?.roomIsReferencePreset || options?.roomIsBlindspot)
     );
-    const alphaScale = isHatchNeeded ? 0.32 : 0.48;
-    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(a * alphaScale).toFixed(2)})`;
+    const alphaScale = isHatchNeeded ? 0.55 : 0.92;
+    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${Math.min(1, a * alphaScale).toFixed(2)})`;
     ctx.fillRect(minX, minY, roomW, roomH);
     if (isHatchNeeded) {
       drawDiagonalHatchOverlay(
@@ -753,8 +688,8 @@ export function renderWeatherDiffusionHeatmap(
         maxX,
         maxY,
         options?.roomIsBlindspot
-          ? 'rgba(245, 158, 11, 0.38)'
-          : 'rgba(148, 163, 184, 0.26)'
+          ? 'rgba(180, 83, 9, 0.35)'
+          : 'rgba(107, 119, 128, 0.24)'
       );
     }
     if (options?.roomIsStale) {
@@ -764,7 +699,6 @@ export function renderWeatherDiffusionHeatmap(
     return;
   }
 
-  // Case C: 1 or more desk sensors / reading bays -> Multi-source continuous Gaussian RBF diffusion field
   const gridW = Math.max(45, Math.min(130, Math.round(roomW / 3.0)));
   const gridH = Math.max(35, Math.min(95, Math.round(roomH / 3.0)));
 
@@ -782,7 +716,6 @@ export function renderWeatherDiffusionHeatmap(
   const stepY = roomH / (gridH - 1);
   const aspectFactor = canvasHeight / canvasWidth;
 
-  // Area-adaptive Gaussian spread parameter (adaptiveSigma)
   const sigma = options?.normalizedPolygon
     ? computeAdaptiveSigma(options.normalizedPolygon, idwSamples.length, coverageRadius)
     : Math.max(0.08, coverageRadius * 0.60);
@@ -812,11 +745,10 @@ export function renderWeatherDiffusionHeatmap(
         sumVal += w * s.value;
       }
 
-      // Infinitely smooth Gaussian field presence (naturally decays to 0 in unmonitored zones)
       const fieldPresence = 1 - Math.exp(-2.2 * sumWeight);
 
       if (revealBlindspots && fieldPresence < 0.25) {
-        // 45-degree diagonal hatch marking sensor coverage blindspot (< 0.25 fieldPresence)
+
         const stripe = (gx + gy) % 3 === 0 ? 1.0 : 0.28;
         data[ptr] = 245;
         data[ptr + 1] = 158;
@@ -828,7 +760,7 @@ export function renderWeatherDiffusionHeatmap(
         if (roomIsStale) {
           [r, g, b, a] = applyStaleDesaturation(r, g, b, a);
         } else if (reliabilityMode) {
-          // Visual separation between MEASURED (>= 0.55) and INTERPOLATED (0.25..0.55)
+
           a =
             fieldPresence >= 0.55
               ? Math.max(0.84, a)
@@ -851,7 +783,6 @@ export function renderWeatherDiffusionHeatmap(
 
   offCtx.putImageData(imgData, 0, 0);
 
-  // 3. Render smoothly into main canvas with bilinear scaling + fluid diffusion
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 

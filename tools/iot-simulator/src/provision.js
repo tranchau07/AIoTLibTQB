@@ -32,11 +32,6 @@ async function fetchAllPages(baseUrl, path, authHeaders) {
   return items;
 }
 
-/**
- * Idempotent REST provisioner for rooms (with boundaryPolygon) and devices.
- * Connects to backend API, logs in with admin credentials, and ensures
- * all configured rooms and devices exist without duplicates.
- */
 export async function provisionInfrastructure(options = {}) {
   const baseUrl = options.apiBaseUrl || env.apiBaseUrl;
   const adminUser = options.adminUsername || env.adminUsername;
@@ -47,7 +42,6 @@ export async function provisionInfrastructure(options = {}) {
 
   console.log(`[PROVISION] Connecting to backend at ${baseUrl}...`);
 
-  // 1. Authenticate with admin account
   let token = null;
   try {
     const loginRes = await fetchWithTimeout(`${baseUrl}/api/v1/auth/login`, {
@@ -76,8 +70,7 @@ export async function provisionInfrastructure(options = {}) {
     Authorization: `Bearer ${token}`
   };
 
-  // 2. Query existing rooms across all pages
-  const roomMap = new Map(); // code -> room object { id, code, name, ... }
+  const roomMap = new Map();
   try {
     const existingRooms = await fetchAllPages(baseUrl, '/api/v1/rooms', authHeaders);
     for (const r of existingRooms) {
@@ -88,7 +81,6 @@ export async function provisionInfrastructure(options = {}) {
     console.warn(`[PROVISION] Error querying rooms: ${err.message}`);
   }
 
-  // 3. Create missing rooms or synchronize changed metadata / boundaryPolygon
   for (const r of roomsConfig.rooms) {
     if (roomMap.has(r.code)) {
       const existingRoom = roomMap.get(r.code);
@@ -172,8 +164,7 @@ export async function provisionInfrastructure(options = {}) {
     }
   }
 
-  // 4. Query existing devices across all pages
-  const deviceMap = new Map(); // hardwareId -> device object
+  const deviceMap = new Map();
   try {
     const existingDevices = await fetchAllPages(baseUrl, '/api/v1/devices', authHeaders);
     for (const d of existingDevices) {
@@ -184,7 +175,6 @@ export async function provisionInfrastructure(options = {}) {
     console.warn(`[PROVISION] Error querying devices: ${err.message}`);
   }
 
-  // 5. Register missing devices & ensure roomId assignment
   for (const d of roomsConfig.devices) {
     const targetRoom = roomMap.get(d.roomCode);
     const targetRoomId = targetRoom?.id || null;
@@ -268,7 +258,6 @@ export async function provisionInfrastructure(options = {}) {
   return { roomMap, deviceMap };
 }
 
-// Standalone execution support
 if (process.argv[1] && process.argv[1].endsWith('provision.js')) {
   provisionInfrastructure()
     .then(() => {

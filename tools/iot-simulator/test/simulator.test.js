@@ -35,7 +35,6 @@ test('[SIM-02] parseCliArgs preserves environment variable defaults when CLI fla
   assert.equal(parsed.forceRemote, true);
   assert.equal(parsed.brokerUrl, 'mqtt://mosquitto:1883');
 
-  // Rejects invalid negative/NaN numeric flags
   assert.throws(() => parseCliArgs(['--speed', '-2'], customEnv), /Invalid --speed/);
   assert.throws(() => parseCliArgs(['--interval', 'abc'], customEnv), /Invalid --interval/);
   assert.throws(() => parseCliArgs(['--devices', '0'], customEnv), /Invalid --devices/);
@@ -47,7 +46,6 @@ test('[SIM-05] assertSafeTarget supports TLS schemes (https/mqtts/wss) on localh
   assert.equal(assertSafeTarget('wss://127.0.0.1:8080/ws-aiot', false, 'WebSocket'), true);
   assert.equal(assertSafeTarget('ssl://mosquitto:8883', false, 'MQTT Broker'), true);
 
-  // .local domains must be blocked unless forceRemote is true
   assert.throws(
     () => assertSafeTarget('mqtt://printer-or-hub.local:1883', false, 'MQTT Broker'),
     /SAFETY GUARD VIOLATION/
@@ -62,7 +60,6 @@ test('[SIM-06] generateDeviceTelemetry enforces profile min/max bounds for BOOK_
     location: 'Cửa sổ hướng Đông đón nắng'
   };
 
-  // Even with window warm offset (+3.0C), normal BOOK_STORAGE telemetry must stay within [18.0, 22.0]C
   for (let i = 0; i < 20; i++) {
     const packet = generateDeviceTelemetry(storageDevice, 'BOOK_STORAGE', new Date('2026-10-29T14:00:00Z').getTime(), {});
     assert.ok(packet.data.environment.temperature >= 18.0 && packet.data.environment.temperature <= 22.0);
@@ -155,8 +152,6 @@ test('[LED-01] handleCommandMessage updates deviceLedStates on SET_LED_STATE com
   );
   assert.equal(sim.deviceLedStates.get('ESP32_ROOM_301_NW'), 'STAFF_DISPATCHED');
 
-  // Malformed payload should not throw or corrupt existing LED state
   sim.handleCommandMessage('ESP32_ROOM_301_NW', Buffer.from('{bad-json'));
   assert.equal(sim.deviceLedStates.get('ESP32_ROOM_301_NW'), 'STAFF_DISPATCHED');
 });
-

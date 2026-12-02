@@ -332,7 +332,7 @@ describe('Phase 7 (GĐ7): Chiều Thời Gian (-1h, Playback, Ngày Điển Hìn
         noiseAvg: 42.0,
       },
       {
-        bucketTime: '2026-11-18T09:00:00.000Z', // đúng mốc -1h
+        bucketTime: '2026-11-18T09:00:00.000Z',
         comfortScoreAvg: 82,
         tempAvg: 22.5,
         noiseAvg: 43.0,
@@ -357,12 +357,10 @@ describe('Phase 7 (GĐ7): Chiều Thời Gian (-1h, Playback, Ngày Điển Hìn
     expect(tempDelta.arrow).toBe('↑');
     expect(tempDelta.text).toBe('↑ +2.1°C');
 
-    // Trong vùng deadband (< 1.5 dBA) -> mũi tên ổn định →
     const noiseStable = computeOneHourDelta(44.0, buckets, 'noiseAvg', anchorMs);
     expect(noiseStable.trend).toBe('STABLE');
     expect(noiseStable.arrow).toBe('→');
 
-    // Tích hợp UI: bật "So sánh 1 giờ trước" trên FloorplanPage và chọn phòng
     authenticateAsLibrarian();
     const room301 = makeRoomFromPreset('TQB_301', 'ROOM_301');
     const now = Date.now();
@@ -447,14 +445,14 @@ describe('Phase 7 (GĐ7): Chiều Thời Gian (-1h, Playback, Ngày Điển Hìn
     const roomBuckets: Record<string, BucketDataPoint[]> = {
       ROOM_302: [
         { bucketTime: t0, noiseAvg: 44, comfortScoreAvg: 84 },
-        { bucketTime: t1, noiseAvg: 76, comfortScoreAvg: 46 }, // Khởi phát vượt ngưỡng (P.302)
+        { bucketTime: t1, noiseAvg: 76, comfortScoreAvg: 46 },
         { bucketTime: t2, noiseAvg: 78, comfortScoreAvg: 44 },
-        { bucketTime: t3, noiseAvg: 43, comfortScoreAvg: 85 }, // Đã ổn định lại
+        { bucketTime: t3, noiseAvg: 43, comfortScoreAvg: 85 },
       ],
       ROOM_301: [
         { bucketTime: t0, noiseAvg: 40, comfortScoreAvg: 90 },
         { bucketTime: t1, noiseAvg: 45, comfortScoreAvg: 82 },
-        { bucketTime: t2, noiseAvg: 68, comfortScoreAvg: 58 }, // Lan truyền sang P.301 (> 60 dBA STUDY_ROOM)
+        { bucketTime: t2, noiseAvg: 68, comfortScoreAvg: 58 },
         { bucketTime: t3, noiseAvg: 66, comfortScoreAvg: 60 },
       ],
     };
@@ -466,10 +464,8 @@ describe('Phase 7 (GĐ7): Chiều Thời Gian (-1h, Playback, Ngày Điển Hìn
     );
     expect(frames).toHaveLength(4);
 
-    // Tại t0: chưa vượt ngưỡng
     expect(frames[0].exceedingRooms).toHaveLength(0);
 
-    // Tại t1: P.302 khởi phát (#1)
     expect(frames[1].originRoomId).toBe('ROOM_302');
     expect(frames[1].roomStates['ROOM_302'].propagationRole).toBe('ORIGIN');
     expect(frames[1].roomStates['ROOM_302'].propagationLabelVi).toBe(
@@ -477,20 +473,17 @@ describe('Phase 7 (GĐ7): Chiều Thời Gian (-1h, Playback, Ngày Điển Hìn
     );
     expect(frames[1].roomStates['ROOM_301'].propagationRole).toBe('NORMAL');
 
-    // Tại t2: P.302 giữ ORIGIN (#1), P.301 gắn nhãn Lan truyền (#2)
     expect(frames[2].roomStates['ROOM_302'].propagationRole).toBe('ORIGIN');
     expect(frames[2].roomStates['ROOM_301'].propagationRole).toBe('SPREAD');
     expect(frames[2].roomStates['ROOM_301'].propagationLabelVi).toBe(
       'Lan truyền (#2)'
     );
 
-    // Tại t3: P.302 hạ về 43 dBA -> Đã ổn định lại
     expect(frames[3].roomStates['ROOM_302'].propagationRole).toBe('RECOVERED');
     expect(frames[3].roomStates['ROOM_302'].propagationLabelVi).toBe(
       'Đã ổn định lại'
     );
 
-    // Kiểm thử UI thanh tua Playback trên component TimeComparisonBar độc lập
     function ControlledPlaybackBar() {
       const [idx, setIdx] = React.useState(0);
       return (
@@ -511,11 +504,9 @@ describe('Phase 7 (GĐ7): Chiều Thời Gian (-1h, Playback, Ngày Điển Hìn
     const summary = screen.getByTestId('playback-propagation-summary');
     expect(slider).toHaveAttribute('max', '3');
 
-    // Tua sang t1 -> hiện Khởi phát sự cố (#1)
     fireEvent.change(slider, { target: { value: '1' } });
     expect(summary).toHaveTextContent('P.302: Khởi phát sự cố (#1)');
 
-    // Bấm bước tiếp sang t2 -> hiện cả Lan truyền (#2)
     fireEvent.click(screen.getByTestId('playback-next-btn'));
     expect(summary).toHaveTextContent('P.302: Khởi phát sự cố (#1)');
     expect(summary).toHaveTextContent('P.301: Lan truyền (#2)');
@@ -540,7 +531,6 @@ describe('Phase 7 (GĐ7): Chiều Thời Gian (-1h, Playback, Ngày Điển Hìn
       afternoon.nonWestWingTempAvg!
     );
 
-    // Kịch bản tổng hợp dữ liệu lịch sử 7 ngày quan sát thật
     const westRoom = floor3Rooms[0];
     const observedBuckets: BucketDataPoint[] = Array.from({ length: 7 }, (_, d) => ({
       bucketTime: `2026-11-${String(10 + d).padStart(2, '0')}T15:00:00`,
@@ -557,7 +547,6 @@ describe('Phase 7 (GĐ7): Chiều Thời Gian (-1h, Playback, Ngày Điển Hìn
       1
     );
 
-    // Kiểm thử thanh trượt giờ Ngày điển hình trên component TimeComparisonBar độc lập
     function ControlledTypicalBar() {
       const [hour, setHour] = React.useState(15);
       const snap = computeTypicalDayFloorSnapshot(floor3Rooms, hour);
@@ -608,7 +597,6 @@ describe('Phase 7 (GĐ7): Chiều Thời Gian (-1h, Playback, Ngày Điển Hìn
     expect(parsed.timeMode).toBe('compare_1h');
     expect(parsed.statusFilter).toBe('POOR');
 
-    // Tham số rác -> tự động kẹp / fallback giá trị an toàn
     const sanitized = parseFloorplanUrlState(
       '?floor=99&scale=-5&tx=400&ty=abc&layer=unknown&timeMode=bogus&statusFilter=BAD',
       [1, 2, 3, 4, 5]
@@ -621,7 +609,6 @@ describe('Phase 7 (GĐ7): Chiều Thời Gian (-1h, Playback, Ngày Điển Hìn
     expect(sanitized.timeMode).toBe('live');
     expect(sanitized.statusFilter).toBe('ALL');
 
-    // Khôi phục toàn bộ trạng thái trên <FloorplanPage /> khi mở URL deep link
     authenticateAsLibrarian();
     const room502 = makeRoomFromPreset('TQB_502', 'ROOM_502');
     vi.spyOn(roomsApi, 'list').mockResolvedValue({

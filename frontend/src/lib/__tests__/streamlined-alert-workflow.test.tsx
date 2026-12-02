@@ -246,24 +246,28 @@ describe('Quy trình Cảnh báo Tinh gọn 2 Tầng & Quản trị Vận hành 
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Đã êm — Chờ xác nhận')).toBeInTheDocument();
+      expect(
+        screen.getByTestId('alerts-row-recovered-alert-grouped-301')
+      ).toHaveTextContent('Đã ổn định');
     });
-    expect(
-      screen.getByText(/Tâm điểm: ESP32_301_NW \(\+2 trạm lan\)/)
-    ).toBeInTheDocument();
 
-    // Khi sensorRecovered = true, khay Quick-Tag đã tự mở sẵn -> ZONE_MANAGER bấm 1 chạm đóng luôn
+    fireEvent.click(
+      screen.getByTestId('alerts-resolve-toggle-alert-grouped-301')
+    );
+
     const quickTagChip = await screen.findByTestId(
       'alerts-tag-alert-grouped-301-MOVED_GROUP_F5'
     );
+    expect(screen.getAllByText('ESP32_301_NW').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/Các cảm biến liên quan \(3\)/)).toBeInTheDocument();
+
     fireEvent.click(quickTagChip);
 
     await waitFor(() => {
       expect(workflowSpy).toHaveBeenCalledWith('alert-grouped-301', {
         workflowStatus: 'RESOLVED',
         resolutionTag: 'MOVED_GROUP_F5',
-        handlingNote:
-          'Đã hướng dẫn nhóm sinh viên có nhu cầu thảo luận chuyển lên phòng nhóm Tầng 5.',
+        handlingNote: 'Đã chuyển nhóm thảo luận sang phòng nhóm tầng 5.',
       });
     });
     expect(routerPushSpy).not.toHaveBeenCalled();
@@ -335,12 +339,10 @@ describe('Quy trình Cảnh báo Tinh gọn 2 Tầng & Quản trị Vận hành 
       expect(screen.getByText('Quầy thủ thư')).toBeInTheDocument();
     });
 
-    // Mở khóa Web Audio bằng tương tác người dùng đầu ca trực
     act(() => {
       window.dispatchEvent(new Event('pointerdown'));
     });
 
-    // Cảnh báo FIRING mới chưa ai nhận -> phát 1 tiếng chuông nhẹ
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -353,7 +355,6 @@ describe('Quy trình Cảnh báo Tinh gọn 2 Tầng & Quản trị Vận hành 
     });
     expect(oscStartSpy).toHaveBeenCalledTimes(1);
 
-    // Bản tin STOMP cập nhật cùng alert.id (ví dụ thêm node thứ 2 vào phòng) -> KHÔNG kêu lại
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -366,7 +367,6 @@ describe('Quy trình Cảnh báo Tinh gọn 2 Tầng & Quản trị Vận hành 
     });
     expect(oscStartSpy).toHaveBeenCalledTimes(1);
 
-    // Cảnh báo đã được đồng nghiệp nhận xử lý -> KHÔNG phát chuông
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -439,24 +439,21 @@ describe('Quy trình Cảnh báo Tinh gọn 2 Tầng & Quản trị Vận hành 
       </QueryClientProvider>
     );
 
-    const editBtn = await screen.findByRole('button', { name: /Sửa/i });
+    const editBtn = await screen.findByRole('button', { name: 'Sửa' });
     fireEvent.click(editBtn);
 
-    // Với STUDY_ROOM: có ô noisePeakImmediate (85), KHÔNG hiện ô độ ẩm, có ghi chú khí hậu Hà Nội
     const immediateInput = await screen.findByTestId('th-noise-peak-immediate');
     expect(immediateInput).toHaveValue(85);
     expect(screen.getByTestId('th-humidity-study-room-note')).toBeInTheDocument();
-    expect(screen.queryByLabelText(/Độ ẩm tối đa kho sách/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Độ ẩm tối đa/i)).not.toBeInTheDocument();
 
-    // Đổi sang BOOK_STORAGE -> hiện 2 ô độ ẩm kho sách
-    fireEvent.change(screen.getByLabelText('Loại không gian'), {
+    fireEvent.change(screen.getByLabelText('Loại phòng'), {
       target: { value: 'BOOK_STORAGE' },
     });
-    expect(screen.getByLabelText(/Độ ẩm tối đa kho sách/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Độ ẩm tối đa/i)).toBeInTheDocument();
 
-    // Đổi mức ồn khẩn cấp 0s lên 88 dBA và lưu
     fireEvent.change(immediateInput, { target: { value: '88' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu' }));
 
     await waitFor(() => {
       expect(updateThSpy).toHaveBeenCalledWith(
@@ -470,7 +467,7 @@ describe('Quy trình Cảnh báo Tinh gọn 2 Tầng & Quản trị Vận hành 
     });
   });
 
-  it('cảnh báo rõ "Chưa gán Zone (0 cảnh báo)" cho tài khoản không phải Admin bị trống assignedZones trên AdminUsersPage và hỗ trợ chọn nhanh chip Zone', async () => {
+  it('cảnh báo "Chưa phân vùng" cho tài khoản không phải Admin bị trống assignedZones trên AdminUsersPage và hỗ trợ chọn nhanh chip Zone', async () => {
     vi.spyOn(iamApi, 'listUsers').mockResolvedValue({
       content: [
         {
@@ -527,11 +524,10 @@ describe('Quy trình Cảnh báo Tinh gọn 2 Tầng & Quản trị Vận hành 
     await waitFor(() => {
       expect(
         screen.getByTestId('user-empty-zones-warn-thuthu_quen_zone')
-      ).toHaveTextContent('Chưa gán Zone (0 cảnh báo)');
+      ).toHaveTextContent('Chưa phân vùng');
     });
     expect(screen.getByText('Toàn thư viện')).toBeInTheDocument();
 
-    // Mở modal Thêm người dùng -> bấm chip ZONE_A và ZONE_B
     fireEvent.click(screen.getByRole('button', { name: /Thêm người dùng/i }));
     fireEvent.click(await screen.findByTestId('create-zone-chip-ZONE_A'));
     fireEvent.click(screen.getByTestId('create-zone-chip-ZONE_B'));

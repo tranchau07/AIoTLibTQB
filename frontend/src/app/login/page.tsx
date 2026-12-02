@@ -1,367 +1,298 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { LogIn, UserPlus, CheckCircle2, AlertCircle } from 'lucide-react';
+import React, { Suspense, useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Button, FormField, Input } from '@/components/ui/primitives';
 import { useLoginMutation, useRegisterMutation } from '@/features/auth/queries';
 import { useAuthStore } from '@/features/auth/store';
-import { ApiError } from '@/lib/http/error-mapper';
-import { ERROR_MESSAGES_VI, UI_TEXT_VI } from '@/messages/vi';
+import { useI18n, useLocaleStore } from '@/i18n';
+import { ApiError, getFriendlyErrorMessage } from '@/lib/http/error-mapper';
 
-export default function LoginPage() {
+type AuthMode = 'login' | 'register';
+
+function sanitizeRedirectTarget(rawNext: string | null): string {
+  if (!rawNext || !rawNext.startsWith('/') || rawNext.startsWith('//')) {
+    return '/dashboard';
+  }
+  return rawNext;
+}
+
+function LoginFormContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const { locale, setLocale, t } = useI18n();
+  const hydrateLocale = useLocaleStore((s) => s.hydrateLocale);
   const setTokens = useAuthStore((s) => s.setTokens);
+
   const loginMutation = useLoginMutation();
   const registerMutation = useRegisterMutation();
 
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-
-  // Login form state
+  const [mode, setMode] = useState<AuthMode>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [cooldownSeconds, setCooldownSeconds] = useState<number>(0);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
 
-  // Register form state
-  const [regUsername, setRegUsername] = useState('');
-  const [regPassword, setRegPassword] = useState('');
-  const [regEmail, setRegEmail] = useState('');
-  const [regPhone, setRegPhone] = useState('');
-  const [regError, setRegError] = useState<string | null>(null);
-  const [regSuccess, setRegSuccess] = useState<string | null>(null);
+  useEffect(() => {
+    hydrateLocale();
+  }, [hydrateLocale]);
 
   useEffect(() => {
     if (cooldownSeconds <= 0) return;
     const timer = window.setInterval(() => {
-      setCooldownSeconds((prev) => (prev > 1 ? prev - 1 : 0));
+      setCooldownSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => window.clearInterval(timer);
   }, [cooldownSeconds]);
 
-  const switchToRegister = () => {
-    setMode('register');
-    setRegError(null);
-    setRegSuccess(null);
-  };
-
-  const switchToLogin = () => {
-    setMode('login');
+  const handleModeSwitch = (nextMode: AuthMode) => {
+    setMode(nextMode);
     setErrorMessage(null);
+    setSuccessMessage(null);
   };
 
-  const handleLoginSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (cooldownSeconds > 0 || loginMutation.isPending) return;
+  const resolveErrorText = (err: unknown): string => {
+    if (err instanceof ApiError) {
+      if (err.httpStatus === 429 || err.code === 4029) {
+        const waitSec = err.retryAfterSeconds && err.retryAfterSeconds > 0
+          ? err.retryAfterSeconds
+          : 15;
+        setCooldownSeconds(waitSec);
+      }
+      return getFriendlyErrorMessage(err.code, err.httpStatus, locale);
+    }
+    return t.errors[9999];
+  };
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (cooldownSeconds > 0) return;
+    setErrorMessage(null);
+    setSuccessMessage(null);
 
     const trimmedUsername = username.trim();
-    if (!trimmedUsername) {
-      setErrorMessage(ERROR_MESSAGES_VI[1009]);
-      return;
-    }
-    if (!password) {
-      setErrorMessage(ERROR_MESSAGES_VI[1010]);
-      return;
-    }
+    const targetHref = sanitizeRedirectTarget(searchParams.get('next'));
 
-    setErrorMessage(null);
-    loginMutation.mutate(
-      { username: trimmedUsername, password },
-      {
-        onSuccess: (res) => {
-          setTokens(res.token, res.refreshToken, false);
-          router.push('/dashboard');
-        },
-        onError: (err) => {
-          if (err instanceof ApiError) {
-            setErrorMessage(err.message);
-            if (err.code === 4029 || err.httpStatus === 429) {
-              setCooldownSeconds(err.retryAfterSeconds ?? 60);
-            }
-          } else {
-            setErrorMessage(ERROR_MESSAGES_VI[9999]);
-          }
-        },
+    try {
+      if (mode === 'login') {
+        const auth = await loginMutation.mutateAsync({
+          username: trimmedUsername,
+          password,
+        });
+        setTokens(auth.token, auth.refreshToken, false);
+        router.replace(targetHref);
+        return;
       }
-    );
-  };
 
-  const handleRegisterSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setRegError(null);
-    setRegSuccess(null);
-
-    const trimmedUsername = regUsername.trim();
-    if (!trimmedUsername) {
-      setRegError(ERROR_MESSAGES_VI[1009]);
-      return;
-    }
-    if (trimmedUsername.length < 6) {
-      setRegError(ERROR_MESSAGES_VI[1002]);
-      return;
-    }
-    if (!regPassword) {
-      setRegError(ERROR_MESSAGES_VI[1010]);
-      return;
-    }
-    if (regPassword.length < 8) {
-      setRegError(ERROR_MESSAGES_VI[1003]);
-      return;
-    }
-
-    registerMutation.mutate(
-      {
+      await registerMutation.mutateAsync({
         username: trimmedUsername,
-        password: regPassword,
-        email: regEmail.trim() || undefined,
-        phone: regPhone.trim() || undefined,
-      },
-      {
-        onSuccess: () => {
-          setRegSuccess('Đăng ký tài khoản thành công! Đang tự động đăng nhập...');
-          // Auto-login after successful registration
-          loginMutation.mutate(
-            { username: trimmedUsername, password: regPassword },
-            {
-              onSuccess: (res) => {
-                setTokens(res.token, res.refreshToken, false);
-                router.push('/dashboard');
-              },
-              onError: () => {
-                // If auto-login fails, switch back to login mode with username prefilled
-                setUsername(trimmedUsername);
-                setMode('login');
-              },
-            }
-          );
-        },
-        onError: (err) => {
-          if (err instanceof ApiError) {
-            setRegError(err.message);
-          } else {
-            setRegError(ERROR_MESSAGES_VI[9999]);
-          }
-        },
-      }
-    );
+        password,
+        email: email.trim() || undefined,
+        phone: phone.trim() || undefined,
+      });
+      setSuccessMessage(t.login.registerSuccess);
+
+      const auth = await loginMutation.mutateAsync({
+        username: trimmedUsername,
+        password,
+      });
+      setTokens(auth.token, auth.refreshToken, false);
+      router.replace(targetHref);
+    } catch (err) {
+      setErrorMessage(resolveErrorText(err));
+    }
   };
 
-  const isLocked = cooldownSeconds > 0 || loginMutation.isPending;
+  const isPending = loginMutation.isPending || registerMutation.isPending;
+  const submitDisabled = isPending || cooldownSeconds > 0;
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-12 text-slate-900">
-      <div className="w-full max-w-sm card p-6 shadow-md">
-        <div className="mb-5 text-center">
-          <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-brand-600 text-sm font-bold text-white shadow-xs">
-            TQB
+    <div className="relative flex min-h-screen flex-col items-center justify-center bg-page px-4 py-8 text-ink">
+      <div className="absolute right-4 top-4">
+        <div
+          className="inline-flex h-8 items-center rounded-control border border-border-input bg-surface p-0.5"
+          role="group"
+          aria-label={t.settings.languageLabel}
+        >
+          <button
+            type="button"
+            data-testid="login-locale-vi"
+            onClick={() => setLocale('vi', false)}
+            aria-pressed={locale === 'vi'}
+            className={`h-7 rounded-badge px-2.5 text-caption transition-colors ${
+              locale === 'vi'
+                ? 'bg-primary-soft font-semibold text-primary'
+                : 'font-medium text-ink-muted hover:text-ink'
+            }`}
+          >
+            VN
+          </button>
+          <button
+            type="button"
+            data-testid="login-locale-en"
+            onClick={() => setLocale('en', false)}
+            aria-pressed={locale === 'en'}
+            className={`h-7 rounded-badge px-2.5 text-caption transition-colors ${
+              locale === 'en'
+                ? 'bg-primary-soft font-semibold text-primary'
+                : 'font-medium text-ink-muted hover:text-ink'
+            }`}
+          >
+            EN
+          </button>
+        </div>
+      </div>
+
+      <div className="w-full max-w-[400px]">
+        <div className="flex flex-col items-center text-center">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-surface bg-primary text-caption font-semibold text-white">
+              TQB
+            </span>
+            <span className="text-section font-semibold text-ink">
+              {t.common.appName}
+            </span>
           </div>
-          <h1 className="text-lg font-semibold tracking-tight text-slate-900">
-            {UI_TEXT_VI.appName}
+          <p className="mt-1.5 text-body text-ink-muted">{t.login.subtitle}</p>
+        </div>
+
+        <div className="mt-6 rounded-surface border border-border-base bg-surface p-6">
+          <h1 className="text-section font-semibold text-ink">
+            {mode === 'login' ? t.login.loginHeading : t.login.registerHeading}
           </h1>
-          <p className="mt-1 text-xs text-slate-500">
-            Hệ thống giám sát vi khí hậu Thư viện Tạ Quang Bửu
-          </p>
-        </div>
 
-        <div className="mb-4 border-t border-slate-100 pt-4">
-          <h2 className="text-sm font-semibold text-slate-800">
-            {mode === 'login' ? 'Đăng nhập' : 'Đăng ký tài khoản'}
-          </h2>
-        </div>
-
-        {mode === 'login' ? (
-          <div>
-            {errorMessage && (
-              <div
-                role="alert"
-                aria-live="assertive"
-                className="mb-4 flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-2.5 text-xs text-red-800"
-              >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-                <div>
-                  <p>{errorMessage}</p>
-                  {cooldownSeconds > 0 && (
-                    <p className="mt-1 font-mono font-medium text-red-700">
-                      Tạm khóa gửi yêu cầu: vui lòng đợi {cooldownSeconds}s.
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <form onSubmit={handleLoginSubmit} className="space-y-3.5" noValidate>
-              <div>
-                <label htmlFor="login-username" className="label">
-                  Tên tài khoản
-                </label>
-                <input
-                  id="login-username"
-                  type="text"
-                  autoComplete="username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  disabled={isLocked}
-                  placeholder="VD: admin hoặc user_01"
-                  className="input text-xs"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="login-password" className="label">
-                  Mật khẩu
-                </label>
-                <input
-                  id="login-password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  disabled={isLocked}
-                  placeholder="••••••••"
-                  className="input text-xs"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={isLocked}
-                className="btn-primary mt-2 w-full justify-center"
-              >
-                <LogIn className="h-4 w-4" />
-                <span>
-                  {cooldownSeconds > 0
-                    ? `Thử lại sau (${cooldownSeconds}s)`
-                    : loginMutation.isPending
-                    ? 'Đang xác thực...'
-                    : 'Đăng nhập'}
-                </span>
-              </button>
-            </form>
-
-            <div className="mt-3 flex items-center justify-end gap-1 text-xs">
-              <span className="text-slate-500">Chưa có tài khoản?</span>
-              <button
-                type="button"
-                onClick={switchToRegister}
-                className="font-medium text-brand-600 hover:text-brand-700 hover:underline"
-              >
-                Đăng ký
-              </button>
+          {errorMessage && (
+            <div
+              role="alert"
+              className="mt-4 rounded-control border border-status-danger/30 bg-status-danger-bg px-3 py-2 text-body text-status-danger"
+            >
+              {errorMessage}
             </div>
-          </div>
-        ) : (
-          <div>
-            {regError && (
-              <div
-                role="alert"
-                className="mb-4 flex items-center gap-2 rounded-md border border-red-200 bg-red-50 p-2.5 text-xs text-red-800"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
-                <span>{regError}</span>
-              </div>
-            )}
+          )}
 
-            {regSuccess && (
-              <div
-                role="status"
-                className="mb-4 flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-800"
-              >
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                <span>{regSuccess}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleRegisterSubmit} className="space-y-3.5" noValidate>
-              <div>
-                <label htmlFor="reg-username" className="label">
-                  Tên tài khoản (tối thiểu 6 ký tự) *
-                </label>
-                <input
-                  id="reg-username"
-                  type="text"
-                  autoComplete="username"
-                  value={regUsername}
-                  onChange={(e) => setRegUsername(e.target.value)}
-                  disabled={registerMutation.isPending || loginMutation.isPending}
-                  placeholder="VD: reader_thuvien"
-                  className="input text-xs"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="reg-password" className="label">
-                  Mật khẩu (tối thiểu 8 ký tự) *
-                </label>
-                <input
-                  id="reg-password"
-                  type="password"
-                  autoComplete="new-password"
-                  value={regPassword}
-                  onChange={(e) => setRegPassword(e.target.value)}
-                  disabled={registerMutation.isPending || loginMutation.isPending}
-                  placeholder="••••••••"
-                  className="input text-xs"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="reg-email" className="label">
-                  Địa chỉ Email (tùy chọn)
-                </label>
-                <input
-                  id="reg-email"
-                  type="email"
-                  autoComplete="email"
-                  value={regEmail}
-                  onChange={(e) => setRegEmail(e.target.value)}
-                  disabled={registerMutation.isPending || loginMutation.isPending}
-                  placeholder="user@library.edu.vn"
-                  className="input text-xs"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="reg-phone" className="label">
-                  Số điện thoại (tùy chọn)
-                </label>
-                <input
-                  id="reg-phone"
-                  type="tel"
-                  autoComplete="tel"
-                  value={regPhone}
-                  onChange={(e) => setRegPhone(e.target.value)}
-                  disabled={registerMutation.isPending || loginMutation.isPending}
-                  placeholder="0912345678"
-                  className="input text-xs"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={registerMutation.isPending || loginMutation.isPending}
-                className="btn-primary mt-2 w-full justify-center"
-              >
-                <UserPlus className="h-4 w-4" />
-                <span>
-                  {registerMutation.isPending || loginMutation.isPending
-                    ? 'Đang tạo tài khoản & đăng nhập...'
-                    : 'Tạo tài khoản & Đăng nhập'}
-                </span>
-              </button>
-            </form>
-
-            <div className="mt-3 flex items-center justify-end gap-1 text-xs">
-              <span className="text-slate-500">Đã có tài khoản?</span>
-              <button
-                type="button"
-                onClick={switchToLogin}
-                className="font-medium text-brand-600 hover:text-brand-700 hover:underline"
-              >
-                Đăng nhập
-              </button>
+          {successMessage && (
+            <div
+              role="status"
+              className="mt-4 rounded-control border border-status-ok/30 bg-status-ok-bg px-3 py-2 text-body text-status-ok"
+            >
+              {successMessage}
             </div>
+          )}
+
+          {cooldownSeconds > 0 && (
+            <p className="mt-3 text-caption text-status-warn">
+              {t.login.cooldownNotice(cooldownSeconds)}
+            </p>
+          )}
+
+          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+            <FormField label={t.login.username} htmlFor="login-username" required>
+              <Input
+                id="login-username"
+                name="username"
+                type="text"
+                autoComplete="username"
+                required
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+              />
+            </FormField>
+
+            <FormField label={t.login.password} htmlFor="login-password" required>
+              <Input
+                id="login-password"
+                name="password"
+                type="password"
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </FormField>
+
+            {mode === 'register' && (
+              <>
+                <FormField label={t.login.emailOptional} htmlFor="register-email">
+                  <Input
+                    id="register-email"
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                </FormField>
+
+                <FormField label={t.login.phoneOptional} htmlFor="register-phone">
+                  <Input
+                    id="register-phone"
+                    name="phone"
+                    type="tel"
+                    autoComplete="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                  />
+                </FormField>
+              </>
+            )}
+
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              className="w-full"
+              disabled={submitDisabled}
+            >
+              {cooldownSeconds > 0
+                ? t.login.retryAfter(cooldownSeconds)
+                : isPending
+                  ? mode === 'login'
+                    ? t.login.signingIn
+                    : t.login.creatingAccount
+                  : mode === 'login'
+                    ? t.login.signIn
+                    : t.login.createAccount}
+            </Button>
+          </form>
+
+          <div className="mt-5 flex items-center justify-center gap-1.5 border-t border-border-base pt-4 text-caption text-ink-muted">
+            {mode === 'login' ? (
+              <>
+                <span>{t.login.noAccount}</span>
+                <button
+                  type="button"
+                  onClick={() => handleModeSwitch('register')}
+                  className="font-medium text-primary hover:underline"
+                >
+                  {t.login.registerLink}
+                </button>
+              </>
+            ) : (
+              <>
+                <span>{t.login.hasAccount}</span>
+                <button
+                  type="button"
+                  onClick={() => handleModeSwitch('login')}
+                  className="font-medium text-primary hover:underline"
+                >
+                  {t.login.loginLink}
+                </button>
+              </>
+            )}
           </div>
-        )}
+        </div>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-page" />}>
+      <LoginFormContent />
+    </Suspense>
   );
 }

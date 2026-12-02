@@ -264,7 +264,6 @@ public class AlertServiceImpl implements AlertService {
             Alert current = alertRepository.findById(id)
                     .orElseThrow(() -> new AppException(ErrorCode.ALERT_NOT_EXISTED));
 
-            // M4: Nếu cảnh báo đã được RESOLVED (hoặc đã ACKNOWLEDGED) thì tuyệt đối không ghi đè ngược về ACKNOWLEDGED
             if (current.getStatus() != AlertStatus.FIRING) {
                 return AlertRuleEngine.toAlertResponse(current);
             }
@@ -384,7 +383,6 @@ public class AlertServiceImpl implements AlertService {
 
             AlertWorkflowStatus requestedWf = safeRequest.getWorkflowStatus();
 
-            // M4: Cảnh báo đã RESOLVED tuyệt đối không bị lùi trạng thái; chỉ cho phép bổ sung/sửa Tag & ghi chú nhật ký ca trực
             if (current.getStatus() == AlertStatus.RESOLVED
                     || current.getWorkflowStatus() == AlertWorkflowStatus.RESOLVED) {
                 if (requestedWf != null && requestedWf != AlertWorkflowStatus.RESOLVED) {

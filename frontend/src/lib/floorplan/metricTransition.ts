@@ -8,9 +8,6 @@ export interface AnimatedMetricState {
   duration: number;
 }
 
-/**
- * Kiểm tra người dùng có bật chế độ giảm chuyển động (`prefers-reduced-motion: reduce`) hay không.
- */
 export function isReducedMotionPreferred(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return false;
@@ -22,9 +19,6 @@ export function isReducedMotionPreferred(): boolean {
   }
 }
 
-/**
- * Khởi tạo trạng thái chuyển màu mới cho một trạm/chỉ số.
- */
 export function createAnimatedMetricState(
   initialValue: number,
   nowMs: number,
@@ -40,9 +34,6 @@ export function createAnimatedMetricState(
   };
 }
 
-/**
- * Cập nhật mục tiêu mới khi telemetry đổi; tôn trọng `prefers-reduced-motion` (`duration = 0`).
- */
 export function updateAnimatedMetricState(
   existing: AnimatedMetricState | undefined,
   nextTarget: number,
@@ -75,10 +66,6 @@ export function updateAnimatedMetricState(
   };
 }
 
-/**
- * Tính giá trị nội suy Hermite Smoothstep $S(p) = 3p^2 - 2p^3$ tại thời điểm `nowMs`.
- * Nếu `duration <= 0` hoặc `elapsed >= duration`, trả về giá trị đích ngay và `transitioning = false`.
- */
 export function evaluateAnimatedMetricState(
   state: AnimatedMetricState,
   nowMs: number

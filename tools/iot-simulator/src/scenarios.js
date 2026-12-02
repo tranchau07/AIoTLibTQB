@@ -13,17 +13,13 @@ export const SCENARIOS = {
   DEMO: 'demo'
 };
 
-/**
- * Returns modifier options for a device based on the chosen scenario and step index.
- */
 export function getScenarioModifiers(scenarioName, device, stepIndex = 1, elapsedSeconds = 0) {
   switch (scenarioName) {
     case SCENARIOS.NORMAL:
       return {};
 
     case SCENARIOS.NOISE_SPIKE: {
-      // Produce sustained loud noise + periodic impulse peaks (> 75 and >= 85 dBA)
-      // so the server's sliding window computes high noiseAvg & triggers NOISE_PEAK alerts
+
       let noiseOverride = 68.5 + (stepIndex % 3) * 1.5;
       if (stepIndex % 6 === 0) {
         noiseOverride = 86.0;
@@ -34,20 +30,20 @@ export function getScenarioModifiers(scenarioName, device, stepIndex = 1, elapse
     }
 
     case SCENARIOS.PM25_HIGH:
-      // Exceeds AlertRuleEngine THRESHOLD_PM25 = 50.0 µg/m³
+
       return {
         pm25Override: 68.0 + (stepIndex % 5) * 3.0
       };
 
     case SCENARIOS.HEAT_HUMID:
-      // Exceeds AlertRuleEngine THRESHOLD_TEMP = 32.0 °C and high humidity
+
       return {
         tempOverride: 35.5 + (stepIndex % 3) * 0.5,
         humidityOverride: 85.0 + (stepIndex % 4) * 1.0
       };
 
     case SCENARIOS.DEMO: {
-      // Continuous simulation with realistic periodic crowd surges (SIM-06)
+
       const wave = Math.sin((stepIndex / 6) * Math.PI);
       const isCollaborativeZone = device?.zoneId === 'ZONE_B' || device?.zoneId === 'ZONE_HALL';
       const surgeActive = stepIndex % 12 >= 8 && isCollaborativeZone;
@@ -66,15 +62,12 @@ export function getScenarioModifiers(scenarioName, device, stepIndex = 1, elapse
   }
 }
 
-/**
- * Generates custom test packets for special scenarios like bad-payload.
- */
 export function generateBadPayloadSample(device, variation = 0) {
   const base = generateDeviceTelemetry(device, 'STUDY_ROOM', Date.now());
 
   switch (variation % 4) {
     case 0:
-      // Out of physical bounds (temp = 250°C, noise = 999 dBA) -> TelemetrySanitizerService should reject
+
       return {
         hardware_id: device.hardwareId,
         timestamp: Date.now(),
@@ -87,7 +80,7 @@ export function generateBadPayloadSample(device, variation = 0) {
       };
 
     case 1:
-      // Missing required sub-objects (empty metrics) -> should be discarded
+
       return {
         hardware_id: device.hardwareId,
         timestamp: Date.now(),
@@ -96,7 +89,7 @@ export function generateBadPayloadSample(device, variation = 0) {
       };
 
     case 2:
-      // NaN or null entries inside telemetry data
+
       return {
         hardware_id: device.hardwareId,
         timestamp: Date.now(),
@@ -108,7 +101,7 @@ export function generateBadPayloadSample(device, variation = 0) {
       };
 
     case 3:
-      // Hardware ID spoofing / mismatch (topic != payload)
+
       return {
         hardware_id: 'SPOOFED_ID_UNKNOWN',
         timestamp: Date.now(),

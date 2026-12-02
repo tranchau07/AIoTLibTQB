@@ -22,11 +22,6 @@ import java.security.Principal;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
-/**
- * STOMP inbound channel security interceptor.
- * - Frame CONNECT: Validates JWT token from native Authorization headers and establishes authenticated Principal.
- * - Frame SUBSCRIBE: Enforces authentication (rejects unauthenticated subscription attempts).
- */
 @Slf4j
 @Component
 @RequiredArgsConstructor

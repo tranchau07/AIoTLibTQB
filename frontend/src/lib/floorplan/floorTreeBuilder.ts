@@ -123,10 +123,6 @@ function resolveHighestSeverity(
   return highest;
 }
 
-/**
- * Xây dựng cây điều hướng động Tầng -> Phòng từ dữ liệu API/cấu hình (không hard-code tầng/phòng).
- * Tự động tổng hợp điểm LCS trung bình, trạng thái xấu nhất và tổng số cảnh báo từ phòng con lên node tầng.
- */
 export function buildBuildingFloorTree(
   rooms: readonly RoomResponse[],
   telemetryMap: Record<string, TelemetryResponse | null | undefined>,
@@ -150,7 +146,7 @@ export function buildBuildingFloorTree(
   const floorBuckets = new Map<number, FloorTreeRoomNode[]>();
 
   for (const room of uniqueRooms.values()) {
-    const floorNum = room.floor === 0 ? 1 : room.floor;
+    const floorNum = room.floor ?? 1;
     const tel = telemetryMap[room.id];
     const roomAlerts = openAlertsByRoom.get(room.id) ?? [];
     const statusLevel = classifyManagerRoomStatus(tel, roomAlerts);

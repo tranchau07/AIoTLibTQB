@@ -11,11 +11,6 @@ import org.springframework.stereotype.Service;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Conflation Throttling 1Hz service for WebSocket STOMP telemetry broadcast.
- * Reads latest room telemetry from LatestTelemetryCache every second and publishes
- * to /topic/rooms/{roomId}/telemetry, capping output to at most 1 message per second per room.
- */
 @Slf4j
 @Service
 @RequiredArgsConstructor

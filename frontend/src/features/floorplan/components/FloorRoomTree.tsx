@@ -14,7 +14,7 @@ import {
   type FloorTreeFloorNode,
   type FloorTreeRoomNode,
 } from '@/lib/floorplan/floorTreeBuilder';
-import { FLOORPLAN_I18N_VI } from '@/messages/vi';
+import { useFloorplanI18n } from '@/i18n';
 import type { RoomResponse } from '@/types/api';
 
 type VisibleTreeEntry =
@@ -46,6 +46,7 @@ export function FloorRoomTree({
   onCollapsedChange,
   className = '',
 }: FloorRoomTreeProps) {
+  const { fp } = useFloorplanI18n();
   const [internalCollapsed, setInternalCollapsed] = useState(defaultCollapsed);
   const isCollapsed =
     controlledCollapsed !== undefined ? controlledCollapsed : internalCollapsed;
@@ -86,7 +87,6 @@ export function FloorRoomTree({
     []
   );
 
-  // Sync reverse direction (Canvas -> Tree): auto-expand parent floor and scroll node into view when room changes
   const prevSelectedRoomIdRef = useRef<string | null>(selectedRoomId);
   useEffect(() => {
     if (!selectedRoomId) {
@@ -116,7 +116,6 @@ export function FloorRoomTree({
     }
   }, [selectedRoomId, treeNodes]);
 
-  // Expand newly selected floor when user switches floor externally after initial mount
   const prevSelectedFloorRef = useRef<number>(selectedFloor);
   useEffect(() => {
     if (prevSelectedFloorRef.current !== selectedFloor) {
@@ -258,33 +257,32 @@ export function FloorRoomTree({
     ]
   );
 
-  // Collapsed Compact Strip (44px)
   if (isCollapsed) {
     return (
       <aside
         data-testid="floor-room-tree-panel"
         data-collapsed="true"
-        aria-label={FLOORPLAN_I18N_VI.tree.title}
+        aria-label={fp.tree.title}
         style={{ width: '44px' }}
-        className={`flex w-[44px] shrink-0 flex-col items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white py-1.5 shadow-xs ${className}`}
+        className={`flex w-11 shrink-0 flex-col items-center gap-1.5 rounded-surface border border-border-base bg-surface py-1.5 ${className}`}
       >
         <button
           type="button"
           data-testid="tree-collapse-toggle"
           onClick={() => setCollapsed(false)}
-          aria-label={FLOORPLAN_I18N_VI.tree.expandPanel}
-          title={FLOORPLAN_I18N_VI.tree.expandPanel}
-          className="flex min-h-[44px] w-full items-center justify-center rounded-lg text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+          aria-label={fp.tree.expandPanel}
+          title={fp.tree.expandPanel}
+          className="flex min-h-[40px] w-full items-center justify-center rounded-control text-ink-muted transition-colors hover:bg-page hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
-          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          <ChevronRight className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
         </button>
 
-        <div className="h-px w-6 bg-slate-200" aria-hidden="true" />
+        <div className="h-px w-7 bg-border-base" aria-hidden="true" />
 
         <div
           className="flex flex-1 flex-col items-center gap-1 overflow-y-auto px-1"
           role="group"
-          aria-label="Tầng và trạng thái nhanh"
+          aria-label={fp.tree.ariaLabel}
         >
           {treeNodes.map((floorNode) => {
             const style = getRoomHealthBadgeStyle(floorNode.worstStatusLevel);
@@ -295,15 +293,26 @@ export function FloorRoomTree({
                 type="button"
                 data-testid={`collapsed-floor-dot-${floorNode.floor}`}
                 onClick={() => onSelectFloor(floorNode.floor)}
-                aria-label={`${floorNode.label} (${style.labelVi}${floorNode.totalOpenAlerts > 0 ? `, ${floorNode.totalOpenAlerts} cảnh báo` : ''})`}
-                title={`${floorNode.label} · ${style.labelVi}${floorNode.totalOpenAlerts > 0 ? ` · !${floorNode.totalOpenAlerts}` : ''}`}
-                className={`relative flex min-h-[38px] w-9 flex-col items-center justify-center rounded-lg border text-[10px] font-bold transition-colors ${
+                aria-label={`${fp.floorOption(floorNode.floor)} (${style.labelVi}${
+                  floorNode.totalOpenAlerts > 0
+                    ? `, ${fp.tree.openAlertCount(floorNode.totalOpenAlerts)}`
+                    : ''
+                })`}
+                title={`${fp.floorOption(floorNode.floor)} · ${style.labelVi}${
+                  floorNode.totalOpenAlerts > 0
+                    ? ` · !${floorNode.totalOpenAlerts}`
+                    : ''
+                }`}
+                className={`relative flex min-h-[40px] w-10 flex-col items-center justify-center rounded-control border text-caption font-medium transition-colors ${
                   isSelected
-                    ? 'border-slate-900 bg-slate-900 text-white'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                    ? 'border-primary bg-primary-soft text-primary'
+                    : 'border-border-base bg-page text-ink hover:bg-surface'
                 }`}
               >
-                <span>T{floorNode.floor}</span>
+                <span>
+                  {fp.floorPrefix[0]}
+                  {floorNode.floor}
+                </span>
                 <span
                   aria-hidden="true"
                   className={`mt-0.5 inline-block h-2 w-2 rounded-full ${style.dotBgClass}`}
@@ -311,9 +320,7 @@ export function FloorRoomTree({
                 {floorNode.totalOpenAlerts > 0 && (
                   <span
                     aria-hidden="true"
-                    className={`mt-0.5 text-[9px] font-bold ${
-                      isSelected ? 'text-rose-300' : 'text-red-700'
-                    }`}
+                    className="mt-0.5 text-caption font-semibold text-status-danger"
                   >
                     !{floorNode.totalOpenAlerts}
                   </span>
@@ -330,32 +337,31 @@ export function FloorRoomTree({
     <aside
       data-testid="floor-room-tree-panel"
       data-collapsed="false"
-      aria-label={FLOORPLAN_I18N_VI.tree.title}
-      className={`flex w-full shrink-0 flex-col rounded-xl border border-slate-200/90 bg-white shadow-xs lg:w-72 ${className}`}
+      aria-label={fp.tree.title}
+      className={`flex w-full shrink-0 flex-col rounded-surface border border-border-base bg-surface lg:w-72 ${className}`}
     >
-      {/* Header + Collapse toggle */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-3 py-2">
-        <span className="text-xs font-semibold text-slate-900">
-          {FLOORPLAN_I18N_VI.tree.title}
+      <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
+        <span className="text-caption font-semibold text-ink">
+          {fp.tree.title}
         </span>
         <button
           type="button"
           data-testid="tree-collapse-toggle"
           onClick={() => setCollapsed(true)}
-          aria-label={FLOORPLAN_I18N_VI.tree.collapsePanel}
-          title={FLOORPLAN_I18N_VI.tree.collapsePanel}
-          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-2xs font-medium text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+          aria-label={fp.tree.collapsePanel}
+          title={fp.tree.collapsePanel}
+          className="inline-flex h-8 items-center gap-1 rounded-control border border-border-base bg-page px-2 text-caption font-medium text-ink-muted transition-colors hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
-          <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Thu gọn cây</span>
+          <ChevronLeft className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>{fp.tree.collapseShort}</span>
         </button>
       </div>
 
-      {/* Search + Alert Filter */}
-      <div className="space-y-1.5 border-b border-slate-100 px-2.5 py-2">
+      <div className="space-y-2 border-b border-border-subtle px-3 py-2">
         <div className="relative">
           <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+            className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
+            strokeWidth={1.5}
             aria-hidden="true"
           />
           <input
@@ -363,9 +369,9 @@ export function FloorRoomTree({
             data-testid="tree-search-input"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={FLOORPLAN_I18N_VI.tree.searchPlaceholder}
-            aria-label={FLOORPLAN_I18N_VI.tree.searchPlaceholder}
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-500 focus:border-sky-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-sky-500"
+            placeholder={fp.tree.searchPlaceholder}
+            aria-label={fp.tree.searchPlaceholder}
+            className="h-9 w-full rounded-control border border-border-base bg-page pl-8 pr-2.5 text-caption text-ink placeholder:text-ink-muted focus:border-primary focus:bg-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
         </div>
 
@@ -375,35 +381,36 @@ export function FloorRoomTree({
             data-testid="tree-only-alerts-btn"
             aria-pressed={onlyAlerts}
             onClick={() => setOnlyAlerts((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-2xs font-medium transition-colors ${
+            className={`inline-flex h-8 items-center gap-1.5 rounded-control border px-2.5 text-caption font-medium transition-colors ${
               onlyAlerts
-                ? 'border-red-700 bg-red-700 text-white'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                ? 'border-status-danger bg-status-danger-bg text-status-danger'
+                : 'border-border-base bg-surface text-ink-muted hover:text-ink'
             }`}
           >
-            <ShieldAlert className="h-3 w-3" aria-hidden="true" />
-            <span>{FLOORPLAN_I18N_VI.tree.onlyAlerts}</span>
+            <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            <span>{fp.tree.onlyAlerts}</span>
           </button>
 
-          <span className="text-[11px] text-slate-600 tabular-nums">
-            {filteredTree.reduce((sum, f) => sum + f.rooms.length, 0)} phòng
+          <span className="text-caption text-ink-muted tabular-nums">
+            {fp.tree.roomsCount(
+              filteredTree.reduce((sum, f) => sum + f.rooms.length, 0)
+            )}
           </span>
         </div>
       </div>
 
-      {/* WAI-ARIA Tree View */}
-      <div className="max-h-[560px] flex-1 overflow-y-auto p-1.5">
+      <div className="max-h-[560px] flex-1 overflow-y-auto p-2">
         {filteredTree.length === 0 ? (
           <p
             data-testid="tree-empty-state"
-            className="px-2 py-4 text-center text-xs text-slate-600"
+            className="px-2 py-4 text-center text-caption text-ink-muted"
           >
-            {FLOORPLAN_I18N_VI.tree.empty}
+            {fp.tree.empty}
           </p>
         ) : (
           <ul
             role="tree"
-            aria-label={FLOORPLAN_I18N_VI.tree.ariaLabel}
+            aria-label={fp.tree.ariaLabel}
             className="space-y-1"
           >
             {filteredTree.map((floorNode) => {
@@ -414,13 +421,16 @@ export function FloorRoomTree({
               const floorStyle = getRoomHealthBadgeStyle(
                 floorNode.worstStatusLevel
               );
-              const floorAriaLabel = `${floorNode.label}, ${floorNode.totalRooms} phòng, ${floorStyle.labelVi}${
+              const floorDisplayLabel = fp.floorOption(floorNode.floor);
+              const floorAriaLabel = `${floorDisplayLabel}, ${fp.tree.roomsCount(
+                floorNode.totalRooms
+              )}, ${styleToLabel(floorStyle.labelVi)}${
                 floorNode.avgComfortScore !== null
-                  ? `, TB ${floorNode.avgComfortScore} điểm`
+                  ? `, ${floorNode.avgComfortScore}${fp.tree.pointsSuffix}`
                   : ''
               }${
                 floorNode.totalOpenAlerts > 0
-                  ? `, ${FLOORPLAN_I18N_VI.tree.openAlertCount(floorNode.totalOpenAlerts)}`
+                  ? `, ${fp.tree.openAlertCount(floorNode.totalOpenAlerts)}`
                   : ''
               }`;
 
@@ -447,12 +457,12 @@ export function FloorRoomTree({
                       setFocusedKey(floorNode.key);
                       onSelectFloor(floorNode.floor);
                     }}
-                    className={`flex cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+                    className={`flex cursor-pointer items-center justify-between gap-1.5 rounded-control px-2 py-1.5 text-caption transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                       isFloorSelected
-                        ? 'bg-slate-900 font-semibold text-white'
+                        ? 'bg-primary-soft font-semibold text-primary'
                         : selectedFloor === floorNode.floor
-                          ? 'bg-slate-100 font-semibold text-slate-900'
-                          : 'font-medium text-slate-800 hover:bg-slate-50'
+                          ? 'bg-page font-semibold text-ink'
+                          : 'font-medium text-ink hover:bg-page'
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-1.5">
@@ -464,30 +474,26 @@ export function FloorRoomTree({
                           setFocusedKey(floorNode.key);
                           toggleFloorExpanded(floorNode.floor);
                         }}
-                        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-black/10"
+                        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-border-subtle"
                       >
                         {isExpanded ? (
-                          <ChevronDown className="h-3.5 w-3.5" />
+                          <ChevronDown className="h-4 w-4" strokeWidth={1.5} />
                         ) : (
-                          <ChevronRight className="h-3.5 w-3.5" />
+                          <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
                         )}
                       </span>
                       <span
                         aria-hidden="true"
-                        className={`text-[11px] font-bold ${
+                        className={`text-caption font-semibold ${
                           isFloorSelected
-                            ? 'text-white'
+                            ? 'text-primary'
                             : floorStyle.textColorClass
                         }`}
                       >
                         {floorStyle.symbol}
                       </span>
-                      <span className="truncate">{floorNode.label}</span>
-                      <span
-                        className={`text-[10px] tabular-nums ${
-                          isFloorSelected ? 'text-slate-200' : 'text-slate-600'
-                        }`}
-                      >
+                      <span className="truncate">{floorDisplayLabel}</span>
+                      <span className="text-caption text-ink-muted tabular-nums">
                         ({floorNode.rooms.length})
                       </span>
                     </div>
@@ -495,17 +501,16 @@ export function FloorRoomTree({
                     <div className="flex shrink-0 items-center gap-1.5">
                       {floorNode.avgComfortScore !== null && (
                         <span
-                          className={`font-mono text-[11px] tabular-nums ${
-                            isFloorSelected
-                              ? 'text-slate-100'
-                              : 'text-slate-700'
+                          className={`font-mono text-caption tabular-nums ${
+                            isFloorSelected ? 'text-primary' : 'text-ink-muted'
                           }`}
                         >
-                          {floorNode.avgComfortScore}đ
+                          {floorNode.avgComfortScore}
+                          {fp.tree.pointsSuffix}
                         </span>
                       )}
                       {floorNode.totalOpenAlerts > 0 && (
-                        <span className="rounded-full bg-red-700 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-white tabular-nums">
+                        <span className="rounded-full bg-status-danger-bg px-1.5 py-0.5 font-mono text-caption font-semibold leading-none text-status-danger tabular-nums">
                           !{floorNode.totalOpenAlerts}
                         </span>
                       )}
@@ -515,7 +520,7 @@ export function FloorRoomTree({
                   {isExpanded && floorNode.rooms.length > 0 && (
                     <ul
                       role="group"
-                      aria-label={`Phòng thuộc ${floorNode.label}`}
+                      aria-label={floorDisplayLabel}
                       className="mt-0.5 space-y-0.5 pl-4"
                     >
                       {floorNode.rooms.map((roomNode) => {
@@ -525,11 +530,11 @@ export function FloorRoomTree({
                         );
                         const roomAriaLabel = `${roomNode.code} ${roomNode.name}, ${roomStyle.labelVi}${
                           roomNode.comfortScore !== null
-                            ? `, ${roomNode.comfortScore} điểm`
+                            ? `, ${roomNode.comfortScore}${fp.tree.pointsSuffix}`
                             : ''
                         }${
                           roomNode.openAlertsCount > 0
-                            ? `, ${FLOORPLAN_I18N_VI.tree.openAlertCount(roomNode.openAlertsCount)}`
+                            ? `, ${fp.tree.openAlertCount(roomNode.openAlertsCount)}`
                             : ''
                         }`;
 
@@ -558,32 +563,32 @@ export function FloorRoomTree({
                                 setFocusedKey(roomNode.key);
                                 onSelectRoom(roomNode.room);
                               }}
-                              className={`flex cursor-pointer items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+                              className={`flex cursor-pointer items-center justify-between gap-1.5 rounded-control px-2 py-1.5 text-caption transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                                 isRoomSelected
-                                  ? 'bg-sky-700 font-semibold text-white'
-                                  : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                                  ? 'bg-primary-soft font-semibold text-primary'
+                                  : 'text-ink hover:bg-page'
                               }`}
                             >
                               <div className="flex min-w-0 items-center gap-1.5">
                                 <span
                                   aria-hidden="true"
-                                  className={`shrink-0 text-[10px] font-bold ${
+                                  className={`shrink-0 text-caption font-semibold ${
                                     isRoomSelected
-                                      ? 'text-white'
+                                      ? 'text-primary'
                                       : roomStyle.textColorClass
                                   }`}
                                 >
                                   {roomNode.symbol}
                                 </span>
                                 <span className="truncate">
-                                  <span className="font-mono font-semibold">
+                                  <span className="font-mono font-medium">
                                     {roomNode.shortCode}
                                   </span>{' '}
                                   <span
                                     className={
                                       isRoomSelected
-                                        ? 'text-sky-100'
-                                        : 'text-slate-600'
+                                        ? 'text-primary'
+                                        : 'text-ink-muted'
                                     }
                                   >
                                     {roomNode.name}
@@ -594,17 +599,18 @@ export function FloorRoomTree({
                               <div className="flex shrink-0 items-center gap-1">
                                 {roomNode.comfortScore !== null && (
                                   <span
-                                    className={`font-mono text-[10px] tabular-nums ${
+                                    className={`font-mono text-caption tabular-nums ${
                                       isRoomSelected
-                                        ? 'text-white'
-                                        : 'text-slate-700'
+                                        ? 'text-primary'
+                                        : 'text-ink-muted'
                                     }`}
                                   >
-                                    {roomNode.comfortScore}đ
+                                    {roomNode.comfortScore}
+                                    {fp.tree.pointsSuffix}
                                   </span>
                                 )}
                                 {roomNode.openAlertsCount > 0 && (
-                                  <span className="rounded-full bg-red-700 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-white tabular-nums">
+                                  <span className="rounded-full bg-status-danger-bg px-1.5 py-0.5 font-mono text-caption font-semibold leading-none text-status-danger tabular-nums">
                                     !{roomNode.openAlertsCount}
                                   </span>
                                 )}
@@ -623,4 +629,8 @@ export function FloorRoomTree({
       </div>
     </aside>
   );
+}
+
+function styleToLabel(label: string): string {
+  return label;
 }

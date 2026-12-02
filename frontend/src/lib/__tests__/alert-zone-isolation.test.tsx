@@ -175,7 +175,6 @@ describe('P0-1 Zone Isolation: isAlertInUserZones()', () => {
       )
     ).toBe(true);
 
-    // Even if deviceId/roomId appear in fallback sets, explicit ZONE_B must be rejected
     expect(
       isAlertInUserZones(
         makeAlert({ zoneId: 'ZONE_B', deviceId: 'dev-a', roomId: 'room-a' }),
@@ -191,7 +190,6 @@ describe('P0-1 Zone Isolation: isAlertInUserZones()', () => {
     const rooms = new Set(['room-a']);
     const devices = new Set(['dev-a']);
 
-    // Matches via deviceId (including DEVICE_OFFLINE with roomId: null)
     expect(
       isAlertInUserZones(
         makeAlert({
@@ -207,7 +205,6 @@ describe('P0-1 Zone Isolation: isAlertInUserZones()', () => {
       )
     ).toBe(true);
 
-    // Matches via roomId when deviceId differs
     expect(
       isAlertInUserZones(
         makeAlert({
@@ -222,7 +219,6 @@ describe('P0-1 Zone Isolation: isAlertInUserZones()', () => {
       )
     ).toBe(true);
 
-    // Blank whitespace zoneId triggers fallback; unknown device & room fail closed
     expect(
       isAlertInUserZones(
         makeAlert({
@@ -237,7 +233,6 @@ describe('P0-1 Zone Isolation: isAlertInUserZones()', () => {
       )
     ).toBe(false);
 
-    // Missing fallback sets fail closed
     expect(
       isAlertInUserZones(
         makeAlert({ zoneId: '' }),
@@ -305,7 +300,6 @@ describe('P0-1 Zone Isolation: useGlobalAlertStream() (Test 5)', () => {
     expect(onAlertSpy).toHaveBeenCalledTimes(1);
     expect(capturedListener).not.toBeNull();
 
-    // 1. Incoming ZONE_B alert must be completely dropped
     const zoneBAlert = makeAlert({
       id: 'alert-zone-b',
       deviceId: 'dev-b',
@@ -326,7 +320,6 @@ describe('P0-1 Zone Isolation: useGlobalAlertStream() (Test 5)', () => {
     expect(invalidateSpy).not.toHaveBeenCalled();
     expect(onNewAlert).not.toHaveBeenCalled();
 
-    // 2. Incoming ZONE_A alert updates cache, invalidates unread-count, and fires onNewAlert
     const zoneAAlert = makeAlert({
       id: 'alert-zone-a',
       deviceId: 'dev-a',
@@ -383,7 +376,6 @@ describe('P0-1 Zone Isolation: useGlobalAlertStream() (Test 5)', () => {
     expect(onAlertSpy).toHaveBeenCalledTimes(1);
     expect(unsubscribeSpy).not.toHaveBeenCalled();
 
-    // Before device list loads, legacy zoneId-less alert is blocked
     act(() => {
       capturedListener?.(
         makeAlert({ id: 'legacy-1', zoneId: null, deviceId: 'dev-a', roomId: 'room-a' })
@@ -391,7 +383,6 @@ describe('P0-1 Zone Isolation: useGlobalAlertStream() (Test 5)', () => {
     });
     expect(initialCallback).not.toHaveBeenCalled();
 
-    // Async device scope arrives -> updates refs without resubscribing STOMP
     const resolvedScope: AlertZoneScope = {
       isAdmin: false,
       assignedZones: ['ZONE_A'],
@@ -585,11 +576,9 @@ describe('P0-1 Zone Isolation: AppShell Toast & Audio Chime Smoke Tests', () => 
       expect(devicesListSpy).toHaveBeenCalledWith({ page: 0, size: 100 });
     });
 
-    // Unlock Web Audio inside ToastProvider
     fireEvent.pointerDown(window);
     expect(capturedListener).not.toBeNull();
 
-    // 1. Emit ZONE_B CRITICAL FIRING alert -> must NOT render toast or play chime
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -611,7 +600,6 @@ describe('P0-1 Zone Isolation: AppShell Toast & Audio Chime Smoke Tests', () => 
     expect(audioConstructedSpy).not.toHaveBeenCalled();
     expect(oscStartSpy).not.toHaveBeenCalled();
 
-    // 2. Emit legacy zoneId: null alert for ZONE_B device -> also blocked
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -629,7 +617,6 @@ describe('P0-1 Zone Isolation: AppShell Toast & Audio Chime Smoke Tests', () => 
     expect(screen.queryByText('Cảnh báo legacy Zone B')).not.toBeInTheDocument();
     expect(audioConstructedSpy).not.toHaveBeenCalled();
 
-    // 3. Emit ZONE_A CRITICAL FIRING alert -> no bottom toast; routed to Bell popover
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -646,7 +633,6 @@ describe('P0-1 Zone Isolation: AppShell Toast & Audio Chime Smoke Tests', () => 
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
-    // 4. Emit legacy zoneId: null alert for ZONE_A device -> allowed via scoped device fallback
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -768,7 +754,6 @@ describe('P0-1 Zone Isolation: AppShell Toast & Audio Chime Smoke Tests', () => 
 
     expect(screen.getByText('Custom Role Content')).toBeInTheDocument();
 
-    // Before myInfo loads, even ZONE_A alerts fail closed
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -783,7 +768,6 @@ describe('P0-1 Zone Isolation: AppShell Toast & Audio Chime Smoke Tests', () => 
       screen.queryByText('Cảnh báo trước khi tải myInfo')
     ).not.toBeInTheDocument();
 
-    // Resolve myInfo with assignedZones: ['ZONE_A'] and wait for React Query + effects to flush
     resolveMyInfo(
       makeUser({
         username: 'custom_alert_user',
@@ -1060,7 +1044,6 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
     });
     expect(devicesListSpy).not.toHaveBeenCalled();
 
-    // Unmount before clearSession to also cover worst-case residual QueryClient cache within staleTime=10000
     firstRender.unmount();
     useAuthStore.getState().clearSession();
     useAuthStore.getState().setTokens(libAJwt, 'ref-lib-a', false);
@@ -1077,11 +1060,9 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
 
     fireEvent.pointerDown(window);
 
-    // Must never display stale admin_user or stale unread count 99
     expect(screen.queryByText('admin_user')).not.toBeInTheDocument();
     expect(screen.queryByText('99')).not.toBeInTheDocument();
 
-    // Emit ZONE_B alert immediately before/during refetch -> must fail closed
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -1107,7 +1088,6 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
     expect(getMyInfoSpy).toHaveBeenCalledTimes(2);
     expect(devicesListSpy).toHaveBeenCalledTimes(1);
 
-    // After librarian_a loads, ZONE_B must remain blocked and ZONE_A must deliver
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -1202,7 +1182,6 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
       expect(screen.getByText('Phân vùng: ZONE_B')).toBeInTheDocument();
     });
 
-    // Unmount before clearSession to preserve stale librarian_b in sharedQc during refetch
     firstRender.unmount();
     useAuthStore.getState().clearSession();
     await act(async () => {
@@ -1225,7 +1204,6 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
     expect(screen.queryByText('librarian_b')).not.toBeInTheDocument();
     expect(screen.queryByText('Phân vùng: ZONE_B')).not.toBeInTheDocument();
 
-    // While librarian_a's getMyInfo is pending, BOTH ZONE_B and ZONE_A fail closed
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -1259,7 +1237,6 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
     ).not.toBeInTheDocument();
     expect(audioConstructedSpy).not.toHaveBeenCalled();
 
-    // Resolve librarian_a -> only ZONE_A allowed, single refetch preserved
     resolveLibA(libAUser);
     await waitFor(() => {
       expect(screen.getByText('librarian_a')).toBeInTheDocument();
@@ -1358,7 +1335,6 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
     });
     fireEvent.pointerDown(window);
 
-    // Switch account in-place (simulating BroadcastChannel TOKENS_UPDATED without unmount)
     act(() => {
       useAuthStore.getState().setTokens(libAJwt, 'ref-lib-a', false);
     });
@@ -1367,7 +1343,6 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
     expect(screen.queryByText('admin_user')).not.toBeInTheDocument();
     expect(getMyInfoSpy).toHaveBeenCalledTimes(2);
 
-    // Immediately after in-place switch while getMyInfo is pending, ZONE_B must be blocked
     act(() => {
       capturedListener?.(
         makeAlert({
@@ -1386,7 +1361,6 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
     ).not.toBeInTheDocument();
     expect(audioConstructedSpy).not.toHaveBeenCalled();
 
-    // After librarian_a resolves, ZONE_B remains blocked and ZONE_A delivers
     resolveLibA(libAUser);
     await waitFor(() => {
       expect(screen.getByText('librarian_a')).toBeInTheDocument();
@@ -1435,7 +1409,6 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
     const sharedQc = createSharedProvidersQueryClient();
     const libAJwt1 = makeJwt('librarian_a', 'ROLE_LIBRARIAN VIEW_ALERTS');
 
-    // Distinct token string (e.g. rotated iat/jti claim) with identical sub
     const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString(
       'base64url'
     );
@@ -1487,7 +1460,6 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
 
     fireEvent.pointerDown(window);
 
-    // Rotate JWT for the SAME subject -> must NOT clear store.user or wipe myInfo/devices
     act(() => {
       useAuthStore.getState().setTokens(rotatedJwt, 'ref-2', false);
     });
@@ -1579,7 +1551,6 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
 
     fireEvent.pointerDown(window);
 
-    // Switch in-place to a different opaque non-JWT token
     act(() => {
       useAuthStore.setState({
         accessToken: 'opaque-lib-token',
@@ -1687,7 +1658,6 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
       expect(screen.getByText('admin_user')).toBeInTheDocument();
     });
 
-    // Standard SPA logout: clearSession() then unmount (e.g. router.replace('/login'))
     act(() => {
       useAuthStore.getState().clearSession();
     });
@@ -1698,7 +1668,6 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
     expect(sharedQc.getQueryData(['alerts', 'unread-count'])).toBeUndefined();
     expect(sharedQc.getQueryData(['devices', 'list', { page: 0, size: 100 }])).toBeUndefined();
 
-    // Subsequent login as LIBRARIAN(ZONE_A) starts clean and blocks ZONE_B
     useAuthStore.getState().setTokens(libAJwt, 'ref-lib-a', false);
     render(
       <QueryClientProvider client={sharedQc}>
@@ -1729,4 +1698,3 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
     expect(audioConstructedSpy).not.toHaveBeenCalled();
   });
 });
-

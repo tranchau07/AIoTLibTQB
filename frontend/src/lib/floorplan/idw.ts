@@ -5,10 +5,6 @@ export interface IdwSamplePoint {
   online?: boolean;
 }
 
-/**
- * Pure Inverse Distance Weighting (IDW) interpolation (FE-VIZ-04, FE-VIZ-05).
- * Uses only ONLINE devices with finite numeric values.
- */
 export function computeIdwValue(
   targetX: number,
   targetY: number,

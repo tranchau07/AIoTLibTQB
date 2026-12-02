@@ -271,33 +271,45 @@ describe('Hạng mục 5 (P1-1): AlertsCenterPage hiển thị đúng đơn vị
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Đo: 34.2 °C')).toBeInTheDocument();
+      expect(screen.getByText('34,2 / 32 °C')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Ngưỡng: 32.0 °C')).toBeInTheDocument();
-    expect(screen.getByText('Đo: 68.5 %RH')).toBeInTheDocument();
-    expect(screen.getByText('Ngưỡng: 60.0 %RH')).toBeInTheDocument();
-    expect(screen.getByText('Đo: 62.0 µg/m³')).toBeInTheDocument();
-    expect(screen.getByText('Ngưỡng: 50.0 µg/m³')).toBeInTheDocument();
-    expect(screen.getByText('Đo: 71.4 dBA')).toBeInTheDocument();
-    expect(screen.getByText('Ngưỡng: 65.0 dBA')).toBeInTheDocument();
+    expect(screen.getByText('68,5 / 60 %RH')).toBeInTheDocument();
+    expect(screen.getByText('62,0 / 50 µg/m³')).toBeInTheDocument();
+    expect(screen.getByText('71,4 / 65 dBA')).toBeInTheDocument();
 
-    // DEVICE_OFFLINE renders 'Mất kết nối' / 'Ngưỡng: --' instead of '0 giây'
     expect(screen.queryByText(/giây/)).not.toBeInTheDocument();
     expect(screen.getAllByText('Mất kết nối').length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText('Ngưỡng: --')).toBeInTheDocument();
 
-    // Verify heatmap links contain exact layers
-    const heatmapLinks = screen.getAllByRole('link', { name: 'Bản đồ nhiệt' });
-    expect(heatmapLinks.map((el) => el.getAttribute('href'))).toEqual([
-      '/floorplan?floor=3&roomId=room-1&deviceId=dev-1&hardwareId=ESP32-301&layer=temperature&alertId=a-temp',
-      '/floorplan?floor=2&roomId=room-2&deviceId=dev-2&hardwareId=ESP32-201&layer=humidity&alertId=a-hum',
-      '/floorplan?floor=3&roomId=room-1&deviceId=dev-1&hardwareId=ESP32-301&layer=pm2_5&alertId=a-pm25',
-      '/floorplan?floor=3&roomId=room-1&deviceId=dev-1&hardwareId=ESP32-301&layer=noiseAvg&alertId=a-noise',
-      '/floorplan?floor=2&roomId=room-2&deviceId=dev-2&hardwareId=ESP32-201&layer=wifiRssi&alertId=a-offline',
-    ]);
+    const expectedHrefs = [
+      {
+        id: 'a-temp',
+        href: '/floorplan?floor=3&roomId=room-1&deviceId=dev-1&hardwareId=ESP32-301&layer=temperature&alertId=a-temp',
+      },
+      {
+        id: 'a-hum',
+        href: '/floorplan?floor=2&roomId=room-2&deviceId=dev-2&hardwareId=ESP32-201&layer=humidity&alertId=a-hum',
+      },
+      {
+        id: 'a-pm25',
+        href: '/floorplan?floor=3&roomId=room-1&deviceId=dev-1&hardwareId=ESP32-301&layer=pm2_5&alertId=a-pm25',
+      },
+      {
+        id: 'a-noise',
+        href: '/floorplan?floor=3&roomId=room-1&deviceId=dev-1&hardwareId=ESP32-301&layer=noiseAvg&alertId=a-noise',
+      },
+      {
+        id: 'a-offline',
+        href: '/floorplan?floor=2&roomId=room-2&deviceId=dev-2&hardwareId=ESP32-201&layer=wifiRssi&alertId=a-offline',
+      },
+    ];
+    for (const item of expectedHrefs) {
+      fireEvent.click(screen.getByTestId(`alerts-menu-${item.id}`));
+      const link = await screen.findByRole('menuitem', { name: 'Xem trên bản đồ' });
+      expect(link).toHaveAttribute('href', item.href);
+      fireEvent.click(screen.getByTestId(`alerts-menu-${item.id}`));
+    }
 
-    // Click Tap 1 ('Nhận xử lý') on the TEMPERATURE alert -> claims in-place without forcing router.push
     const claimButtons = screen.getAllByRole('button', { name: 'Nhận xử lý' });
     fireEvent.click(claimButtons[0]);
 

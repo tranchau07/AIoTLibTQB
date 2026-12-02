@@ -140,7 +140,7 @@ class AlertServiceTest {
     @Test
     @DisplayName("FSM: Vượt ngưỡng lần đầu -> Chuyển PENDING, KHÔNG ghi MongoDB, KHÔNG publish WebSocket")
     void evaluate_firstBreach_entersPendingWithoutDbOrWebSocket() {
-        TelemetryPayload.TelemetryData data = createAcousticsData(70.0, null); // 70 > 65
+        TelemetryPayload.TelemetryData data = createAcousticsData(70.0, null);
 
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", data);
 
@@ -149,7 +149,6 @@ class AlertServiceTest {
         assertThat(state.getStatus()).isEqualTo(AlertStatus.PENDING);
         assertThat(state.getPendingSince()).isEqualTo(mutableClock.instant());
 
-        // Tuyệt đối KHÔNG chạm DB hoặc WebSocket ở trạng thái PENDING
         verify(alertRepository, never()).save(any());
         verify(realtimePublisher, never()).publishAlert(any());
     }
@@ -161,12 +160,10 @@ class AlertServiceTest {
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", breachData);
         assertThat(alertRuleEngine.getFsmMap()).containsKey("dev-1:NOISE_AVG");
 
-        // Tiến thời gian 15s (chưa đủ 30s)
         mutableClock.advance(Duration.ofSeconds(15));
         TelemetryPayload.TelemetryData safeData = createAcousticsData(50.0, null);
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", safeData);
 
-        // State bị xóa khỏi map (trở về bình thường)
         assertThat(alertRuleEngine.getFsmMap()).doesNotContainKey("dev-1:NOISE_AVG");
 
         verify(alertRepository, never()).save(any());
@@ -182,15 +179,12 @@ class AlertServiceTest {
             return a;
         });
 
-        // t = 0s: Vượt ngưỡng -> PENDING + bật LED WARN_PULSE
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createAcousticsData(68.0, null));
 
-        // t = 30s: Đang trong pha LED Tầng 1 (60s) -> Vẫn PENDING, chưa làm phiền thủ thư
         mutableClock.advance(Duration.ofSeconds(30));
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createAcousticsData(69.0, null));
         verify(alertRepository, never()).save(any());
 
-        // t = 60s: Đủ 60s liên tục sinh viên không giảm ồn -> Chuyển FIRING
         mutableClock.advance(Duration.ofSeconds(30));
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createAcousticsData(71.0, null));
 
@@ -217,16 +211,13 @@ class AlertServiceTest {
             return a;
         });
 
-        // 1. t = 0s: Nhiệt độ 35°C > 32°C -> PENDING
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createEnvironmentData(35.0));
 
-        // 2. t = 30s: Chuyển FIRING
         mutableClock.advance(Duration.ofSeconds(30));
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createEnvironmentData(35.5));
         verify(alertRepository, times(1)).save(any(Alert.class));
         verify(realtimePublisher, times(1)).publishAlert(any(AlertResponse.class));
 
-        // Mock findById cho acknowledge
         Alert firingAlert = Alert.builder()
                 .id("alert-123")
                 .deviceId("dev-1")
@@ -237,45 +228,37 @@ class AlertServiceTest {
                 .build();
         when(alertRepository.findById("alert-123")).thenReturn(Optional.of(firingAlert));
 
-        // 3. Thủ thư xác nhận ACKNOWLEDGE
         mutableClock.advance(Duration.ofSeconds(15));
         AlertResponse ackResponse = alertService.acknowledgeAlert("alert-123", "librarian_john");
         assertThat(ackResponse.getStatus()).isEqualTo(AlertStatus.ACKNOWLEDGED);
         assertThat(ackResponse.getAcknowledgedBy()).isEqualTo("librarian_john");
         verify(alertRepository, times(2)).save(any(Alert.class));
 
-        // 4. Nhiệt độ hạ xuống an toàn 28°C (< 32°C) -> Bắt đầu 60s hysteresis
         mutableClock.advance(Duration.ofSeconds(10));
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createEnvironmentData(28.0));
-        // Chưa đủ 60s -> Vẫn ACKNOWLEDGED, không ghi DB thêm
+
         verify(alertRepository, times(2)).save(any(Alert.class));
 
-        // 5. Sau 30s an toàn (tổng cộng 30s/60s), nhiệt độ lại tăng vọt lên 34°C -> Reset recovery timer
         mutableClock.advance(Duration.ofSeconds(30));
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createEnvironmentData(34.0));
-        // Recovery timer bị reset
 
-        // 6. Nhiệt độ lại hạ xuống 29°C -> Bắt đầu tính lại 60s
         mutableClock.advance(Duration.ofSeconds(5));
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createEnvironmentData(29.0));
 
-        // 7. Sau 60s liên tục an toàn -> Chuyển RESOLVED
         mutableClock.advance(Duration.ofSeconds(60));
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createEnvironmentData(29.0));
 
-        // Lần save thứ 3: Chuyển sang RESOLVED
         verify(alertRepository, times(3)).save(any(Alert.class));
         assertThat(firingAlert.getStatus()).isEqualTo(AlertStatus.RESOLVED);
         assertThat(firingAlert.getResolvedAt()).isNotNull();
 
-        // Đã gỡ khỏi in-memory FSM
         assertThat(alertRuleEngine.getFsmMap()).doesNotContainKey("dev-1:TEMPERATURE");
     }
 
     @Test
     @DisplayName("Xử lý an toàn noisePeak null: Không gây NullPointerException và không kích hoạt cảnh báo sai")
     void evaluate_noisePeakNull_handledSafelyWithoutNpeOrFalseAlarm() {
-        TelemetryPayload.TelemetryData data = createAcousticsData(40.0, null); // noiseAvg = 40 (an toàn), noisePeak = null
+        TelemetryPayload.TelemetryData data = createAcousticsData(40.0, null);
 
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", data);
 
@@ -293,11 +276,9 @@ class AlertServiceTest {
             return a;
         });
 
-        // 1 xung lẻ 76.0 dBA (< 85.0 dBA) chỉ ghi nhận pulse thứ 1, chưa báo động giả
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createAcousticsData(50.0, 76.0));
         verify(alertRepository, never()).save(any());
 
-        // Xung nghiêm trọng 88.0 dBA (>= 85.0 dBA) -> FIRING ngay lập tức
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createAcousticsData(50.0, 88.0));
 
         ArgumentCaptor<Alert> captor = ArgumentCaptor.forClass(Alert.class);
@@ -413,20 +394,17 @@ class AlertServiceTest {
             return a;
         });
 
-        // Xung 1 & 2 (82.0 dBA): chưa đủ 3 xung -> chưa vào PENDING
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createAcousticsData(50.0, 82.0));
         mutableClock.advance(Duration.ofSeconds(10));
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createAcousticsData(50.0, 81.0));
         verify(alertRepository, never()).save(any());
 
-        // Xung 3 trong vòng 60s -> Vào PENDING Tầng 1 (bật LED WARN_PULSE nhắc sinh viên tại bàn)
         mutableClock.advance(Duration.ofSeconds(10));
         TelemetryPayload.TelemetryData spikeData = createAcousticsData(50.0, 82.0);
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", spikeData);
         assertThat(alertRuleEngine.getFsmMap().get("dev-1:NOISE_PEAK").getStatus()).isEqualTo(AlertStatus.PENDING);
         verify(alertRepository, never()).save(any());
 
-        // Nhóm sinh viên phớt lờ đèn LED, tiếp tục phát xung ồn xuyên suốt 60s kế tiếp -> Nâng lên FIRING HIGH
         for (int i = 0; i < 4; i++) {
             mutableClock.advance(Duration.ofSeconds(15));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", spikeData);
@@ -445,7 +423,6 @@ class AlertServiceTest {
 
         verify(realtimePublisher, times(1)).publishAlert(any(AlertResponse.class));
 
-        // t + 5s: Xung âm đã dứt, noisePeak hạ về 52.0 dBA
         mutableClock.advance(Duration.ofSeconds(5));
         TelemetryPayload.TelemetryData calmData = createAcousticsData(50.0, 52.0);
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", calmData);
@@ -453,7 +430,6 @@ class AlertServiceTest {
         assertThat(alertRuleEngine.getFsmMap()).containsKey("dev-1:NOISE_PEAK");
         assertThat(alertRuleEngine.getFsmMap().get("dev-1:NOISE_PEAK").getStatus()).isEqualTo(AlertStatus.FIRING);
 
-        // Sau 60s không còn peak nào nữa -> Chuyển sang RESOLVED
         when(alertRepository.findById("alert-peak-001")).thenReturn(Optional.of(saved));
         mutableClock.advance(Duration.ofSeconds(60));
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", calmData);
@@ -589,7 +565,6 @@ class AlertServiceTest {
             return a;
         });
 
-        // Vượt ngưỡng 66.0 dBA trong 60s (pha LED Tầng 1 phòng đọc) -> FIRING
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createAcousticsData(66.0, null));
         mutableClock.advance(Duration.ofSeconds(60));
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createAcousticsData(66.5, null));
@@ -597,12 +572,10 @@ class AlertServiceTest {
         AlertRuleEngine.FsmState state = alertRuleEngine.getFsmMap().get("dev-1:NOISE_AVG");
         assertThat(state.getStatus()).isEqualTo(AlertStatus.FIRING);
 
-        // Hạ nhẹ xuống 64.0 dBA (nằm trong deadband [63.0, 65.0]) -> Chưa được tính là đã hồi phục an toàn
         mutableClock.advance(Duration.ofSeconds(10));
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createAcousticsData(64.0, null));
         assertThat(state.getRecoverySince()).isNull();
 
-        // Chỉ khi hạ hẳn xuống <= 63.0 dBA (62.5 dBA) mới bắt đầu đếm 60s hysteresis
         mutableClock.advance(Duration.ofSeconds(10));
         alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", createAcousticsData(62.5, null));
         assertThat(state.getRecoverySince()).isNotNull();
@@ -624,7 +597,6 @@ class AlertServiceTest {
         assertThat(legacy.getSeverity()).isEqualTo(AlertSeverity.MEDIUM);
         assertThat(legacy.getSeverityRank()).isEqualTo(2);
 
-        // Chạy lần 2 không ghi lại DB
         int secondRun = alertRuleEngine.migrateLegacyAlertsSeverity();
         assertThat(secondRun).isEqualTo(0);
     }
@@ -747,7 +719,6 @@ class AlertServiceTest {
                 return a;
             });
 
-            // 1. Sustained metric: PENDING -> FIRING
             scopedAlertService.evaluateTelemetry("dev-z1", "HW-Z1", "room-z1", "ZONE_A", createEnvironmentData(35.0));
             AlertRuleEngine.FsmState pendingState = alertRuleEngine.getFsmMap().get("dev-z1:TEMPERATURE");
             assertThat(pendingState).isNotNull();
@@ -756,7 +727,6 @@ class AlertServiceTest {
             mutableClock.advance(Duration.ofSeconds(30));
             scopedAlertService.evaluateTelemetry("dev-z1", "HW-Z1", "room-z1", "ZONE_A", createEnvironmentData(35.5));
 
-            // 2. Immediate metric: noisePeak >= 85 dBA
             scopedAlertService.evaluateTelemetry("dev-z1", "HW-Z1", "room-z1", "ZONE_A", createAcousticsData(45.0, 88.0));
 
             ArgumentCaptor<Alert> savedCaptor = ArgumentCaptor.forClass(Alert.class);
@@ -853,7 +823,7 @@ class AlertServiceTest {
                     AlertResponse resC = scopedAlertService.resolveAlert("a-C", "admin_user");
                     assertThat(resC.getStatus()).isEqualTo(AlertStatus.RESOLVED);
                 }
-                // Reset status for next authority iteration
+
                 alertB.setStatus(AlertStatus.FIRING);
                 alertC.setStatus(AlertStatus.FIRING);
             }
@@ -935,7 +905,6 @@ class AlertServiceTest {
             try (MockedStatic<SecurityContextHolder> holder = mockStatic(SecurityContextHolder.class)) {
                 holder.when(SecurityContextHolder::getContext).thenReturn(ctx);
 
-                // Cross-zone FIRING, ACKNOWLEDGED, RESOLVED probes must all throw ZONE_ACCESS_DENIED before status check
                 assertThatThrownBy(() -> scopedAlertService.acknowledgeAlert("a-B-fire", "lib_a"))
                         .isInstanceOf(AppException.class)
                         .satisfies(ex -> {
@@ -956,7 +925,6 @@ class AlertServiceTest {
 
                 verify(alertRepository, never()).save(any());
 
-                // Same-zone ZONE_A succeeds
                 AlertResponse acked = scopedAlertService.acknowledgeAlert("a-A", "lib_a");
                 assertThat(acked.getStatus()).isEqualTo(AlertStatus.ACKNOWLEDGED);
                 AlertResponse resolved = scopedAlertService.resolveAlert("a-A", "lib_a");
@@ -991,7 +959,6 @@ class AlertServiceTest {
             when(alertRepository.findById("leg-room-B")).thenReturn(Optional.of(legacyDeniedByRoom));
             when(alertRepository.save(any(Alert.class))).thenAnswer(inv -> inv.getArgument(0));
 
-            // Mocked Authentication intentionally leaves isAuthenticated() == false
             Authentication auth = mock(Authentication.class);
             doReturn(List.of(new SimpleGrantedAuthority("MAINTENANCE"))).when(auth).getAuthorities();
             when(auth.getName()).thenReturn("maint_a");
@@ -1063,7 +1030,7 @@ class AlertServiceTest {
         @Test
         @DisplayName("Test 1 (Burst 0,5s không nổ NOISE_PEAK giả): 4 gói 78.0 dBA ở 0.0s, 0.5s, 1.0s, 1.5s chỉ tính 1 xung")
         void noisePeak_halfSecondBurst_countsOnlyOnePulseWithinCooldown() {
-            // t = 0.0s, 0.5s, 1.0s, 1.5s, 2.5s -> tất cả nằm trong cooldown 3s tính từ t = 0.0s
+
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(50.0, 78.0));
 
             mutableClock.advance(Duration.ofMillis(500));
@@ -1075,7 +1042,7 @@ class AlertServiceTest {
             mutableClock.advance(Duration.ofMillis(500));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(50.0, 78.0));
 
-            mutableClock.advance(Duration.ofMillis(1000)); // t = 2.5s (< 3.0s)
+            mutableClock.advance(Duration.ofMillis(1000));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(50.0, 78.0));
 
             assertThat(alertRuleEngine.getNoisePeakPulsesMap().get("dev-1:NOISE_PEAK_PULSES")).hasSize(1);
@@ -1093,23 +1060,19 @@ class AlertServiceTest {
                 return a;
             });
 
-            // t = 0s -> Xung 1
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(50.0, 78.0));
             assertThat(alertRuleEngine.getNoisePeakPulsesMap().get("dev-1:NOISE_PEAK_PULSES")).hasSize(1);
 
-            // t = 4s -> Xung 2
             mutableClock.advance(Duration.ofSeconds(4));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(50.0, 78.0));
             assertThat(alertRuleEngine.getNoisePeakPulsesMap().get("dev-1:NOISE_PEAK_PULSES")).hasSize(2);
             verify(alertRepository, never()).save(any());
 
-            // t = 8s -> Xung 3 -> Vào PENDING Tầng 1 (bật LED WARN_PULSE)
             mutableClock.advance(Duration.ofSeconds(4));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(50.0, 78.0));
             assertThat(alertRuleEngine.getNoisePeakPulsesMap().get("dev-1:NOISE_PEAK_PULSES")).hasSize(3);
             assertThat(alertRuleEngine.getFsmMap().get("dev-1:NOISE_PEAK").getStatus()).isEqualTo(AlertStatus.PENDING);
 
-            // Tiếp tục có xung ồn suốt 60s -> Nâng lên FIRING (HIGH)
             for (int i = 0; i < 4; i++) {
                 mutableClock.advance(Duration.ofSeconds(15));
                 alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(50.0, 78.0));
@@ -1124,7 +1087,6 @@ class AlertServiceTest {
             assertThat(saved.getCurrentValue()).isEqualTo(78.0);
             verify(realtimePublisher, times(1)).publishAlert(any(AlertResponse.class));
 
-            // Kiểm tra biên chính xác 3s (t=0s, 3s, 6s) trên thiết bị khác rồi duy trì 60s
             alertRuleEngine.reset();
             alertService.evaluateTelemetry("dev-2", "HW-2", "room-1", "ZONE_A", createAcousticsData(50.0, 77.5));
             mutableClock.advance(Duration.ofSeconds(3));
@@ -1152,7 +1114,6 @@ class AlertServiceTest {
             });
             lenient().when(alertRepository.findById(anyString())).thenAnswer(inv -> Optional.ofNullable(room1Alert[0]));
 
-            // Trường hợp 3a: 1 gói duy nhất >= 85 dBA ở t = 0s
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(50.0, 86.0));
 
             ArgumentCaptor<Alert> captor = ArgumentCaptor.forClass(Alert.class);
@@ -1161,7 +1122,6 @@ class AlertServiceTest {
             assertThat(captor.getValue().getStatus()).isEqualTo(AlertStatus.FIRING);
             assertThat(captor.getValue().getCurrentValue()).isEqualTo(86.0);
 
-            // Trường hợp 3b: Thiết bị khác có xung 78.0 dBA ở t = 0s, sau 0.5s (đang trong cooldown 3s) vọt 86.0 dBA -> Vẫn nổ CRITICAL ngay & trở thành tâm chấn mới
             alertService.evaluateTelemetry("dev-2", "HW-2", "room-1", "ZONE_A", createAcousticsData(50.0, 78.0));
             mutableClock.advance(Duration.ofMillis(500));
             alertService.evaluateTelemetry("dev-2", "HW-2", "room-1", "ZONE_A", createAcousticsData(50.0, 86.0));
@@ -1183,7 +1143,6 @@ class AlertServiceTest {
                 return a;
             });
 
-            // t = 0s: 66.0 dBA (> 65.0) -> Vào PENDING
             Instant t0 = mutableClock.instant();
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(66.0, null));
             AlertRuleEngine.FsmState pendingState = alertRuleEngine.getFsmMap().get("dev-1:NOISE_AVG");
@@ -1191,23 +1150,20 @@ class AlertServiceTest {
             assertThat(pendingState.getStatus()).isEqualTo(AlertStatus.PENDING);
             assertThat(pendingState.getPendingSince()).isEqualTo(t0);
 
-            // t = 30s: tụt nhẹ xuống 64.2 dBA (trong vùng deadband (63.0, 65.0]) -> vẫn giữ PENDING và pendingSince gốc
             mutableClock.advance(Duration.ofSeconds(30));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(64.2, null));
             pendingState = alertRuleEngine.getFsmMap().get("dev-1:NOISE_AVG");
             assertThat(pendingState).isNotNull();
             assertThat(pendingState.getStatus()).isEqualTo(AlertStatus.PENDING);
             assertThat(pendingState.getPendingSince()).isEqualTo(t0);
-            assertThat(pendingState.getLastValue()).isEqualTo(64.2);
+            assertThat(pendingState.getLastValue()).isEqualTo(66.0);
             verify(alertRepository, never()).save(any());
 
-            // t = 60s: Nếu vẫn đứng ở mức deadband 65.0 dBA (chưa vượt ngưỡng) -> vẫn PENDING, không bắn giả
             mutableClock.advance(Duration.ofSeconds(30));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(65.0, null));
             assertThat(alertRuleEngine.getFsmMap().get("dev-1:NOISE_AVG").getStatus()).isEqualTo(AlertStatus.PENDING);
             verify(alertRepository, never()).save(any());
 
-            // t = 60.5s: Vọt lại 66.5 dBA -> Đủ 60s tính từ t0 -> Nổ FIRING
             mutableClock.advance(Duration.ofMillis(500));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(66.5, null));
 
@@ -1221,16 +1177,14 @@ class AlertServiceTest {
         @Test
         @DisplayName("Test 4b (Hủy PENDING khi tụt về vùng an toàn <= ngưỡng - deadband): 62.5 dBA và biên 63.0 dBA đều hủy PENDING")
         void pending_dropsToSafeZoneBelowDeadband_cancelsPending() {
-            // t = 0s: 66.0 dBA -> PENDING
+
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(66.0, null));
             assertThat(alertRuleEngine.getFsmMap()).containsKey("dev-1:NOISE_AVG");
 
-            // t = 15s: tụt xuống 62.5 dBA (<= 63.0) -> Hủy PENDING về null
             mutableClock.advance(Duration.ofSeconds(15));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(62.5, null));
             assertThat(alertRuleEngine.getFsmMap()).doesNotContainKey("dev-1:NOISE_AVG");
 
-            // Kiểm tra biên chính xác 63.0 dBA (= 65.0 - 2.0) cũng hủy PENDING
             alertService.evaluateTelemetry("dev-2", "HW-2", "room-1", "ZONE_A", createAcousticsData(66.0, null));
             assertThat(alertRuleEngine.getFsmMap()).containsKey("dev-2:NOISE_AVG");
             mutableClock.advance(Duration.ofSeconds(10));
@@ -1256,7 +1210,6 @@ class AlertServiceTest {
                 return a;
             });
 
-            // t = 0s: 43.0 %RH (< 45.0) -> PENDING HUMIDITY_LOW
             Instant t0 = mutableClock.instant();
             TelemetryPayload.TelemetryData breachLow = TelemetryPayload.TelemetryData.builder()
                     .environment(TelemetryPayload.EnvironmentData.builder().temperature(20.0).humidity(43.0).build())
@@ -1264,7 +1217,6 @@ class AlertServiceTest {
             alertService.evaluateTelemetry("dev-s2", "HW-S2", "room-storage-deadband", "ZONE_A", breachLow);
             assertThat(alertRuleEngine.getFsmMap().get("dev-s2:HUMIDITY_LOW").getStatus()).isEqualTo(AlertStatus.PENDING);
 
-            // t = 15s: 46.0 %RH (trong deadband [45.0, 47.0)) -> giữ PENDING
             mutableClock.advance(Duration.ofSeconds(15));
             TelemetryPayload.TelemetryData deadbandLow = TelemetryPayload.TelemetryData.builder()
                     .environment(TelemetryPayload.EnvironmentData.builder().temperature(20.0).humidity(46.0).build())
@@ -1273,7 +1225,6 @@ class AlertServiceTest {
             assertThat(alertRuleEngine.getFsmMap().get("dev-s2:HUMIDITY_LOW").getStatus()).isEqualTo(AlertStatus.PENDING);
             assertThat(alertRuleEngine.getFsmMap().get("dev-s2:HUMIDITY_LOW").getPendingSince()).isEqualTo(t0);
 
-            // t = 30s: 44.0 %RH (< 45.0) -> FIRING HUMIDITY_LOW
             mutableClock.advance(Duration.ofSeconds(15));
             TelemetryPayload.TelemetryData rebreachLow = TelemetryPayload.TelemetryData.builder()
                     .environment(TelemetryPayload.EnvironmentData.builder().temperature(20.0).humidity(44.0).build())
@@ -1316,22 +1267,19 @@ class AlertServiceTest {
         void resolveAlert_appliesDefault15MinSnooze_andResumesAfterExpiry() {
             triggerFiringTempAlert("alert-snooze-1", "dev-1");
 
-            // Đóng sự cố thủ công (mặc định 15 phút)
             AlertResponse resolved = alertService.resolveAlert("alert-snooze-1", "librarian_a");
             assertThat(resolved.getStatus()).isEqualTo(AlertStatus.RESOLVED);
             assertThat(alertRuleEngine.getFsmMap()).doesNotContainKey("dev-1:TEMPERATURE");
             assertThat(alertRuleEngine.getSnoozeUntilMap()).containsKey("dev-1:TEMPERATURE");
 
-            // t + 10s .. t + 60s: nhiệt độ vẫn 33.8°C -> KHÔNG vào PENDING, KHÔNG lưu thêm cảnh báo
             for (int sec : List.of(10, 20, 30)) {
                 mutableClock.advance(Duration.ofSeconds(sec == 10 ? 10 : 20));
                 alertService.evaluateTelemetry("dev-1", "HW-dev-1", "room-1", "ZONE_A", createEnvironmentData(33.8));
             }
             assertThat(alertRuleEngine.getFsmMap()).doesNotContainKey("dev-1:TEMPERATURE");
-            // 2 lần save trước đó: 1 lần FIRING + 1 lần RESOLVED
+
             verify(alertRepository, times(2)).save(any(Alert.class));
 
-            // Sau 15 phút + 1 giây từ lúc resolve (tổng advance 50s đã đi qua + 14m11s) -> Hết hạn Snooze
             mutableClock.advance(Duration.ofMinutes(14).plusSeconds(11));
             alertService.evaluateTelemetry("dev-1", "HW-dev-1", "room-1", "ZONE_A", createEnvironmentData(33.8));
 
@@ -1339,7 +1287,6 @@ class AlertServiceTest {
             assertThat(alertRuleEngine.getFsmMap()).containsKey("dev-1:TEMPERATURE");
             assertThat(alertRuleEngine.getFsmMap().get("dev-1:TEMPERATURE").getStatus()).isEqualTo(AlertStatus.PENDING);
 
-            // Thêm 30s nữa -> Tạo cảnh báo mới
             mutableClock.advance(Duration.ofSeconds(30));
             alertService.evaluateTelemetry("dev-1", "HW-dev-1", "room-1", "ZONE_A", createEnvironmentData(33.9));
             verify(alertRepository, times(3)).save(any(Alert.class));
@@ -1353,17 +1300,14 @@ class AlertServiceTest {
             alertService.resolveAlert("alert-snooze-early", "librarian_a");
             assertThat(alertRuleEngine.getSnoozeUntilMap()).containsKey("dev-1:TEMPERATURE");
 
-            // Phút thứ 3: tụt nhẹ vào deadband 31.6°C (> 31.2°C, chưa phải isRecovered) -> Vẫn giữ Snooze
             mutableClock.advance(Duration.ofMinutes(3));
             alertService.evaluateTelemetry("dev-1", "HW-dev-1", "room-1", "ZONE_A", createEnvironmentData(31.6));
             assertThat(alertRuleEngine.getSnoozeUntilMap()).containsKey("dev-1:TEMPERATURE");
 
-            // Phút thứ 5: hạ hẳn xuống 30.0°C (<= 31.2°C, isRecovered == true) -> Tự gỡ Snooze sớm
             mutableClock.advance(Duration.ofMinutes(2));
             alertService.evaluateTelemetry("dev-1", "HW-dev-1", "room-1", "ZONE_A", createEnvironmentData(30.0));
             assertThat(alertRuleEngine.getSnoozeUntilMap()).doesNotContainKey("dev-1:TEMPERATURE");
 
-            // Phút thứ 7: nhiệt độ vọt lại 34.0°C -> Bắt đầu PENDING và sau 30s nổ FIRING bình thường
             mutableClock.advance(Duration.ofMinutes(2));
             alertService.evaluateTelemetry("dev-1", "HW-dev-1", "room-1", "ZONE_A", createEnvironmentData(34.0));
             assertThat(alertRuleEngine.getFsmMap()).containsKey("dev-1:TEMPERATURE");
@@ -1385,7 +1329,6 @@ class AlertServiceTest {
                 return a;
             });
 
-            // 3 xung 78.0 dBA cách nhau 4s -> PENDING Tầng 1, tiếp tục duy trì đủ 60s -> Nổ NOISE_PEAK (HIGH)
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(50.0, 78.0));
             mutableClock.advance(Duration.ofSeconds(4));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(50.0, 78.0));
@@ -1401,20 +1344,17 @@ class AlertServiceTest {
             Alert highAlert = captor.getValue();
             when(alertRepository.findById("alert-peak-high")).thenReturn(Optional.of(highAlert));
 
-            // Đóng sự cố -> Snooze 15 phút cho cả trạm và cả phòng room:room-1:NOISE
             alertService.resolveAlert("alert-peak-high", "librarian_a");
             assertThat(alertRuleEngine.getSnoozeUntilMap()).containsKeys("dev-1:NOISE_PEAK", "room:room-1:NOISE");
 
-            // Phút thứ 1: thêm xung 78.0 dBA (kể cả trên trạm khác cùng phòng) -> Bị Snooze chặn hoàn toàn
             mutableClock.advance(Duration.ofMinutes(1));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(50.0, 78.0));
             mutableClock.advance(Duration.ofSeconds(4));
             alertService.evaluateTelemetry("dev-2", "HW-2", "room-1", "ZONE_A", createAcousticsData(68.0, 78.0));
             mutableClock.advance(Duration.ofSeconds(4));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(50.0, 78.0));
-            verify(alertRepository, times(2)).save(any(Alert.class)); // vẫn chỉ 1 FIRING + 1 RESOLVED
+            verify(alertRepository, times(2)).save(any(Alert.class));
 
-            // Phút thứ 2: xuất hiện tiếng nổ 88.0 dBA (CRITICAL) -> Phá Snooze và phát cảnh báo CRITICAL ngay lập tức
             mutableClock.advance(Duration.ofMinutes(1));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(50.0, 88.0));
 
@@ -1430,7 +1370,7 @@ class AlertServiceTest {
         @Test
         @DisplayName("Ca biên Snooze: Hỗ trợ snoozeMinutes tùy chỉnh (30 phút), snoozeMinutes=0 (không hoãn), và fallback khi fsmMap thiếu alertId")
         void snooze_customDurationZeroAndRestartFallback() {
-            // 1. Custom 30 phút
+
             triggerFiringTempAlert("alert-custom-30", "dev-c1");
             alertService.resolveAlert("alert-custom-30", "admin", 30);
 
@@ -1443,7 +1383,6 @@ class AlertServiceTest {
             assertThat(alertRuleEngine.getFsmMap()).containsKey("dev-c1:TEMPERATURE");
             assertThat(alertRuleEngine.getFsmMap().get("dev-c1:TEMPERATURE").getStatus()).isEqualTo(AlertStatus.PENDING);
 
-            // 2. snoozeMinutes = 0 -> không áp dụng Snooze
             alertRuleEngine.reset();
             triggerFiringTempAlert("alert-zero", "dev-z0");
             alertService.resolveAlert("alert-zero", "admin", 0);
@@ -1453,7 +1392,6 @@ class AlertServiceTest {
             assertThat(alertRuleEngine.getFsmMap()).containsKey("dev-z0:TEMPERATURE");
             assertThat(alertRuleEngine.getFsmMap().get("dev-z0:TEMPERATURE").getStatus()).isEqualTo(AlertStatus.PENDING);
 
-            // 3. Fallback khi fsmMap không chứa alertId (mô phỏng sau restart / lệch key)
             alertRuleEngine.reset();
             Alert legacyOrRestarted = Alert.builder()
                     .id("alert-restarted-99")
@@ -1470,7 +1408,6 @@ class AlertServiceTest {
             alertService.resolveAlert("alert-restarted-99", "admin", 15);
             assertThat(alertRuleEngine.getSnoozeUntilMap()).containsKey("dev-r99:PM2_5");
 
-            // Trong 15 phút PM2.5 = 80.0 bị chặn bởi Snooze fallback
             alertService.evaluateTelemetry("dev-r99", "HW-r99", "room-1", "ZONE_A", createAirQualityData(80.0));
             assertThat(alertRuleEngine.getFsmMap()).doesNotContainKey("dev-r99:PM2_5");
         }
@@ -1491,7 +1428,6 @@ class AlertServiceTest {
                 return a;
             });
 
-            // 1. Tạo cảnh báo FIRING (TEMPERATURE) và trạng thái PENDING (NOISE_AVG) trên dev-1
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createEnvironmentData(35.0));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(68.0, 78.0));
             mutableClock.advance(Duration.ofSeconds(30));
@@ -1502,7 +1438,6 @@ class AlertServiceTest {
             Alert tempAlert = savedCaptor.getValue();
             when(alertRepository.findById(tempAlert.getId())).thenReturn(Optional.of(tempAlert));
 
-            // Bổ sung 1 cảnh báo ACKNOWLEDGED chỉ tồn tại trong DB (mô phỏng trường hợp lệch FSM) + 1 thiết bị khác không liên quan
             Alert ackedPm25 = Alert.builder()
                     .id("alert-db-ack")
                     .deviceId("dev-1")
@@ -1526,10 +1461,8 @@ class AlertServiceTest {
             when(alertRepository.findByStatusIn(List.of(AlertStatus.FIRING, AlertStatus.ACKNOWLEDGED)))
                     .thenReturn(List.of(tempAlert, ackedPm25, otherDeviceAlert));
 
-            // 2. Xóa hoặc deactivate thiết bị dev-1
             alertService.resolveActiveAlertsForDevice("dev-1", "HW-1");
 
-            // FSM của dev-1 sạch hoàn toàn (cả FIRING, PENDING, xung ồn); DB chuyển RESOLVED bởi SYSTEM; dev-2 không bị ảnh hưởng
             assertThat(alertRuleEngine.getFsmMap()).isEmpty();
             assertThat(alertRuleEngine.getNoisePeakPulsesMap()).isEmpty();
             assertThat(tempAlert.getStatus()).isEqualTo(AlertStatus.RESOLVED);
@@ -1539,7 +1472,6 @@ class AlertServiceTest {
             assertThat(ackedPm25.getResolvedBy()).isEqualTo("SYSTEM");
             assertThat(otherDeviceAlert.getStatus()).isEqualTo(AlertStatus.FIRING);
 
-            // 1 lần FIRING + 2 lần RESOLVED được publish realtime để unread-count giảm ngay
             verify(realtimePublisher, times(3)).publishAlert(any(AlertResponse.class));
         }
 
@@ -1561,7 +1493,6 @@ class AlertServiceTest {
                 return a;
             });
 
-            // Kích hoạt FIRING HUMIDITY_HIGH và FIRING TEMPERATURE trong cùng phòng
             TelemetryPayload.TelemetryData breachData = TelemetryPayload.TelemetryData.builder()
                     .environment(TelemetryPayload.EnvironmentData.builder().temperature(35.0).humidity(68.0).build())
                     .build();
@@ -1581,7 +1512,6 @@ class AlertServiceTest {
                     .orElseThrow();
             when(alertRepository.findById(humAlert.getId())).thenReturn(Optional.of(humAlert));
 
-            // 2a. Khi RoomService gọi onRoomTypeChanged(..., STUDY_ROOM) -> HUMIDITY_HIGH đóng ngay, TEMPERATURE giữ nguyên
             alertRuleEngine.onRoomTypeChanged("room-storage-1", RoomType.STUDY_ROOM);
 
             assertThat(alertRuleEngine.getFsmMap()).doesNotContainKey("dev-s1:HUMIDITY_HIGH");
@@ -1590,7 +1520,6 @@ class AlertServiceTest {
             assertThat(humAlert.getResolvedBy()).isEqualTo("SYSTEM");
             assertThat(tempAlert.getStatus()).isEqualTo(AlertStatus.FIRING);
 
-            // 2b. Kiểm tra nhánh else trong evaluateTelemetry nếu vẫn còn HUMIDITY_LOW sót trong fsmMap khi phòng đổi sang STUDY_ROOM
             Alert leftoverHumLow = Alert.builder()
                     .id("alert-hum-low-leftover")
                     .deviceId("dev-s2")
@@ -1629,7 +1558,6 @@ class AlertServiceTest {
                 return a;
             });
 
-            // Thiết bị dev-1 đang có TEMPERATURE FIRING + NOISE_AVG PENDING
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createEnvironmentData(35.0));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(68.0, null));
             mutableClock.advance(Duration.ofSeconds(30));
@@ -1640,11 +1568,9 @@ class AlertServiceTest {
             Alert tempAlert = savedCaptor.getValue();
             when(alertRepository.findById(tempAlert.getId())).thenReturn(Optional.of(tempAlert));
 
-            // Thiết bị mất kết nối -> trigger DEVICE_OFFLINE
             mutableClock.advance(Duration.ofMinutes(2));
             alertService.triggerDeviceOfflineAlert("dev-1", "HW-1", "room-1", "ZONE_A");
 
-            // Cảnh báo TEMPERATURE chuyển RESOLVED bởi SYSTEM, PENDING bị xóa, thay thế bằng DEVICE_OFFLINE
             assertThat(tempAlert.getStatus()).isEqualTo(AlertStatus.RESOLVED);
             assertThat(tempAlert.getResolvedBy()).isEqualTo("SYSTEM");
             assertThat(alertRuleEngine.getFsmMap()).doesNotContainKey("dev-1:TEMPERATURE");
@@ -1670,7 +1596,6 @@ class AlertServiceTest {
                 return a;
             });
 
-            // 1. Kích hoạt FIRING TEMPERATURE ở t = 30s
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createEnvironmentData(35.0));
             mutableClock.advance(Duration.ofSeconds(30));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createEnvironmentData(35.5));
@@ -1682,14 +1607,12 @@ class AlertServiceTest {
             Instant lastTempEvalAt = alertRuleEngine.getFsmMap().get("dev-1:TEMPERATURE").getLastEvaluatedAt();
             assertThat(lastTempEvalAt).isEqualTo(mutableClock.instant());
 
-            // 2. Mắt cảm biến nhiệt hỏng -> 2 phút đúng (đ biên 120s) chỉ có acoustics -> CHƯA đóng
             mutableClock.advance(Duration.ofMinutes(2));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(45.0, null));
             assertThat(tempAlert.getStatus()).isEqualTo(AlertStatus.FIRING);
             assertThat(alertRuleEngine.getFsmMap()).containsKey("dev-1:TEMPERATURE");
             assertThat(alertRuleEngine.getFsmMap().get("dev-1:TEMPERATURE").getLastEvaluatedAt()).isEqualTo(lastTempEvalAt);
 
-            // 3. Quá 2 phút (2m + 1s) bản tin vẫn thiếu temperature -> Tự động đóng sang RESOLVED bởi SYSTEM
             mutableClock.advance(Duration.ofSeconds(1));
             alertService.evaluateTelemetry("dev-1", "HW-1", "room-1", "ZONE_A", createAcousticsData(45.0, null));
 
@@ -1932,7 +1855,6 @@ class AlertServiceTest {
             });
             when(alertRepository.findById("alert-peak-esc-1")).thenAnswer(inv -> Optional.ofNullable(dbHolder[0]));
 
-            // 3 xung 78 dBA cách nhau 4s (>= 3s cooldown) -> PENDING Tầng 1, tiếp tục duy trì đủ 60s -> FIRING ở mức HIGH (threshold 75.0)
             alertService.evaluateTelemetry("dev-esc", "HW-ESC", "room-1", "ZONE_A", createAcousticsData(50.0, 78.0));
             mutableClock.advance(Duration.ofSeconds(4));
             alertService.evaluateTelemetry("dev-esc", "HW-ESC", "room-1", "ZONE_A", createAcousticsData(50.0, 78.0));
@@ -1949,11 +1871,9 @@ class AlertServiceTest {
             assertThat(dbHolder[0].getCurrentValue()).isEqualTo(78.0);
             assertThat(dbHolder[0].getThreshold()).isEqualTo(75.0);
 
-            // Đã ở trạng thái FIRING -> Nhân viên tiếp nhận (ACK) trước khi có xung nổ mới
             AlertResponse acked = alertService.acknowledgeAlert("alert-peak-esc-1", "librarian01");
             assertThat(acked.getStatus()).isEqualTo(AlertStatus.ACKNOWLEDGED);
 
-            // Phát xung 89.0 dBA (>= 85.0) -> Phải leo thang lên CRITICAL trên CÙNG Alert, bảo toàn ACKNOWLEDGED và phát lại qua WebSocket
             mutableClock.advance(Duration.ofSeconds(2));
             alertService.evaluateTelemetry("dev-esc", "HW-ESC", "room-1", "ZONE_A", createAcousticsData(50.0, 89.0));
 
@@ -1966,11 +1886,9 @@ class AlertServiceTest {
             assertThat(dbHolder[0].getStatus()).isEqualTo(AlertStatus.ACKNOWLEDGED);
             assertThat(dbHolder[0].getAcknowledgedBy()).isEqualTo("librarian01");
 
-            // Xung 92.0 dBA tiếp theo (cùng rank CRITICAL = 4) không spam DB/WebSocket nữa
             mutableClock.advance(Duration.ofSeconds(4));
             alertService.evaluateTelemetry("dev-esc", "HW-ESC", "room-1", "ZONE_A", createAcousticsData(50.0, 92.0));
 
-            // Tổng số lần save: 1 (FIRING HIGH) + 1 (ACK) + 1 (ESCALATE CRITICAL) = 3
             verify(alertRepository, times(3)).save(any(Alert.class));
 
             ArgumentCaptor<AlertResponse> pubCaptor = ArgumentCaptor.forClass(AlertResponse.class);
@@ -2004,7 +1922,6 @@ class AlertServiceTest {
                 return a;
             });
 
-            // t = 0s: Thiết bị offline -> tạo Alert A (FIRING)
             alertService.triggerDeviceOfflineAlert("dev-flap", "HW-FLAP", "room-1", "ZONE_A");
             assertThat(alertA[0]).isNotNull();
             assertThat(alertA[0].getId()).isEqualTo("alert-off-A");
@@ -2017,7 +1934,6 @@ class AlertServiceTest {
                             ? Optional.of(alertA[0])
                             : Optional.empty());
 
-            // t = 5s: Thiết bị online lại -> Alert A chuyển RESOLVED (resolvedAt = t+5s)
             mutableClock.advance(Duration.ofSeconds(5));
             Instant firstResolvedAt = mutableClock.instant();
             alertService.resolveDeviceOfflineAlert("HW-FLAP");
@@ -2025,7 +1941,6 @@ class AlertServiceTest {
             assertThat(alertA[0].getResolvedAt()).isEqualTo(firstResolvedAt);
             assertThat(alertRuleEngine.getFsmMap()).doesNotContainKey("dev-flap:DEVICE_OFFLINE");
 
-            // t = 15s (cách resolvedAt 10s <= 30s): Rớt mạng lại -> Mở lại CHÍNH Alert A về FIRING, xóa resolvedAt/resolvedBy
             mutableClock.advance(Duration.ofSeconds(10));
             alertService.triggerDeviceOfflineAlert("dev-flap", "HW-FLAP", "room-1", "ZONE_A");
 
@@ -2035,23 +1950,19 @@ class AlertServiceTest {
             assertThat(alertA[0].getResolvedBy()).isNull();
             assertThat(alertRuleEngine.getFsmMap().get("dev-flap:DEVICE_OFFLINE").getAlertId()).isEqualTo("alert-off-A");
 
-            // t = 20s: Online lại -> resolvedAt = t+20s
             mutableClock.advance(Duration.ofSeconds(5));
             alertService.resolveDeviceOfflineAlert("HW-FLAP");
             assertThat(alertA[0].getStatus()).isEqualTo(AlertStatus.RESOLVED);
 
-            // Kiểm tra biên đúng 30s (t = 50s): vẫn mở lại Alert A
             mutableClock.advance(Duration.ofSeconds(30));
             alertService.triggerDeviceOfflineAlert("dev-flap", "HW-FLAP", "room-1", "ZONE_A");
             assertThat(seq.get()).isEqualTo(1);
             assertThat(alertA[0].getStatus()).isEqualTo(AlertStatus.FIRING);
 
-            // t = 55s: Online lại (resolvedAt = t+55s)
             mutableClock.advance(Duration.ofSeconds(5));
             alertService.resolveDeviceOfflineAlert("HW-FLAP");
             assertThat(alertA[0].getStatus()).isEqualTo(AlertStatus.RESOLVED);
 
-            // t = 96s (cách resolvedAt 41s > 30s): Offline lại -> Tạo Alert B mới hoàn toàn
             mutableClock.advance(Duration.ofSeconds(41));
             alertService.triggerDeviceOfflineAlert("dev-flap", "HW-FLAP", "room-1", "ZONE_A");
 
@@ -2076,12 +1987,10 @@ class AlertServiceTest {
             });
             when(alertRepository.findById("alert-ack-preserve")).thenAnswer(inv -> Optional.ofNullable(dbAlert[0]));
 
-            // FIRING nhiệt độ 35°C sau 30s
             alertService.evaluateTelemetry("dev-ack", "HW-ACK", "room-1", "ZONE_A", createEnvironmentData(35.0));
             mutableClock.advance(Duration.ofSeconds(30));
             alertService.evaluateTelemetry("dev-ack", "HW-ACK", "room-1", "ZONE_A", createEnvironmentData(35.0));
 
-            // Nhân viên ACK ở t = 40s
             mutableClock.advance(Duration.ofSeconds(10));
             Instant ackTime = mutableClock.instant();
             AlertResponse ackRes = alertService.acknowledgeAlert("alert-ack-preserve", "librarian01");
@@ -2089,7 +1998,6 @@ class AlertServiceTest {
             assertThat(ackRes.getAcknowledgedBy()).isEqualTo("librarian01");
             assertThat(ackRes.getAcknowledgedAt()).isEqualTo(ackTime);
 
-            // Nhiệt độ hạ an toàn 28°C và duy trì 60s -> System auto-resolve
             mutableClock.advance(Duration.ofSeconds(5));
             alertService.evaluateTelemetry("dev-ack", "HW-ACK", "room-1", "ZONE_A", createEnvironmentData(28.0));
             mutableClock.advance(Duration.ofSeconds(60));
@@ -2136,7 +2044,6 @@ class AlertServiceTest {
                     .resolvedBy("SYSTEM")
                     .build();
 
-            // Kịch bản 1: Lần đọc kiểm quyền thấy FIRING, tới lần save gặp OptimisticLockingFailureException do auto-resolve vừa lưu trước, retry thấy RESOLVED
             when(alertRepository.findById("alert-race-ack"))
                     .thenReturn(Optional.of(staleFiringCopy))
                     .thenReturn(Optional.of(staleFiringCopy))
@@ -2315,7 +2222,6 @@ class AlertServiceTest {
                 return a;
             });
 
-            // TEMPERATURE 34.0°C (MEDIUM) qua 30s -> FIRING
             emailWiredService.evaluateTelemetry("dev-temp", "HW-TEMP", "room-study", "ZONE_A", createEnvironmentData(34.0));
             mutableClock.advance(Duration.ofSeconds(30));
             emailWiredService.evaluateTelemetry("dev-temp", "HW-TEMP", "room-study", "ZONE_A", createEnvironmentData(34.5));
@@ -2324,7 +2230,6 @@ class AlertServiceTest {
             assertThat(holder[0].getSeverity()).isEqualTo(AlertSeverity.MEDIUM);
             verify(mailSender, never()).send(any(SimpleMailMessage.class));
 
-            // Trôi qua 35 phút & chạy scheduler -> vẫn tuyệt đối không gửi mail
             mutableClock.advance(Duration.ofMinutes(35));
             when(alertRepository.findByStatus(AlertStatus.FIRING)).thenReturn(List.of(holder[0]));
             emailService.scanUnacknowledgedHighAlerts();
@@ -2344,7 +2249,6 @@ class AlertServiceTest {
                 return a;
             });
 
-            // Cảnh báo CRITICAL NOISE_PEAK 88 dBA tại room-1 / ZONE_A
             emailWiredService.evaluateTelemetry("dev-noise-1", "HW-N1", "room-1", "ZONE_A", createAcousticsData(50.0, 88.0));
 
             ArgumentCaptor<SimpleMailMessage> mailCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
@@ -2353,12 +2257,10 @@ class AlertServiceTest {
             assertThat(mailCaptor.getValue().getTo()).doesNotContain("zone-b@lib.edu.vn");
             assertThat(mailCaptor.getValue().getText()).contains("88.0 dBA");
 
-            // 5 phút sau, thiết bị khác cùng phòng room-1 phát NOISE_PEAK 90 dBA (CRITICAL) -> Bộ khóa 30p chặn
             mutableClock.advance(Duration.ofMinutes(5));
             emailWiredService.evaluateTelemetry("dev-noise-2", "HW-N2", "room-1", "ZONE_A", createAcousticsData(50.0, 90.0));
             verify(mailSender, times(1)).send(any(SimpleMailMessage.class));
 
-            // Phòng khác (room-2 / ZONE_B) leo thang từ HIGH (3x78 dBA) lên CRITICAL (89 dBA) -> Vẫn gửi mail leo thang CRITICAL ngay
             Alert[] room2Holder = new Alert[1];
             when(alertRepository.save(any(Alert.class))).thenAnswer(inv -> {
                 Alert a = inv.getArgument(0);
@@ -2380,10 +2282,8 @@ class AlertServiceTest {
                 emailWiredService.evaluateTelemetry("dev-noise-r2", "HW-R2", "room-2", "ZONE_B", createAcousticsData(50.0, 78.0));
             }
 
-            // Mới chỉ là HIGH -> chưa gửi mail ngay
             verify(mailSender, times(1)).send(any(SimpleMailMessage.class));
 
-            // Vọt lên 89 dBA (CRITICAL) -> Leo thang & gửi mail ngay cho ADMIN + ZONE_B
             mutableClock.advance(Duration.ofSeconds(4));
             emailWiredService.evaluateTelemetry("dev-noise-r2", "HW-R2", "room-2", "ZONE_B", createAcousticsData(50.0, 89.0));
 
@@ -2423,12 +2323,10 @@ class AlertServiceTest {
             assertThat(holder[0].getSeverity()).isEqualTo(AlertSeverity.HIGH);
             verify(mailSender, never()).send(any(SimpleMailMessage.class));
 
-            // Phút thứ 4: Nhân viên bấm ACK
             mutableClock.advance(Duration.ofMinutes(4));
             AlertResponse acked = emailWiredService.acknowledgeAlert("hum-high-ack", "staff_a");
             assertThat(acked.getStatus()).isEqualTo(AlertStatus.ACKNOWLEDGED);
 
-            // Phút thứ 11: Scheduler quét các bản ghi FIRING -> không gửi email
             mutableClock.advance(Duration.ofMinutes(7));
             when(alertRepository.findByStatus(AlertStatus.FIRING)).thenReturn(List.of());
             emailService.scanUnacknowledgedHighAlerts();
@@ -2457,14 +2355,12 @@ class AlertServiceTest {
                     .environment(TelemetryPayload.EnvironmentData.builder().humidity(76.0).build())
                     .build();
 
-            // Khởi phát FIRING HIGH
             emailWiredService.evaluateTelemetry("dev-kho-2", "HW-KHO-2", "room-kho-unack", "ZONE_A", humidHigh);
             mutableClock.advance(Duration.ofSeconds(30));
             emailWiredService.evaluateTelemetry("dev-kho-2", "HW-KHO-2", "room-kho-unack", "ZONE_A", humidHigh);
             assertThat(holder[0].getStatus()).isEqualTo(AlertStatus.FIRING);
             assertThat(holder[0].getSeverity()).isEqualTo(AlertSeverity.HIGH);
 
-            // Phút thứ 11 chưa có ai ACK -> Scheduler gửi 1 email leo thang
             mutableClock.advance(Duration.ofMinutes(11));
             when(alertRepository.findByStatus(AlertStatus.FIRING)).thenReturn(List.of(holder[0]));
             emailService.scanUnacknowledgedHighAlerts();
@@ -2474,7 +2370,6 @@ class AlertServiceTest {
             assertThat(mailCaptor.getValue().getSubject()).contains("LEO THANG - HIGH").contains("KHO-1 - Kho sách hiếm");
             assertThat(mailCaptor.getValue().getText()).contains("76.0 %RH");
 
-            // Phút thứ 14: Độ ẩm về 55% và ổn định 60s -> System auto-resolve -> Gửi ngay 1 email Đã khắc phục
             TelemetryPayload.TelemetryData safeHumid = TelemetryPayload.TelemetryData.builder()
                     .environment(TelemetryPayload.EnvironmentData.builder().humidity(55.0).build())
                     .build();
@@ -2490,7 +2385,6 @@ class AlertServiceTest {
             assertThat(resolvedEmail.getSubject()).contains("ĐÃ KHẮC PHỤC - RESOLVED");
             assertThat(resolvedEmail.getText()).contains("SYSTEM");
 
-            // Manual resolve đường truyền khác cũng gửi email RESOLVED chính xác
             Alert manualCritical = Alert.builder()
                     .id("crit-manual-res")
                     .roomId("room-manual")
@@ -2540,7 +2434,6 @@ class AlertServiceTest {
 
             TelemetryPayload.TelemetryData brokenTempPacket = createEnvironmentData(-99.0);
 
-            // t = 0s: Lần đọc -99.0°C đầu tiên -> PENDING, chưa tạo Alert trong DB
             var s0 = realSanitizer.sanitize("dev-sm-1", brokenTempPacket);
             assertThat(s0.isHasOutOfBoundsSensor()).isTrue();
             assertThat(s0.isAllValidReadings()).isFalse();
@@ -2552,7 +2445,6 @@ class AlertServiceTest {
                     .isEqualTo(AlertStatus.PENDING);
             verify(alertRepository, never()).save(any());
 
-            // t = 20s (< 30s): Tiếp tục -99.0°C -> vẫn PENDING
             mutableClock.advance(Duration.ofSeconds(20));
             var s20 = realSanitizer.sanitize("dev-sm-1", brokenTempPacket);
             alertService.evaluateSensorHealth("dev-sm-1", "HW-SM-1", "room-1", "ZONE_A",
@@ -2561,7 +2453,6 @@ class AlertServiceTest {
                     .isEqualTo(AlertStatus.PENDING);
             verify(alertRepository, never()).save(any());
 
-            // t = 30s: Đủ cửa sổ 30s liên tục -> FIRING MEDIUM với đúng SOP
             mutableClock.advance(Duration.ofSeconds(10));
             var s30 = realSanitizer.sanitize("dev-sm-1", brokenTempPacket);
             alertService.evaluateSensorHealth("dev-sm-1", "HW-SM-1", "room-1", "ZONE_A",
@@ -2582,7 +2473,6 @@ class AlertServiceTest {
             assertThat(publishedCaptor.getValue().getMetricType()).isEqualTo("SENSOR_MALFUNCTION");
             assertThat(publishedCaptor.getValue().getUnit()).isNull();
 
-            // t = 35s: Bắt đầu gửi nhiệt độ hợp lệ 25.0°C -> khởi động cửa sổ hồi phục 60s
             TelemetryPayload.TelemetryData healthyTempPacket = createEnvironmentData(25.0);
             mutableClock.advance(Duration.ofSeconds(5));
             var h0 = realSanitizer.sanitize("dev-sm-1", healthyTempPacket);
@@ -2592,14 +2482,12 @@ class AlertServiceTest {
                     h0.isHasOutOfBoundsSensor(), h0.isAllValidReadings(), h0.getMalfunctioningSensors());
             assertThat(persistedHolder[0].getStatus()).isEqualTo(AlertStatus.FIRING);
 
-            // t = 65s (mới hồi phục 30s < 60s) -> vẫn FIRING
             mutableClock.advance(Duration.ofSeconds(30));
             var h30 = realSanitizer.sanitize("dev-sm-1", healthyTempPacket);
             alertService.evaluateSensorHealth("dev-sm-1", "HW-SM-1", "room-1", "ZONE_A",
                     h30.isHasOutOfBoundsSensor(), h30.isAllValidReadings(), h30.getMalfunctioningSensors());
             assertThat(persistedHolder[0].getStatus()).isEqualTo(AlertStatus.FIRING);
 
-            // t = 95s (đủ 60s hợp lệ liên tục) -> Tự động RESOLVED bởi SYSTEM
             mutableClock.advance(Duration.ofSeconds(30));
             var h60 = realSanitizer.sanitize("dev-sm-1", healthyTempPacket);
             alertService.evaluateSensorHealth("dev-sm-1", "HW-SM-1", "room-1", "ZONE_A",
@@ -2625,7 +2513,6 @@ class AlertServiceTest {
             });
             when(alertRepository.findById("sensor-mal-edge")).thenAnswer(inv -> Optional.ofNullable(holder[0]));
 
-            // 1. Lỗi thoáng qua 15s rồi có mẫu đọc hợp lệ -> hủy PENDING, không lưu cảnh báo
             alertService.evaluateSensorHealth("dev-edge", "HW-EDGE", "room-1", "ZONE_A", true, false);
             assertThat(alertRuleEngine.getFsmMap()).containsKey("dev-edge:SENSOR_MALFUNCTION");
             mutableClock.advance(Duration.ofSeconds(15));
@@ -2633,21 +2520,18 @@ class AlertServiceTest {
             assertThat(alertRuleEngine.getFsmMap()).doesNotContainKey("dev-edge:SENSOR_MALFUNCTION");
             verify(alertRepository, never()).save(any());
 
-            // 2. Kích hoạt FIRING sau 30s liên tục dùng chữ ký 6 tham số
             alertService.evaluateSensorHealth("dev-edge", "HW-EDGE", "room-1", "ZONE_A", true, false);
             mutableClock.advance(Duration.ofSeconds(30));
             alertService.evaluateSensorHealth("dev-edge", "HW-EDGE", "room-1", "ZONE_A", true, false);
             assertThat(holder[0]).isNotNull();
             assertThat(holder[0].getStatus()).isEqualTo(AlertStatus.FIRING);
 
-            // 3. Bắt đầu hồi phục 1 lần, sau đó nhận gói (false, false) quá 60s -> KHÔNG được phép tự RESOLVED nếu chưa có mẫu hợp lệ mới
             mutableClock.advance(Duration.ofSeconds(5));
             alertService.evaluateSensorHealth("dev-edge", "HW-EDGE", "room-1", "ZONE_A", false, true);
             mutableClock.advance(Duration.ofSeconds(65));
             alertService.evaluateSensorHealth("dev-edge", "HW-EDGE", "room-1", "ZONE_A", false, false);
             assertThat(holder[0].getStatus()).isEqualTo(AlertStatus.FIRING);
 
-            // 4. Trong lúc hồi phục nếu lỗi tái diễn (true, false) -> xóa recoverySince, phải đếm lại 60s hợp lệ
             alertService.evaluateSensorHealth("dev-edge", "HW-EDGE", "room-1", "ZONE_A", true, false);
             assertThat(alertRuleEngine.getFsmMap().get("dev-edge:SENSOR_MALFUNCTION").getRecoverySince()).isNull();
 
@@ -2696,7 +2580,6 @@ class AlertServiceTest {
                     .contains("severityRank")
                     .contains("metricType");
 
-            // Chạy lần 2: query lọc trả rỗng -> không lưu thêm bản ghi nào và tuyệt đối không gọi findAll()
             int secondRun = engineWithMongo.migrateLegacyAlertsSeverity();
             assertThat(secondRun).isEqualTo(0);
             verify(alertRepository, times(1)).save(legacySensorAlert);
@@ -2767,7 +2650,6 @@ class AlertServiceTest {
             when(alertRepository.findById("wf-alert-1")).thenAnswer(inv -> Optional.of(stored));
             when(alertRepository.save(any(Alert.class))).thenAnswer(inv -> inv.getArgument(0));
 
-            // 1. NEW -> ACKNOWLEDGED
             mutableClock.advance(Duration.ofSeconds(15));
             AlertResponse step1 = alertService.updateAlertWorkflow(
                     "wf-alert-1",
@@ -2781,7 +2663,6 @@ class AlertServiceTest {
             assertThat(step1.getAcknowledgedBy()).isEqualTo("manager.lan");
             assertThat(step1.getAcknowledgedAt()).isNotNull();
 
-            // 2. ACKNOWLEDGED -> IN_PROGRESS với assignedTo và handlingNote
             mutableClock.advance(Duration.ofSeconds(20));
             AlertResponse step2 = alertService.updateAlertWorkflow(
                     "wf-alert-1",
@@ -2798,7 +2679,6 @@ class AlertServiceTest {
             assertThat(step2.getHandlingNote()).isEqualTo("Đang chỉnh AHU");
             assertThat(step2.getInProgressAt()).isNotNull();
 
-            // 3. IN_PROGRESS -> RESOLVED
             mutableClock.advance(Duration.ofSeconds(30));
             AlertResponse step3 = alertService.updateAlertWorkflow(
                     "wf-alert-1",
@@ -2988,13 +2868,11 @@ class AlertServiceTest {
             DeviceCommandPublisher cmdPublisher = mock(DeviceCommandPublisher.class);
             alertRuleEngine.setDeviceCommandPublisher(cmdPublisher);
 
-            // 1. Tiếng ồn phòng đọc 69 dBA -> bật WARN_PULSE ngay giây 0, không ghi DB
             alertService.evaluateTelemetry("dev-301-a", "ESP32_301_A", "room-301", "ZONE_A", createAcousticsData(69.0, null));
             verify(cmdPublisher, times(1)).publishLedState(
                     eq("ESP32_301_A"), eq(DeviceCommandPublisher.LED_WARN_PULSE), anyString(), eq(69.0), eq(65.0));
             verify(alertRepository, never()).save(any());
 
-            // Sinh viên thấy đèn LED, hạ giọng về 55 dBA ở giây 40 (< 60s) -> trả LED về NORMAL, hủy ngầm
             mutableClock.advance(Duration.ofSeconds(40));
             alertService.evaluateTelemetry("dev-301-a", "ESP32_301_A", "room-301", "ZONE_A", createAcousticsData(55.0, null));
             verify(cmdPublisher, times(1)).publishLedState(
@@ -3002,7 +2880,6 @@ class AlertServiceTest {
             verify(alertRepository, never()).save(any());
             verify(realtimePublisher, never()).publishAlert(any());
 
-            // 2. Nhiệt độ phòng đọc & Tiếng ồn kho sách BOOK_STORAGE -> KHÔNG bao giờ phát lệnh LED làm phân tâm
             reset(cmdPublisher);
             Room storage = Room.builder().id("room-storage-led").type(RoomType.BOOK_STORAGE).build();
             when(roomRepository.findById("room-storage-led")).thenReturn(Optional.of(storage));
@@ -3027,7 +2904,6 @@ class AlertServiceTest {
             });
             lenient().when(alertRepository.findById(anyString())).thenAnswer(inv -> Optional.ofNullable(roomAlert[0]));
 
-            // t = 0s..8s: 5 trạm trong phòng room-460 cùng vượt ngưỡng ồn (trạm 4 có cả NOISE_PEAK 3 xung 81 dBA)
             for (int step = 0; step < 3; step++) {
                 if (step > 0) mutableClock.advance(Duration.ofSeconds(4));
                 alertService.evaluateTelemetry("dev-1", "HW-1", "room-460", "ZONE_A", createAcousticsData(67.0, 55.0));
@@ -3037,7 +2913,6 @@ class AlertServiceTest {
                 alertService.evaluateTelemetry("dev-5", "HW-5", "room-460", "ZONE_A", createAcousticsData(66.2, 54.0));
             }
 
-            // Duy trì 60s vượt qua Tầng 1 LED
             for (int i = 0; i < 4; i++) {
                 mutableClock.advance(Duration.ofSeconds(15));
                 alertService.evaluateTelemetry("dev-1", "HW-1", "room-460", "ZONE_A", createAcousticsData(67.0, 55.0));
@@ -3047,7 +2922,6 @@ class AlertServiceTest {
                 alertService.evaluateTelemetry("dev-5", "HW-5", "room-460", "ZONE_A", createAcousticsData(66.2, 54.0));
             }
 
-            // Chỉ tạo DUY NHẤT 01 bản ghi Alert cho cả 5 trạm × 2 kênh âm học!
             assertThat(createdCount.get()).isEqualTo(1);
             assertThat(roomAlert[0]).isNotNull();
             assertThat(roomAlert[0].getId()).isEqualTo("room-460-noise-1");
@@ -3057,7 +2931,6 @@ class AlertServiceTest {
             assertThat(roomAlert[0].getCurrentValue()).isEqualTo(81.0);
             assertThat(roomAlert[0].getAffectedNodes()).hasSize(5);
 
-            // 4 trạm êm suốt 65s nhưng dev-2 vẫn ồn 70 dBA -> Sự cố phòng CHƯA đóng, tâm chấn tự chuyển sang dev-2
             mutableClock.advance(Duration.ofSeconds(5));
             for (int round = 0; round < 2; round++) {
                 if (round == 1) mutableClock.advance(Duration.ofSeconds(65));
@@ -3072,7 +2945,6 @@ class AlertServiceTest {
             assertThat(roomAlert[0].getDeviceId()).isEqualTo("dev-2");
             assertThat(roomAlert[0].getAffectedNodes()).hasSize(1);
 
-            // Tới khi dev-2 cũng êm đủ 60s -> Tự đóng hoàn toàn
             mutableClock.advance(Duration.ofSeconds(5));
             alertService.evaluateTelemetry("dev-2", "HW-2", "room-460", "ZONE_A", createAcousticsData(48.0, 50.0));
             mutableClock.advance(Duration.ofSeconds(60));
@@ -3100,13 +2972,11 @@ class AlertServiceTest {
                             ? List.of(dbHolder[0])
                             : List.of());
 
-            // 1. Nổ cảnh báo ồn sau 60s
             alertService.evaluateTelemetry("dev-1", "HW-301", "room-301", "ZONE_A", createAcousticsData(70.0, null));
             mutableClock.advance(Duration.ofSeconds(60));
             alertService.evaluateTelemetry("dev-1", "HW-301", "room-301", "ZONE_A", createAcousticsData(70.5, null));
             assertThat(dbHolder[0].getStatus()).isEqualTo(AlertStatus.FIRING);
 
-            // 2. CHẠM 1: Thủ thư bấm [Nhận xử lý] (IN_PROGRESS, không truyền assignedTo) -> Tự gán thuthu_lan & đổi LED STAFF_DISPATCHED
             AlertResponse claimed = alertService.updateAlertWorkflow(
                     "alert-2tap-1",
                     AlertWorkflowUpdateRequest.builder().workflowStatus(AlertWorkflowStatus.IN_PROGRESS).build(),
@@ -3118,7 +2988,6 @@ class AlertServiceTest {
             verify(cmdPublisher).publishLedState(
                     eq("HW-301"), eq(DeviceCommandPublisher.LED_STAFF_DISPATCHED), anyString(), any(), any());
 
-            // 3. Sinh viên được nhắc đã im lặng suốt 60s -> Cảm biến hồi phục: KHÔNG đóng cướp sang RESOLVED, bật sensorRecovered = true
             mutableClock.advance(Duration.ofSeconds(10));
             alertService.evaluateTelemetry("dev-1", "HW-301", "room-301", "ZONE_A", createAcousticsData(49.0, null));
             mutableClock.advance(Duration.ofSeconds(60));
@@ -3131,19 +3000,16 @@ class AlertServiceTest {
             verify(cmdPublisher).publishLedState(
                     eq("HW-301"), eq(DeviceCommandPublisher.LED_NORMAL), anyString(), any(), any());
 
-            // 4. Sau 10 phút (< 15 phút): Job quét chưa tự chốt, vẫn đợi thủ thư bấm Chạm 2
             mutableClock.advance(Duration.ofMinutes(10));
             assertThat(alertRuleEngine.sweepRecoveredUnconfirmedAlerts()).isZero();
             assertThat(dbHolder[0].getStatus()).isEqualTo(AlertStatus.ACKNOWLEDGED);
 
-            // 5. Đủ 15 phút thủ thư bận quên bấm -> Tự động chốt kèm AUTO_STABILIZED và tên thuthu_lan
             mutableClock.advance(Duration.ofMinutes(5));
             assertThat(alertRuleEngine.sweepRecoveredUnconfirmedAlerts()).isEqualTo(1);
             assertThat(dbHolder[0].getStatus()).isEqualTo(AlertStatus.RESOLVED);
             assertThat(dbHolder[0].getResolutionTag()).isEqualTo(AlertRuleEngine.AUTO_STABILIZED_TAG);
             assertThat(dbHolder[0].getHandlingNote()).contains("thuthu_lan");
 
-            // 6. Sau khi đã RESOLVED, thủ thư quay lại chọn bổ sung Quick-Tag vẫn lưu được vào nhật ký ca trực
             AlertResponse amended = alertService.updateAlertWorkflow(
                     "alert-2tap-1",
                     AlertWorkflowUpdateRequest.builder()

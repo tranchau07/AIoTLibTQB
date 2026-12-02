@@ -7,9 +7,6 @@ import {
 import { computeVisualPolygonCenter } from '@/lib/floorplan/polygon';
 import type { Point2D, RoomResponse } from '@/types/api';
 
-/**
- * Coordinate conversion between normalized [0.0, 1.0] space and Canvas pixels (FE-VIZ-02, FE-VIZ-06).
- */
 export function normalizedToPixel(
   point: Point2D,
   canvasWidth: number,
@@ -41,10 +38,6 @@ export interface ViewportTransform {
   ty: number;
 }
 
-/**
- * Clamp pan translation (tx, ty) for a given zoom scale [1.0, maxScale] so the floorplan stays in bounds.
- * Defaults to maxScale = 3 to keep existing core-standard viewport assertions intact.
- */
 export function clampViewportTransform(
   scale: number,
   tx: number,
@@ -79,9 +72,6 @@ export function clampViewportTransform(
   };
 }
 
-/**
- * Compute new pinch-zoom scale from initial distance and current distance between two pointers.
- */
 export function computePinchScale(
   initialScale: number,
   initialDistancePx: number,
@@ -104,16 +94,62 @@ export function fitFloorToViewport(): ViewportTransform {
   return { scale: 1, tx: 0, ty: 0 };
 }
 
-/**
- * Fit a normalized [0, 1] polygon cleanly into the viewport with balanced padding,
- * keeping its centroid anchored at the viewport center (subject to boundary clamping).
- */
+export interface FitViewportOptions {
+  readonly topInsetPx?: number;
+  readonly bottomInsetPx?: number;
+  readonly leftInsetPx?: number;
+  readonly rightInsetPx?: number;
+}
+
+export function rescaleViewportTransform(
+  viewport: ViewportTransform,
+  prevWidth: number,
+  prevHeight: number,
+  nextWidth: number,
+  nextHeight: number,
+  maxScale: number = ZOOM_CONFIG.maxScale
+): ViewportTransform {
+  if (
+    !Number.isFinite(prevWidth) ||
+    !Number.isFinite(prevHeight) ||
+    prevWidth <= 0 ||
+    prevHeight <= 0 ||
+    !Number.isFinite(nextWidth) ||
+    !Number.isFinite(nextHeight) ||
+    nextWidth <= 0 ||
+    nextHeight <= 0
+  ) {
+    return clampViewportTransform(
+      viewport.scale,
+      viewport.tx,
+      viewport.ty,
+      nextWidth,
+      nextHeight,
+      maxScale
+    );
+  }
+  if (viewport.scale <= 1.001) {
+    return { scale: 1, tx: 0, ty: 0 };
+  }
+  const scaledTx = viewport.tx * (nextWidth / prevWidth);
+  const scaledTy = viewport.ty * (nextHeight / prevHeight);
+  return clampViewportTransform(
+    viewport.scale,
+    scaledTx,
+    scaledTy,
+    nextWidth,
+    nextHeight,
+    maxScale
+  );
+}
+
 export function fitPolygonToViewport(
   polygon: readonly Point2D[] | undefined | null,
   canvasWidth: number,
   canvasHeight: number,
   paddingRatio: number = ZOOM_CONFIG.roomFitPaddingRatio,
-  maxScale: number = ZOOM_CONFIG.maxScale
+  maxScale: number = ZOOM_CONFIG.maxScale,
+  options?: FitViewportOptions
 ): ViewportTransform {
   if (
     !polygon ||
@@ -154,9 +190,42 @@ export function fitPolygonToViewport(
     Number.isFinite(paddingRatio) && paddingRatio >= 1
       ? paddingRatio
       : ZOOM_CONFIG.roomFitPaddingRatio;
+  const safeTop = Math.max(
+    0,
+    Math.min(
+      canvasHeight * 0.35,
+      Number.isFinite(options?.topInsetPx) ? (options?.topInsetPx ?? 0) : 0
+    )
+  );
+  const safeBottom = Math.max(
+    0,
+    Math.min(
+      canvasHeight * 0.35,
+      Number.isFinite(options?.bottomInsetPx) ? (options?.bottomInsetPx ?? 0) : 0
+    )
+  );
+  const safeLeft = Math.max(
+    0,
+    Math.min(
+      canvasWidth * 0.35,
+      Number.isFinite(options?.leftInsetPx) ? (options?.leftInsetPx ?? 0) : 0
+    )
+  );
+  const safeRight = Math.max(
+    0,
+    Math.min(
+      canvasWidth * 0.35,
+      Number.isFinite(options?.rightInsetPx) ? (options?.rightInsetPx ?? 0) : 0
+    )
+  );
+  const availWidth = Math.max(1, canvasWidth - safeLeft - safeRight);
+  const availHeight = Math.max(1, canvasHeight - safeTop - safeBottom);
   const spanX = Math.max(0.01, (maxX - minX) * safePadding);
   const spanY = Math.max(0.01, (maxY - minY) * safePadding);
-  const rawScale = 1 / Math.max(spanX, spanY);
+  const rawScale = Math.min(
+    availWidth / canvasWidth / spanX,
+    availHeight / canvasHeight / spanY
+  );
   const safeMax =
     Number.isFinite(maxScale) && maxScale >= ZOOM_CONFIG.minScale
       ? maxScale
@@ -183,8 +252,10 @@ export function fitPolygonToViewport(
 
   const centerX = ((minX + maxX) * 0.5) * canvasWidth;
   const centerY = ((minY + maxY) * 0.5) * canvasHeight;
-  const rawTx = canvasWidth * 0.5 - centerX * targetScale;
-  const rawTy = canvasHeight * 0.5 - centerY * targetScale;
+  const targetCenterX = safeLeft + availWidth * 0.5;
+  const targetCenterY = safeTop + availHeight * 0.5;
+  const rawTx = targetCenterX - centerX * targetScale;
+  const rawTy = targetCenterY - centerY * targetScale;
 
   return clampViewportTransform(
     targetScale,
@@ -196,9 +267,6 @@ export function fitPolygonToViewport(
   );
 }
 
-/**
- * Zoom smoothly around a fixed screen-space focal point (wheel cursor or gesture midpoint).
- */
 export function zoomViewportAtPoint(
   current: ViewportTransform,
   nextScale: number,
@@ -250,9 +318,6 @@ export function zoomViewportAtPoint(
   );
 }
 
-/**
- * Navigate the zoomed viewport so a normalized [0, 1] minimap click is centered cleanly.
- */
 export function minimapClickToViewport(
   clickNorm: Point2D,
   currentScale: number,
@@ -299,9 +364,6 @@ export function minimapClickToViewport(
   );
 }
 
-/**
- * Real-world bounding box of a room polygon in meters (based on 76.0m × 57.2m TQB CAD scale).
- */
 export interface RoomBoundsMeters {
   minXM: number;
   minYM: number;
@@ -316,10 +378,6 @@ function clampUnit(n: number): number {
   return Math.max(0, Math.min(1, n));
 }
 
-/**
- * Convert a normalized [0.0, 1.0] floor coordinate into real-world building floor meters
- * (origin 0,0 at North-West corner of the 76.0m × 57.2m floorplate).
- */
 export function normalizedToFloorMeters(point: Point2D): Point2D {
   return {
     x: Number((clampUnit(point.x) * TQB_BUILDING_WIDTH_M).toFixed(2)),
@@ -327,9 +385,6 @@ export function normalizedToFloorMeters(point: Point2D): Point2D {
   };
 }
 
-/**
- * Convert real-world building floor meters back into normalized [0.0, 1.0] coordinates for API/DB storage.
- */
 export function floorMetersToNormalized(pointM: Point2D): Point2D {
   const safeX = Number.isFinite(pointM.x) ? pointM.x : TQB_BUILDING_WIDTH_M * 0.5;
   const safeY = Number.isFinite(pointM.y) ? pointM.y : TQB_BUILDING_DEPTH_M * 0.5;
@@ -339,9 +394,6 @@ export function floorMetersToNormalized(pointM: Point2D): Point2D {
   };
 }
 
-/**
- * Compute real-world bounding box in meters for a room polygon (returns null if < 3 vertices).
- */
 export function getRoomBoundsMeters(
   polygon: readonly Point2D[] | undefined | null
 ): RoomBoundsMeters | null {
@@ -376,10 +428,6 @@ export function getRoomBoundsMeters(
   };
 }
 
-/**
- * Convert a normalized [0.0, 1.0] sensor coordinate into room-local meters measured from
- * the North-West corner of the room's bounding box.
- */
 export function normalizedToRoomLocalMeters(
   point: Point2D,
   polygon: readonly Point2D[] | undefined | null
@@ -394,9 +442,6 @@ export function normalizedToRoomLocalMeters(
   };
 }
 
-/**
- * Convert room-local meters (distance from room's West & North edges) back into normalized [0.0, 1.0].
- */
 export function roomLocalMetersToNormalized(
   localXM: number,
   localYM: number,
@@ -414,10 +459,6 @@ export function roomLocalMetersToNormalized(
   });
 }
 
-/**
- * Resolve a sensible default normalized sensor coordinate for a room:
- * visual polygon interior center when available, falling back to floor center (0.5, 0.5).
- */
 export function getDefaultDevicePositionForRoom(
   room: RoomResponse | null | undefined
 ): Point2D {
@@ -439,9 +480,6 @@ export interface FormattedDevicePositionVi {
   isRoomLocal: boolean;
 }
 
-/**
- * Format a normalized sensor coordinate into human-readable Vietnamese real-world meters.
- */
 export function formatDevicePositionMetersVi(
   point: Point2D | null | undefined,
   polygon?: readonly Point2D[] | null
@@ -472,5 +510,3 @@ export function formatDevicePositionMetersVi(
     isRoomLocal: false,
   };
 }
-
-

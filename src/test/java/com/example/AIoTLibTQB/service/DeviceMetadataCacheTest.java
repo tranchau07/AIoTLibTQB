@@ -70,7 +70,6 @@ class DeviceMetadataCacheTest {
         assertThat(secondCall).isPresent();
         assertThat(secondCall.get().getId()).isEqualTo("dev-001");
 
-        // Repository chỉ bị gọi duy nhất 1 lần
         verify(deviceRepository, times(1)).findByHardwareId("ESP32_ROOM_101");
     }
 
@@ -79,14 +78,11 @@ class DeviceMetadataCacheTest {
     void invalidate_evictsEntryFromCache() {
         when(deviceRepository.findByHardwareId("ESP32_ROOM_101")).thenReturn(Optional.of(mockDevice));
 
-        // Lần 1: Cache miss -> gọi DB
         deviceMetadataCache.get("ESP32_ROOM_101");
         verify(deviceRepository, times(1)).findByHardwareId("ESP32_ROOM_101");
 
-        // Invalidate entry
         deviceMetadataCache.invalidate("ESP32_ROOM_101");
 
-        // Lần 2: Phải gọi DB lại
         deviceMetadataCache.get("ESP32_ROOM_101");
         verify(deviceRepository, times(2)).findByHardwareId("ESP32_ROOM_101");
     }

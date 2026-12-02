@@ -271,9 +271,9 @@ describe('3. RBAC Scope Parser & Capability Matrix (FE-RBAC-02, FE-RBAC-03)', ()
 
 describe('4. Metrics, Grades, and Bucket Count Validation (FE-API-06, FE-API-09, FE-UI-04)', () => {
   it('formats nullable metrics with "--" placeholder', () => {
-    expect(formatMetrics.temperature(24.56)).toBe('24.6 °C');
+    expect(formatMetrics.temperature(24.56)).toBe('24,6 °C');
     expect(formatMetrics.temperature(null)).toBe('--');
-    expect(formatMetrics.noise(43.2)).toBe('43.2 dBA');
+    expect(formatMetrics.noise(43.2)).toBe('43,2 dBA');
   });
 
   it('maps ComfortScore to Platinum/Gold/Silver/Bronze/Poor/N/A', () => {
@@ -283,25 +283,24 @@ describe('4. Metrics, Grades, and Bucket Count Validation (FE-API-06, FE-API-09,
     expect(resolveGradeFromScore(50)).toBe('Bronze');
     expect(resolveGradeFromScore(30)).toBe('Poor');
     expect(resolveGradeFromScore(null)).toBe('N/A');
-    expect(getGradeStyle('Platinum').hex).toBe('#10B981');
+    expect(getGradeStyle('Platinum').hex).toBe('#2E6B4F');
   });
 
   it('enforces max 1000 buckets and start < end', () => {
     const start = '2026-10-01T00:00:00Z';
     const end30Days = '2026-10-31T00:00:00Z';
-    // 30 days at 15m = 2880 buckets > 1000
+
     const check15m = validateBucketRange(start, end30Days, '15m');
     expect(check15m.valid).toBe(false);
     expect(check15m.errorCode).toBe(7002);
 
-    // 30 days at 1h = 720 buckets <= 1000
     const check1h = validateBucketRange(start, end30Days, '1h');
     expect(check1h.valid).toBe(true);
     expect(check1h.bucketCount).toBe(720);
 
     expect(recommendIntervalForRange(start, end30Days)).toBe('1d');
     expect(computeBucketCount(end30Days, start, '1h')).toBe(0);
-    expect(formatRelativeTimeVi(null)).toBe('Chưa từng kết nối');
+    expect(formatRelativeTimeVi(null)).toBe('Chưa kết nối');
   });
 });
 
@@ -310,13 +309,12 @@ describe('5. Spatial Floorplan IDW & Polygon Geometry (FE-VIZ-04, FE-VIZ-05, FE-
     const samples = [
       { x: 0.2, y: 0.2, value: 40, online: true },
       { x: 0.8, y: 0.8, value: 80, online: true },
-      { x: 0.2, y: 0.2, value: 999, online: false }, // offline ignored
+      { x: 0.2, y: 0.2, value: 999, online: false },
     ];
-    // Midpoint (0.5, 0.5) has equal distance to both online sensors -> average = 60
+
     const midVal = computeIdwValue(0.5, 0.5, samples);
     expect(midVal).toBeCloseTo(60, 3);
 
-    // Exact sensor coordinate returns exact value
     expect(computeIdwValue(0.2, 0.2, samples)).toBeCloseTo(40, 4);
   });
 
@@ -331,7 +329,6 @@ describe('5. Spatial Floorplan IDW & Polygon Geometry (FE-VIZ-04, FE-VIZ-05, FE-
     expect(isPointInPolygon({ x: 0.3, y: 0.3 }, validRect)).toBe(true);
     expect(isPointInPolygon({ x: 0.8, y: 0.8 }, validRect)).toBe(false);
 
-    // Bowtie self-intersecting polygon
     const selfIntersecting = [
       { x: 0.1, y: 0.1 },
       { x: 0.5, y: 0.5 },
@@ -397,7 +394,6 @@ describe('7. Remediation Verification: Kiosk Refresh, Custom RBAC, CSV Hygiene &
     useAuthStore.getState().setTokens('kiosk-access-1', 'kiosk-refresh-1', true);
     expect(useAuthStore.getState().isKioskSession).toBe(true);
 
-    // Silent refresh calls setTokens(access, refresh) without 3rd argument
     useAuthStore.getState().setTokens('kiosk-access-2', 'kiosk-refresh-2');
     expect(useAuthStore.getState().isKioskSession).toBe(true);
     expect(useAuthStore.getState().refreshToken).toBe('kiosk-refresh-2');
@@ -417,7 +413,6 @@ describe('7. Remediation Verification: Kiosk Refresh, Custom RBAC, CSV Hygiene &
     expect(customCap.canManageUsers).toBe(true);
     expect(customCap.canViewAlerts).toBe(false);
 
-    // Role with VIEW_ALERTS stripped should not have canViewAlerts
     const strippedLib = parseScopeString('LIBRARIAN READ_SENSOR_DATA', 'lib02');
     expect(buildCapabilities(strippedLib).canViewAlerts).toBe(false);
   });
@@ -434,7 +429,7 @@ describe('7. Remediation Verification: Kiosk Refresh, Custom RBAC, CSV Hygiene &
       formatBottleneckReasonVi(
         'Average noise level (68.4 dBA) exceeded threshold (65.0 dBA)'
       )
-    ).toBe('Độ ồn trung bình (68.4 dBA) vượt ngưỡng cho phép (65.0 dBA)');
+    ).toBe('Độ ồn trung bình (68,4 dBA) vượt ngưỡng (65,0 dBA)');
   });
 
   it('rejects collinear zero-area or duplicate-vertex polygons and finds interior center for L-shapes (FE-GEO-01, FE-GEO-02)', () => {
@@ -453,7 +448,6 @@ describe('7. Remediation Verification: Kiosk Refresh, Custom RBAC, CSV Hygiene &
     ];
     expect(validateBoundaryPolygon(duplicateVertex).valid).toBe(false);
 
-    // Concave L-shaped polygon where bounding-box center lies outside
     const lShape = [
       { x: 0.1, y: 0.1 },
       { x: 0.2, y: 0.1 },
@@ -626,7 +620,7 @@ describe('8. TQB CAD 1:100 Floorplan Presets, 7-Layer Weather Palettes, Adaptive
 
     const microZones = synthesizeAnonymousMicroZones(mockRoom, baseTel);
     expect(microZones.length).toBeGreaterThanOrEqual(2);
-    // Ensure distinct spatial values so Case C diffusion renders multi-bay thermal gradients
+
     const values = new Set(microZones.map((z) => z.metrics.comfortScore));
     expect(values.size).toBeGreaterThan(1);
 
@@ -682,7 +676,6 @@ describe('9. Label declutter LOD & collision avoidance', () => {
       placements[0].x !== 250 || placements[0].y !== 220
     ).toBe(true);
 
-    // Verify bounding box of placed label does not intersect obstacle circle (r=12 + 4px margin)
     const boxLeft = placements[0].x - 36;
     const boxRight = placements[0].x + 36;
     const boxTop = placements[0].y - 10;
@@ -784,7 +777,6 @@ describe('9. Label declutter LOD & collision avoidance', () => {
       viewport
     );
 
-    // Selected room (index 1) gets exact anchor (250, 220), normal room (index 0) is shifted
     expect(placements[1]).toEqual({
       id: 'room-selected',
       x: 250,
@@ -845,13 +837,13 @@ describe('10. Synthetic Data Transparency, Stale Telemetry, Sticky Toast & Touch
 
   it('evaluates isTelemetryStale boundary cases (4m59s, 5m00s, 5m01s, and synthetic)', () => {
     const nowMs = Date.parse('2026-11-12T12:05:00.000Z');
-    // 4m59s old -> false
+
     expect(isTelemetryStale('2026-11-12T12:00:01.000Z', nowMs)).toBe(false);
-    // 5m00s old (exact 300,000ms) -> false (> 300_000 is stale)
+
     expect(isTelemetryStale('2026-11-12T12:00:00.000Z', nowMs)).toBe(false);
-    // 5m01s old -> true
+
     expect(isTelemetryStale('2026-11-12T11:59:59.000Z', nowMs)).toBe(true);
-    // Synthetic data is never flagged as stale sensor data
+
     expect(isTelemetryStale('2026-11-12T10:00:00.000Z', nowMs, true)).toBe(
       false
     );
@@ -950,7 +942,6 @@ describe('11. Alert Acknowledge Deep-Link to Floorplan Room & Sensor Node', () =
       })
     ).toBe('wifiRssi');
 
-    // Bản ghi cũ không có metricType -> suy luận đúng từ message cho AIR_UNHEALTHY & SENSOR_MALFUNCTION
     expect(
       resolveAlertHeatmapLayer({
         type: 'AIR_UNHEALTHY',
@@ -964,14 +955,14 @@ describe('11. Alert Acknowledge Deep-Link to Floorplan Room & Sensor Node', () =
         message: 'Book storage humidity (64.0 %RH) exceeded max threshold (60.0 %RH)',
       })
     ).toBe('humidity');
-    // Kiểm tra không bị false-positive từ chữ 'rh' trong 'overheat'
+
     expect(
       resolveAlertHeatmapLayer({
         type: 'SENSOR_MALFUNCTION',
         message: 'Sensor overheat detected (48.0 °C)',
       })
     ).toBe('temperature');
-    // Mặc định AIR_UNHEALTHY không gợi ý -> pm2_5; SENSOR_MALFUNCTION không gợi ý -> temperature
+
     expect(
       resolveAlertHeatmapLayer({
         type: 'AIR_UNHEALTHY',
@@ -1032,7 +1023,6 @@ describe('11. Alert Acknowledge Deep-Link to Floorplan Room & Sensor Node', () =
       })
     ).toEqual({ unit: undefined, decimals: 0, isOffline: true });
 
-    // Legacy record fallback (missing unit and metricType)
     expect(
       resolveAlertValueFormat({
         type: 'AIR_UNHEALTHY',

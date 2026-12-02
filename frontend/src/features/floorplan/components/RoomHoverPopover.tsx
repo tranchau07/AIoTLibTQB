@@ -10,9 +10,10 @@ import type {
   PlaybackRoomState,
 } from '@/lib/floorplan/timeAnalysis';
 import {
-  METRIC_LAYER_META,
   getMetricStatusSymbol,
+  METRIC_LAYER_META,
 } from '@/lib/floorplan/weatherPalette';
+import { useFloorplanI18n } from '@/i18n';
 import type { RoomResponse, RoomType } from '@/types/api';
 
 export interface RoomHoverPopoverProps {
@@ -29,55 +30,47 @@ export interface RoomHoverPopoverProps {
   className?: string;
 }
 
-const ROOM_TYPE_LABEL_VI: Record<RoomType, string> = {
-  STUDY_ROOM: 'Phòng đọc',
-  BOOK_STORAGE: 'Kho sách / Bảo quản',
-  CIRCULATION_HALL: 'Sảnh lưu thông',
-};
-
 function buildSparklinePoints(
   values: readonly number[],
-  width = 148,
-  height = 30
-): { polyline: string; lastX: number; lastY: number } {
-  const safe = values.length > 0 ? values : [0];
-  const minVal = Math.min(...safe);
-  const maxVal = Math.max(...safe);
-  const span = Math.max(0.01, maxVal - minVal);
-  const padX = 4;
-  const padY = 4;
-  const usableW = Math.max(1, width - padX * 2);
-  const usableH = Math.max(1, height - padY * 2);
+  width: number,
+  height: number
+): string {
+  if (values.length < 2) return '';
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const padY = 3;
+  const usableH = Math.max(4, height - padY * 2);
 
-  if (safe.length === 1) {
-    const midY = height / 2;
-    return {
-      polyline: `${padX},${midY.toFixed(1)} ${(width - padX).toFixed(1)},${midY.toFixed(1)}`,
-      lastX: width - padX,
-      lastY: midY,
-    };
+  return values
+    .map((val, idx) => {
+      const x = (idx / (values.length - 1)) * width;
+      const y = height - padY - ((val - min) / span) * usableH;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+}
+
+function statusPillClasses(
+  level: 'NORMAL' | 'WARNING' | 'CRITICAL' | 'NO_DATA'
+): string {
+  if (level === 'CRITICAL') {
+    return 'border-status-danger-border bg-status-danger-bg text-status-danger';
   }
-
-  const pts = safe.map((v, idx) => {
-    const x = padX + (idx / (safe.length - 1)) * usableW;
-    const normY = (v - minVal) / span;
-    const y = padY + (1 - normY) * usableH;
-    return { x, y };
-  });
-
-  const last = pts[pts.length - 1];
-  return {
-    polyline: pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '),
-    lastX: last.x,
-    lastY: last.y,
-  };
+  if (level === 'WARNING') {
+    return 'border-status-warn-border bg-status-warn-bg text-status-warn';
+  }
+  if (level === 'NORMAL') {
+    return 'border-status-good-border bg-status-good-bg text-status-good';
+  }
+  return 'border-border-base bg-page text-ink-muted';
 }
 
 export function RoomHoverPopover({
   room,
   layer,
   value,
-  historyValues,
+  historyValues = [],
   oneHourDelta,
   playbackState,
   openAlertsCount = 0,
@@ -86,172 +79,153 @@ export function RoomHoverPopover({
   onInspectRoom,
   className = '',
 }: RoomHoverPopoverProps) {
-  const effectiveRoomType = room.type ?? preset?.roomType ?? 'STUDY_ROOM';
-  const status = getMetricStatusSymbol(
-    layer,
-    value,
-    effectiveRoomType,
-    room.thresholds
-  );
-  const meta = METRIC_LAYER_META[layer];
+  const { fp } = useFloorplanI18n();
+  const roomType = room.type ?? preset?.roomType ?? 'STUDY_ROOM';
+  const status = getMetricStatusSymbol(layer, value, roomType);
+  const meta = METRIC_LAYER_META[layer] ?? METRIC_LAYER_META.comfortScore;
 
-  const series =
-    historyValues && historyValues.length > 0
-      ? historyValues
-      : typeof value === 'number' && Number.isFinite(value)
-        ? [value]
-        : [];
-  const spark = buildSparklinePoints(series);
-
-  const badgeClass =
+  const sparklinePts = buildSparklinePoints(historyValues, 152, 26);
+  const sparkStroke =
     status.level === 'CRITICAL'
-      ? 'border-rose-400/50 bg-rose-950/90 text-rose-100'
+      ? '#B53D3D'
       : status.level === 'WARNING'
-        ? 'border-amber-400/50 bg-amber-950/90 text-amber-100'
-        : status.level === 'NO_DATA'
-          ? 'border-slate-500/50 bg-slate-800 text-slate-200'
-          : 'border-sky-400/40 bg-sky-950/85 text-sky-100';
+        ? '#A66E1B'
+        : '#2F5D7C';
 
-  const strokeColor =
-    status.level === 'CRITICAL'
-      ? '#FCA5A5'
-      : status.level === 'WARNING'
-        ? '#FDE047'
-        : '#38BDF8';
+  const reliabilityBadgeClass =
+    reliability?.state === 'MEASURED'
+      ? 'border-status-good-border bg-status-good-bg text-status-good'
+      : reliability?.state === 'INTERPOLATED'
+        ? 'border-border-base bg-primary-soft text-primary'
+        : reliability?.state === 'BLINDSPOT' ||
+            reliability?.subKind === 'BLINDSPOT_OFFLINE'
+          ? 'border-status-warn-border bg-status-warn-bg text-status-warn'
+          : 'border-border-base bg-page text-ink-muted';
+
+  const isHigherBetter = layer === 'comfortScore' || layer === 'wifiRssi';
+  const deltaPositive =
+    oneHourDelta?.hasBaseline && oneHourDelta.trend !== 'STABLE'
+      ? isHigherBetter
+        ? oneHourDelta.trend === 'UP'
+        : oneHourDelta.trend === 'DOWN'
+      : null;
 
   return (
     <div
       data-testid="room-hover-popover"
       role="dialog"
-      aria-label={`Thông tin nhanh ${room.code} ${room.name}`}
-      className={`w-72 rounded-xl border border-slate-700 bg-slate-950/95 p-3 text-xs text-slate-50 shadow-2xl backdrop-blur ${className}`}
+      aria-label={`${room.code} — ${room.name}`}
+      className={`w-[252px] rounded-surface border border-border-base bg-surface p-3 text-caption text-ink shadow-overlay ${className}`}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
-            <span className="font-mono font-bold text-slate-100">
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono text-caption font-semibold text-primary">
               {room.code}
             </span>
-            <span>·</span>
-            <span>{ROOM_TYPE_LABEL_VI[effectiveRoomType]}</span>
-            {openAlertsCount > 0 && (
-              <span className="rounded bg-rose-700 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
-                !{openAlertsCount}
-              </span>
-            )}
+            <span className="text-caption text-ink-muted">
+              · {fp.roomTypes[roomType]}
+            </span>
           </div>
-          <p className="mt-0.5 truncate text-xs font-semibold text-slate-50">
+          <p className="mt-0.5 truncate text-xs font-semibold text-ink">
             {room.name}
           </p>
         </div>
-        <div className="shrink-0 text-right">
-          <p className="font-mono text-sm font-bold text-sky-300 tabular-nums">
-            {formatLayerMetricValue(value, layer)}
-          </p>
-          <p className="text-[10px] text-slate-300">{meta.shortLabel}</p>
-        </div>
+
+        <span
+          className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-caption font-medium ${statusPillClasses(
+            status.level
+          )}`}
+        >
+          <span aria-hidden="true">{status.symbol}</span>
+          <span>{status.labelVi}</span>
+        </span>
       </div>
 
-      {oneHourDelta && (
-        <div
-          data-testid="popover-delta-1h"
-          className="mt-1.5 flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900/90 px-2 py-1 text-[11px]"
-        >
-          <span className="text-slate-300">So với 1 giờ trước</span>
+      <div className="mt-2.5 flex items-baseline justify-between gap-2 border-t border-border-subtle pt-2">
+        <div className="min-w-0">
+          <p className="text-caption text-ink-muted">
+            {fp.metricShortLabels[layer] ?? meta.label}
+          </p>
+          <p className="mt-0.5 font-mono text-base font-semibold text-ink tabular-nums">
+            {formatLayerMetricValue(value, layer)}
+          </p>
+        </div>
+
+        {oneHourDelta && oneHourDelta.hasBaseline && oneHourDelta.text && (
           <span
-            className={`font-mono font-semibold tabular-nums ${
-              !oneHourDelta.hasBaseline
-                ? 'text-slate-400'
-                : oneHourDelta.trend === 'STABLE'
-                  ? 'text-slate-200'
-                  : (layer === 'comfortScore' || layer === 'wifiRssi')
-                    ? oneHourDelta.trend === 'DOWN'
-                      ? 'text-rose-300'
-                      : 'text-emerald-300'
-                    : oneHourDelta.trend === 'UP'
-                      ? 'text-amber-300'
-                      : 'text-emerald-300'
+            data-testid="popover-delta-1h"
+            className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-caption font-medium tabular-nums ${
+              deltaPositive === true
+                ? 'border-status-good-border bg-status-good-bg text-status-good'
+                : deltaPositive === false
+                  ? 'border-status-danger-border bg-status-danger-bg text-status-danger'
+                  : 'border-border-base bg-page text-ink-muted'
             }`}
           >
             {oneHourDelta.text}
           </span>
-        </div>
+        )}
+      </div>
+
+      {status.thresholdSummaryVi && (
+        <p className="mt-1 text-caption text-ink-muted">
+          {status.thresholdSummaryVi}
+        </p>
       )}
 
-      {playbackState?.propagationLabelVi && (
+      {playbackState && (
         <div
           data-testid="popover-playback-role"
-          className={`mt-1.5 rounded border px-2 py-1 text-[11px] font-semibold ${
-            playbackState.propagationRole === 'ORIGIN'
-              ? 'border-rose-400/60 bg-rose-950/90 text-rose-100'
-              : playbackState.propagationRole === 'SPREAD'
-                ? 'border-amber-400/60 bg-amber-950/90 text-amber-100'
-                : 'border-emerald-400/50 bg-emerald-950/80 text-emerald-100'
-          }`}
+          className="mt-2 rounded border border-border-base bg-page px-2 py-1 text-caption text-ink"
         >
-          Diễn biến: {playbackState.propagationLabelVi}
+          {playbackState.propagationLabelVi}
         </div>
       )}
 
-      {/* Status + Threshold Comparison */}
-      <div
-        className={`mt-2 flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-[11px] font-semibold ${badgeClass}`}
-      >
-        <span className="flex items-center gap-1">
-          <span aria-hidden="true">{status.symbol}</span>
-          <span>{status.labelVi}</span>
-        </span>
-        <span className="shrink-0 font-mono text-[10px] opacity-90">
-          {status.thresholdSummaryVi}
-        </span>
-      </div>
-
-      {/* Short Trend Sparkline */}
-      <div className="mt-2 rounded-lg border border-slate-800 bg-slate-900/90 px-2 py-1.5">
-        <div className="mb-1 flex items-center justify-between text-[10px] text-slate-300">
-          <span>Xu hướng gần đây ({series.length} mẫu)</span>
-          {series.length >= 2 && (
-            <span className="font-mono">
-              {series[0].toFixed(1)} → {series[series.length - 1].toFixed(1)}
+      {sparklinePts && (
+        <div className="mt-2 rounded border border-border-subtle bg-page px-2 py-1.5">
+          <div className="mb-1 flex items-center justify-between text-caption text-ink-muted">
+            <span>{fp.popover.trendTitle}</span>
+            <span className="font-mono tabular-nums">
+              {historyValues.length} pts
             </span>
-          )}
+          </div>
+          <svg
+            data-testid="popover-sparkline"
+            viewBox="0 0 152 26"
+            className="h-6 w-full overflow-visible"
+            role="img"
+            aria-label={fp.popover.trendTitle}
+          >
+            <polyline
+              fill="none"
+              stroke={sparkStroke}
+              strokeWidth="1.75"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              points={sparklinePts}
+            />
+          </svg>
         </div>
-        <svg
-          data-testid="popover-sparkline"
-          viewBox="0 0 148 30"
-          className="h-7 w-full overflow-visible"
-          aria-hidden="true"
-        >
-          <polyline
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            points={spark.polyline}
-          />
-          {series.length > 0 && (
-            <circle cx={spark.lastX} cy={spark.lastY} r="2.8" fill={strokeColor} />
-          )}
-        </svg>
-      </div>
+      )}
 
-      {/* Data Reliability Summary (Manager-friendly wording) */}
       {reliability && (
         <div
           data-testid="popover-reliability"
-          className="mt-2 rounded-lg border border-slate-800 bg-slate-900/80 px-2 py-1.5 text-[11px]"
-          title={reliability.tooltipText}
+          className="mt-2 rounded border border-border-subtle bg-page p-2"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold text-slate-200">
-              Độ tin cậy: {reliability.badgeText}
+            <span
+              className={`rounded border px-1.5 py-0.5 text-caption font-medium ${reliabilityBadgeClass}`}
+            >
+              {reliability.badgeText}
             </span>
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-sky-200">
+            <span className="text-caption font-medium text-ink-muted">
               {reliability.qualityLabel}
             </span>
           </div>
-          <p className="mt-0.5 text-[10px] leading-snug text-slate-300">
+          <p className="mt-1 text-caption leading-snug text-ink-muted">
             {reliability.tooltipText}
           </p>
         </div>
@@ -264,14 +238,14 @@ export function RoomHoverPopover({
             e.stopPropagation();
             onInspectRoom(room);
           }}
-          className="mt-2 flex w-full items-center justify-center gap-1 rounded-lg bg-sky-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400"
+          className="mt-2.5 flex h-9 w-full items-center justify-center gap-1.5 rounded-control bg-primary px-3 text-caption font-medium text-surface transition-colors hover:bg-primary/90"
         >
           <span>
             {status.isExceedingThreshold || openAlertsCount > 0
-              ? 'Xử lý & Xem chi tiết'
-              : 'Mở chi tiết phòng'}
+              ? fp.popover.handleAndInspect
+              : fp.popover.openRoomDetail}
           </span>
-          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+          <ArrowUpRight className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
         </button>
       )}
     </div>

@@ -339,9 +339,6 @@ function projectPolygonOnAxis(
   return { min, max };
 }
 
-/**
- * Kiểm tra va chạm / chồng lấn giữa 2 hộp xoay OBB theo hệ mét thực bằng Định lý trục tách (SAT).
- */
 export function doFurnitureItemsOverlap(
   a: Pick<FurnitureItem, 'typeId' | 'x' | 'y' | 'widthM' | 'depthM' | 'rotationDeg'>,
   b: Pick<FurnitureItem, 'typeId' | 'x' | 'y' | 'widthM' | 'depthM' | 'rotationDeg'>,
@@ -376,10 +373,6 @@ export function doFurnitureItemsOverlap(
   return true;
 }
 
-/**
- * Kiểm tra xem vật thể nội thất có đè lên Cột chịu lực BTCT (0.60m × 0.60m) trong phòng không.
- * Bỏ qua các đối tượng không chắn lối đi (IOT_NODE, DOOR).
- */
 export function doesFurnitureOverlapColumn(
   item: Pick<FurnitureItem, 'typeId' | 'x' | 'y' | 'widthM' | 'depthM' | 'rotationDeg'>,
   columnsNorm?: readonly Point2D[] | null,
@@ -499,10 +492,6 @@ export function validateFurnitureLayout(
   };
 }
 
-/**
- * Căn hàng / Dàn đều nhiều đối tượng nội thất đang chọn (bỏ qua vật thể đang locked).
- * Giữ nguyên ranh giới phòng nếu polygonNorm được cung cấp.
- */
 export function alignFurnitureItems(
   items: readonly FurnitureItem[],
   selectedIds: readonly string[],
@@ -655,10 +644,6 @@ function makeUniqueFurnitureId(typeId: string): string {
   return `furn_${slug}_${Date.now().toString(36)}_${rand}`;
 }
 
-/**
- * Tự động đánh số tên chuẩn cho nội thất mới thêm vào phòng:
- * "Bàn dài số 1", "Bàn dài số 2", "Ghế đơn số 1"...
- */
 export function generateNextFurnitureLabel(
   typeId: string,
   existingItems: readonly FurnitureItem[],
@@ -689,9 +674,6 @@ export function generateNextFurnitureLabel(
   return `${base} số ${maxIdx + 1}`;
 }
 
-/**
- * Tăng số thứ tự khi nhân bản một món đồ (VD: "Bàn dài số 1" -> "Bàn dài số 2").
- */
 export function incrementFurnitureLabel(
   baseLabel: string | undefined,
   existingLabels: readonly (string | undefined)[],
@@ -762,10 +744,6 @@ function isPlacementCandidateValid(
   return true;
 }
 
-/**
- * Quét xoắn ốc theo mét (step 0.4m, bán kính tới 28m) để tìm vị trí hợp lệ gần nhất
- * thỏa mãn đồng thời: trong ranh giới tường, không đè cột BTCT, không chồng đồ có sẵn.
- */
 export function findNearestValidPlacement(
   candidateTemplate: Pick<
     FurnitureItem,
@@ -836,10 +814,6 @@ export function findNearestValidPlacement(
   };
 }
 
-/**
- * Nhân bản thẳng hàng thông minh (+1 hoặc x3) dọc theo hướng xoay của vật thể gốc,
- * tự nhảy hàng song song hoặc dò vị trí trống nếu chạm tường/cột/đồ khác.
- */
 export function duplicateFurnitureItemsSmartly(
   allItems: readonly FurnitureItem[],
   selectedIds: readonly string[],
@@ -873,7 +847,6 @@ export function duplicateFurnitureItemsSmartly(
     for (let copyIdx = 0; copyIdx < countCopies; copyIdx++) {
       let chosenNorm: Point2D | null = null;
 
-      // Thử xếp nối tiếp dọc trục chính và dịch hàng song song khi cần
       const candidateOffsets: Array<{ along: number; across: number }> = [
         { along: stepAlongM, across: 0 },
         { along: -stepAlongM, across: 0 },
@@ -953,11 +926,6 @@ export function duplicateFurnitureItemsSmartly(
   return clones;
 }
 
-/**
- * Tính vị trí kéo thả thông minh:
- * 1) Hút lưới snapStepM (0.10m) nếu snapEnabled = true
- * 2) Hút gióng hàng tự động (< 0.12m) theo tâm hoặc mép các món lân cận và trả về các đường AlignmentGuide.
- */
 export function computeSmartDragPosition(
   draggedItem: Pick<FurnitureItem, 'id' | 'x' | 'y' | 'widthM' | 'depthM' | 'rotationDeg'>,
   rawNorm: Point2D,

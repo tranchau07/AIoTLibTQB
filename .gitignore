@@ -53,6 +53,14 @@ mosquitto/config/password.txt
 # Temporary agent logs
 .agents/teamwork/
 
+# Acceptance video recorder generated outputs
+tools/acceptance-recorder/output/
+tools/furniture-layout/output*/
+
+# Python bytecode caches
+__pycache__/
+*.pyc
+
 # OS generated files
 .DS_Store
 Thumbs.db

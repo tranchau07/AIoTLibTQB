@@ -11,14 +11,10 @@ import type {
 
 const pt = (x: number, y: number): Point2D => ({ x, y });
 
-/**
- * Tỷ lệ khung hình chuẩn của tòa nhà Thư viện Tạ Quang Bửu (76.0m Đông-Tây × 57.2m Bắc-Nam).
- * 1:100 AutoCAD MediaBox [0 0 2384 3370] Rotate 270 -> aspectRatio = 57.2 / 76.0 ≈ 0.75263
- */
 export const TQB_BUILDING_WIDTH_M = 76.0;
 export const TQB_BUILDING_DEPTH_M = 57.2;
 export const TQB_BUILDING_ASPECT_RATIO =
-  TQB_BUILDING_DEPTH_M / TQB_BUILDING_WIDTH_M; // ~0.75263158
+  TQB_BUILDING_DEPTH_M / TQB_BUILDING_WIDTH_M;
 
 export type LandmarkKind =
   | 'STAIRS'
@@ -53,7 +49,7 @@ export interface TqbReadingBay {
   readonly posY: number;
   readonly seatCapacity: number;
   readonly tags: readonly StudySpotTag[];
-  /** Độ lệch vi khí hậu đặc trưng của phân khu bàn đọc so với trung bình phòng */
+
   readonly microOffsets: {
     readonly tempDelta: number;
     readonly noiseDelta: number;
@@ -109,9 +105,6 @@ export interface WayfindingRoute {
   readonly distanceMeters: number;
 }
 
-/**
- * Hệ thống mốc định vị kiến trúc chuẩn trên mặt bằng TQB (4 cụm thang bộ góc, 2 thang máy trung tâm, WC, Cổng từ, Giếng trời).
- */
 export const TQB_LANDMARKS: readonly TqbLandmark[] = [
   {
     id: 'ELEV_W',
@@ -195,9 +188,6 @@ export const TQB_LANDMARKS: readonly TqbLandmark[] = [
   },
 ];
 
-/**
- * Lưới cột chịu lực BTCT tiêu biểu bên trong các phòng đọc lớn (chuẩn hóa từ layer BTCT trong PDF 1:100).
- */
 export const TQB_NORTH_HALL_COLUMNS: readonly Point2D[] = [
   pt(0.399, 0.032),
   pt(0.5, 0.032),
@@ -217,14 +207,8 @@ export const TQB_EAST_HALL_COLUMNS: readonly Point2D[] = [
   pt(0.978, 0.536),
 ];
 
-/**
- * Danh mục Preset Phòng thực tế của Thư viện Tạ Quang Bửu (Tầng 1, 2, 3, 4, 5)
- * Đã hiệu chuẩn 1:1 với bản vẽ CAD `Mat bang Thu vien TQB.pdf`.
- */
 export const TQB_ROOM_PRESETS: readonly TqbRoomPreset[] = [
-  // ============================================================================
-  // TẦNG 1 (Trang 1 - Tổng diện tích 4586.19 m²)
-  // ============================================================================
+
   {
     code: 'TQB_101',
     legacyCodes: ['ROOM_001', 'LOBBY_101'],
@@ -628,9 +612,6 @@ export const TQB_ROOM_PRESETS: readonly TqbRoomPreset[] = [
     ],
   },
 
-  // ============================================================================
-  // TẦNG 2 (Trang 2 - Tổng diện tích 3719.54 m², Thông tầng 374.8 m²)
-  // ============================================================================
   {
     code: 'TQB_201',
     legacyCodes: ['ROOM_201'],
@@ -842,9 +823,6 @@ export const TQB_ROOM_PRESETS: readonly TqbRoomPreset[] = [
     ],
   },
 
-  // ============================================================================
-  // TẦNG 3 (Trang 3 - Tổng diện tích 3550.89 m², Thông tầng 417.87 m²)
-  // ============================================================================
   {
     code: 'TQB_301',
     legacyCodes: ['ROOM_301'],
@@ -1372,9 +1350,6 @@ export const TQB_ROOM_PRESETS: readonly TqbRoomPreset[] = [
     ],
   },
 
-  // ============================================================================
-  // TẦNG 4 (Trang 4 - Tổng diện tích 3550.89 m², Thông tầng 417.87 m²)
-  // ============================================================================
   {
     code: 'TQB_401',
     name: 'Phòng Đọc Chuyên Ngành Trung Tâm 401',
@@ -1492,9 +1467,6 @@ export const TQB_ROOM_PRESETS: readonly TqbRoomPreset[] = [
     ],
   },
 
-  // ============================================================================
-  // TẦNG 5 (Trang 5 - Tổng diện tích 3408.03 m², Thông tầng 417.87 m²)
-  // ============================================================================
   {
     code: 'TQB_501',
     name: 'Phòng Đọc Chuyên Ngành Lớn 501 (Cánh Bắc)',
@@ -1778,7 +1750,7 @@ export const TQB_ROOM_PRESETS: readonly TqbRoomPreset[] = [
       },
     ],
   },
-  // Cụm 8 Phòng Làm Việc Theo Nhóm Nhỏ (25.97 m² – 41.47 m²) dọc hành lang Nam Tầng 5
+
   {
     code: 'TQB_506',
     name: 'Phòng Thảo Luận Nhóm 506 (37.7 m²)',
@@ -2089,9 +2061,6 @@ export const TQB_ROOM_PRESETS: readonly TqbRoomPreset[] = [
   },
 ];
 
-/**
- * Trả về đường dẫn file SVG lớp nền kiến trúc CAD TQB cho tầng tương ứng.
- */
 export function getFloorCadSvgPath(floor: number): string {
   if (floor <= 1) return '/floorplans/tqb-floor-1.svg';
   if (floor === 2) return '/floorplans/tqb-floor-2.svg';
@@ -2100,32 +2069,22 @@ export function getFloorCadSvgPath(floor: number): string {
   return '/floorplans/tqb-floor-5.svg';
 }
 
-/**
- * Lấy danh sách mốc định vị (Cầu thang, Thang máy, WC, Giếng trời) của tầng.
- */
 export function getFloorLandmarks(floor: number): readonly TqbLandmark[] {
   const effectiveFloor = floor <= 1 ? 1 : floor;
   return TQB_LANDMARKS.filter((lm) => lm.floors.includes(effectiveFloor));
 }
 
-/**
- * Lấy danh sách toàn bộ Preset phòng TQB của một tầng.
- */
 export function getFloorRoomPresets(floor: number): readonly TqbRoomPreset[] {
   const effectiveFloor = floor === 0 ? 1 : floor;
   return TQB_ROOM_PRESETS.filter((preset) => preset.floor === effectiveFloor);
 }
 
-/**
- * Khớp một RoomResponse từ Backend với TqbRoomPreset chuẩn.
- */
 export function resolveRoomPreset(
   room: Pick<RoomResponse, 'code' | 'name' | 'floor' | 'boundaryPolygon'>,
   indexOnFloor = 0
 ): TqbRoomPreset | null {
   const normalizedCode = room.code.trim().toUpperCase();
 
-  // 1. Khớp trực tiếp theo mã TQB hoặc legacyCodes
   const directMatch = TQB_ROOM_PRESETS.find(
     (p) =>
       p.code.toUpperCase() === normalizedCode ||
@@ -2134,7 +2093,6 @@ export function resolveRoomPreset(
   );
   if (directMatch) return directMatch;
 
-  // 2. Khớp theo tầng và từ khóa tên phòng
   const effectiveFloor = room.floor === 0 ? 1 : room.floor;
   const floorPresets = getFloorRoomPresets(effectiveFloor);
   if (floorPresets.length === 0) return null;
@@ -2152,13 +2110,9 @@ export function resolveRoomPreset(
   );
   if (byName) return byName;
 
-  // 3. Fallback theo thứ tự phòng trên tầng
-  return floorPresets[indexOnFloor % floorPresets.length] ?? null;
+  return null;
 }
 
-/**
- * Lấy đa giác chuẩn hóa để vẽ cho RoomResponse.
- */
 export function resolveRoomPolygon(
   room: Pick<RoomResponse, 'code' | 'name' | 'floor' | 'boundaryPolygon'>,
   indexOnFloor = 0
@@ -2188,11 +2142,6 @@ function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
-/**
- * Tổng hợp các Phân khu Bàn đọc Ẩn danh (Anonymous Reading Bays / Micro-zones) cho Role USER / VIEWER.
- * Tuân thủ tuyệt đối FE-VIZ-09: KHÔNG lộ hardwareId hay thông tin phần cứng ESP32,
- * nhưng vẫn tái tạo vùng chuyển màu đa tâm (Case C Gaussian Diffusion) dựa trên telemetry thực của phòng.
- */
 export function synthesizeAnonymousMicroZones(
   room: RoomResponse,
   roomTelemetry: TelemetryResponse | null | undefined,
@@ -2294,10 +2243,6 @@ export function synthesizeAnonymousMicroZones(
   ];
 }
 
-/**
- * Tính toán lộ trình dẫn đường đi bộ (Wayfinding Route) từ Thang máy / Cầu thang bộ gần nhất
- * tới cửa phòng và phân khu bàn đọc được chọn, kèm khoảng cách thực tế bằng mét (theo khung 76.0m × 57.2m).
- */
 export function computeWayfindingPath(
   room: RoomResponse,
   targetPointOverride?: Point2D | null,
@@ -2371,10 +2316,6 @@ export function computeWayfindingPath(
   };
 }
 
-/**
- * Tạo Telemetry mẫu thực tế theo đặc trưng từng phòng TQB cho các phòng Preset chưa có bản ghi trực tiếp từ Backend
- * (gắn cờ isSynthetic: true để minh bạch dữ liệu mô phỏng).
- */
 export function buildPresetFallbackTelemetry(
   room: RoomResponse,
   indexOnFloor: number
@@ -2442,4 +2383,3 @@ export function buildPresetFallbackTelemetry(
     isSynthetic: true,
   };
 }
-

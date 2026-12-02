@@ -3,13 +3,19 @@
 import React from 'react';
 import {
   AlertTriangle,
-  Clock,
   CheckCircle2,
-  Volume2,
-  Wind,
-  WifiOff,
+  Clock,
   Cpu,
+  Volume2,
+  WifiOff,
+  Wind,
 } from 'lucide-react';
+import {
+  SeverityBadge,
+  StatusIndicator,
+  type StatusTone,
+} from '@/components/ui/Status';
+import { useI18n } from '@/i18n';
 import type {
   AlertResponse,
   AlertSeverity,
@@ -25,19 +31,19 @@ export interface SeverityMetaConfig {
 export const ALERT_SEVERITY_META: Record<AlertSeverity, SeverityMetaConfig> = {
   CRITICAL: {
     labelVi: 'Khẩn cấp',
-    badgeClass: 'border-rose-300 bg-rose-100 text-rose-900 font-semibold',
+    badgeClass: 'rounded-badge bg-status-danger-bg text-status-danger font-medium',
   },
   HIGH: {
     labelVi: 'Cao',
-    badgeClass: 'border-red-200 bg-red-50 text-red-700 font-semibold',
+    badgeClass: 'text-ink font-medium',
   },
   MEDIUM: {
     labelVi: 'Trung bình',
-    badgeClass: 'border-amber-200 bg-amber-50 text-amber-800',
+    badgeClass: 'text-ink-muted',
   },
   LOW: {
     labelVi: 'Thấp',
-    badgeClass: 'border-slate-200 bg-slate-100 text-slate-700',
+    badgeClass: 'text-ink-muted',
   },
 };
 
@@ -46,14 +52,7 @@ export function AlertSeverityBadge({
 }: {
   severity?: AlertSeverity;
 }) {
-  const meta = ALERT_SEVERITY_META[severity] ?? ALERT_SEVERITY_META.MEDIUM;
-  return (
-    <span
-      className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] ${meta.badgeClass}`}
-    >
-      {meta.labelVi}
-    </span>
-  );
+  return <SeverityBadge severity={severity} />;
 }
 
 export interface BadgeStyleConfig {
@@ -68,29 +67,29 @@ export const ALERT_STATUS_META: Record<AlertStatus, BadgeStyleConfig> = {
   FIRING: {
     labelVi: 'Kích hoạt',
     shortCode: 'FIRING',
-    icon: <AlertTriangle className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />,
-    dotClass: 'bg-red-500 animate-pulse',
+    icon: <AlertTriangle size={16} strokeWidth={1.5} className="text-ink-muted" aria-hidden="true" />,
+    dotClass: 'bg-status-danger',
     badgeClass: 'badge-danger',
   },
   PENDING: {
     labelVi: 'Chờ xác nhận',
     shortCode: 'PENDING',
-    icon: <Clock className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />,
-    dotClass: 'bg-amber-500',
+    icon: <Clock size={16} strokeWidth={1.5} className="text-ink-muted" aria-hidden="true" />,
+    dotClass: 'bg-status-warn',
     badgeClass: 'badge-warning',
   },
   ACKNOWLEDGED: {
     labelVi: 'Đã tiếp nhận',
     shortCode: 'ACKNOWLEDGED',
-    icon: <CheckCircle2 className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />,
-    dotClass: 'bg-brand-500',
-    badgeClass: 'badge-brand',
+    icon: <CheckCircle2 size={16} strokeWidth={1.5} className="text-ink-muted" aria-hidden="true" />,
+    dotClass: 'bg-status-warn',
+    badgeClass: 'badge-warning',
   },
   RESOLVED: {
-    labelVi: 'Đã đóng',
+    labelVi: 'Đã xử lý',
     shortCode: 'RESOLVED',
-    icon: <CheckCircle2 className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />,
-    dotClass: 'bg-emerald-500',
+    icon: <CheckCircle2 size={16} strokeWidth={1.5} className="text-ink-muted" aria-hidden="true" />,
+    dotClass: 'bg-status-ok',
     badgeClass: 'badge-success',
   },
 };
@@ -102,8 +101,8 @@ export const ALERT_TYPE_META: Record<
   NOISE_EXCEEDED: {
     labelVi: 'Vượt ngưỡng ồn',
     shortCode: 'NOISE_EXCEEDED',
-    icon: <Volume2 className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />,
-    dotClass: 'bg-rose-500',
+    icon: <Volume2 size={16} strokeWidth={1.5} className="text-ink-muted" aria-hidden="true" />,
+    dotClass: 'bg-status-danger',
     badgeClass: 'badge-danger',
     unit: 'dBA',
     decimals: 1,
@@ -111,8 +110,8 @@ export const ALERT_TYPE_META: Record<
   AIR_UNHEALTHY: {
     labelVi: 'Không khí kém',
     shortCode: 'AIR_UNHEALTHY',
-    icon: <Wind className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />,
-    dotClass: 'bg-amber-500',
+    icon: <Wind size={16} strokeWidth={1.5} className="text-ink-muted" aria-hidden="true" />,
+    dotClass: 'bg-status-warn',
     badgeClass: 'badge-warning',
     unit: 'µg/m³',
     decimals: 1,
@@ -120,8 +119,8 @@ export const ALERT_TYPE_META: Record<
   DEVICE_OFFLINE: {
     labelVi: 'Mất kết nối',
     shortCode: 'DEVICE_OFFLINE',
-    icon: <WifiOff className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />,
-    dotClass: 'bg-slate-400',
+    icon: <WifiOff size={16} strokeWidth={1.5} className="text-ink-muted" aria-hidden="true" />,
+    dotClass: 'bg-status-empty',
     badgeClass: 'badge-neutral',
     unit: undefined,
     decimals: 0,
@@ -129,8 +128,8 @@ export const ALERT_TYPE_META: Record<
   SENSOR_MALFUNCTION: {
     labelVi: 'Lỗi cảm biến',
     shortCode: 'SENSOR_MALFUNCTION',
-    icon: <Cpu className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />,
-    dotClass: 'bg-purple-500',
+    icon: <Cpu size={16} strokeWidth={1.5} className="text-ink-muted" aria-hidden="true" />,
+    dotClass: 'bg-status-empty',
     badgeClass: 'badge-neutral',
     unit: undefined,
     decimals: 1,
@@ -218,42 +217,29 @@ export function resolveAlertValueFormat(
   return { unit: undefined, decimals: 1, isOffline: false };
 }
 
-/**
- * FE-A11Y-01: Combines color dot + symbolic icon + explicit Vietnamese label
- */
-export function AlertStatusBadge({ status }: { status: AlertStatus }) {
-  const meta = ALERT_STATUS_META[status] ?? {
-    labelVi: status,
-    shortCode: status,
-    icon: <span className="dot bg-slate-400" aria-hidden="true" />,
-    dotClass: 'bg-slate-400',
-    badgeClass: 'badge-neutral',
-  };
+const STATUS_TONE_MAP: Record<AlertStatus, StatusTone> = {
+  FIRING: 'danger',
+  PENDING: 'warn',
+  ACKNOWLEDGED: 'warn',
+  RESOLVED: 'ok',
+};
 
-  return (
-    <span className={`badge ${meta.badgeClass}`}>
-      <span className={`dot ${meta.dotClass}`} aria-hidden="true" />
-      <span>{meta.labelVi}</span>
-    </span>
-  );
+export function AlertStatusBadge({ status }: { status: AlertStatus }) {
+  const { t } = useI18n();
+  const tone: StatusTone = STATUS_TONE_MAP[status] ?? 'empty';
+  const label = t.alerts.statuses[status] ?? status;
+  return <StatusIndicator tone={tone} label={label} />;
 }
 
-/**
- * FE-A11Y-01: Combines color dot + symbolic icon + explicit Vietnamese label
- */
 export function AlertTypeBadge({ type }: { type: AlertType }) {
-  const meta = ALERT_TYPE_META[type] ?? {
-    labelVi: type,
-    shortCode: type,
-    icon: <span className="dot bg-slate-400" aria-hidden="true" />,
-    dotClass: 'bg-slate-400',
-    badgeClass: 'badge-neutral',
-  };
+  const { t } = useI18n();
+  const meta = ALERT_TYPE_META[type];
+  const label = t.alerts.types[type] ?? type;
 
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs text-slate-700">
-      {meta.icon}
-      <span>{meta.labelVi}</span>
+    <span className="inline-flex items-center gap-2 whitespace-nowrap text-body text-ink">
+      {meta?.icon ?? <span className="dot bg-status-empty" aria-hidden="true" />}
+      <span>{label}</span>
     </span>
   );
 }

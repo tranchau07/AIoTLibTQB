@@ -329,7 +329,6 @@ class MqttMessageDispatcherServiceTest {
                         AcousticMetrics.builder().noiseAvg(50.0).build(), null, null)
         );
 
-        // Chiếm hết toàn bộ permits của Semaphore
         int permits = dispatcherService.mongoWriteSemaphore.drainPermits();
         try {
             String json = """
@@ -344,16 +343,13 @@ class MqttMessageDispatcherServiceTest {
                     .setHeader(MqttHeaders.RECEIVED_TOPIC, "devices/ESP32_ROOM_101/telemetry")
                     .build();
 
-            // Sẽ cố acquire trong 3000ms nhưng thất bại và log WARN
             dispatcherService.dispatch(msg);
 
-            // Xác nhận KHÔNG lưu telemetryRecord vào repository do timeout
             verify(telemetryRepository, never()).save(any());
         } finally {
             dispatcherService.mongoWriteSemaphore.release(permits);
         }
 
-        // Sau khi release, số permit phải được hoàn trả đầy đủ
         assertThat(dispatcherService.mongoWriteSemaphore.availablePermits()).isEqualTo(permits);
     }
 

@@ -144,7 +144,6 @@ describe('Streamlined AppShell Sidebar & Floorplan Layout', () => {
     expect(sidebar).toHaveAttribute('data-collapsed', 'false');
     expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
 
-    // Đóng navbar bên trái -> mở rộng màn hình sang 2 bên
     fireEvent.click(toggleBtn);
     expect(rootShell).toHaveAttribute('data-sidebar-collapsed', 'true');
     expect(sidebar).toHaveAttribute('data-collapsed', 'true');
@@ -154,11 +153,10 @@ describe('Streamlined AppShell Sidebar & Floorplan Layout', () => {
       'true'
     );
 
-    // Mở lại navbar bên trái
     fireEvent.click(toggleBtn);
     expect(rootShell).toHaveAttribute('data-sidebar-collapsed', 'false');
     expect(sidebar).toHaveAttribute('data-collapsed', 'false');
-    expect(sidebar.className).toContain('w-60');
+    expect(sidebar.className).toContain('w-[232px]');
     expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
     expect(window.localStorage.getItem('tqb_desktop_sidebar_collapsed')).toBe(
       'false'
@@ -206,7 +204,6 @@ describe('Streamlined AppShell Sidebar & Floorplan Layout', () => {
     const mainStage = await screen.findByTestId('floorplan-main-stage');
     expect(mainStage).toBeInTheDocument();
 
-    // Xóa hẳn 5 đối tượng trên trang bản đồ nhiệt
     expect(screen.queryByTestId('summary-filter-alerts')).not.toBeInTheDocument();
     expect(document.getElementById('role-view-select')).toBeNull();
     expect(screen.queryByText(/Góc nhìn:/i)).not.toBeInTheDocument();
@@ -214,7 +211,6 @@ describe('Streamlined AppShell Sidebar & Floorplan Layout', () => {
     expect(screen.queryByTestId('floor-room-tree-panel')).not.toBeInTheDocument();
     expect(screen.queryByTestId('map-alert-queue-panel')).not.toBeInTheDocument();
 
-    // Giữ chế độ nhãn sạch trên wrapper và đã dọn sạch các nút mật độ thừa (Tinh gọn / Cân bằng / Chi tiết)
     const canvasWrapper = screen.getByTestId('floorplan-canvas-wrapper');
     expect(canvasWrapper).toHaveAttribute('data-label-density', 'clean');
     expect(
@@ -351,7 +347,6 @@ describe('Streamlined AppShell Sidebar & Floorplan Layout', () => {
     const bellBtn = await screen.findByTestId('alert-bell-button');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
-    // Nhấn chuông -> mở bảng cảnh báo đầy đủ ngay tại chỗ
     fireEvent.click(bellBtn);
     const popover = await screen.findByTestId('alert-bell-popover');
     const item = await screen.findByTestId('bell-alert-item-alert-bell-1');
@@ -362,11 +357,9 @@ describe('Streamlined AppShell Sidebar & Floorplan Layout', () => {
     expect(item).toHaveTextContent('Vượt ngưỡng ồn');
     expect(item).toHaveTextContent(room301.code);
     expect(item).toHaveTextContent('ESP32_TQB_301');
-    expect(item).toHaveTextContent('74.5 dBA');
-    expect(item).toHaveTextContent('55.0 dBA');
+    expect(item).toHaveTextContent('74,5 / 55 dBA');
     expect(item).not.toHaveTextContent('Nhắc giữ trật tự tại phòng đọc tầng 3.');
 
-    // Tap 1: Nhận xử lý (gộp Tiếp nhận + Đang xử lý + auto-assign)
     fireEvent.click(screen.getByTestId('bell-ack-alert-bell-1'));
     await waitFor(() => {
       expect(workflowSpy).toHaveBeenCalledWith('alert-bell-1', {
@@ -374,7 +367,6 @@ describe('Streamlined AppShell Sidebar & Floorplan Layout', () => {
       });
     });
 
-    // Thao tác Giao việc / Ghi chú
     fireEvent.click(screen.getByTestId('bell-edit-workflow-alert-bell-1'));
     fireEvent.change(screen.getByLabelText('Người phụ trách'), {
       target: { value: 'Thủ thư T3' },
@@ -390,13 +382,11 @@ describe('Streamlined AppShell Sidebar & Floorplan Layout', () => {
       });
     });
 
-    // Thao tác Xem bản đồ
     fireEvent.click(screen.getByTestId('bell-locate-alert-bell-1'));
     expect(mockRouterPush).toHaveBeenCalledWith(
       expect.stringContaining('/floorplan?')
     );
 
-    // Mở lại chuông và Tap 2: Đã nhắc xong + 1-click Quick-Tag chip
     fireEvent.click(bellBtn);
     await screen.findByTestId('bell-resolve-alert-bell-1');
     fireEvent.click(screen.getByTestId('bell-resolve-alert-bell-1'));
@@ -438,7 +428,7 @@ describe('Streamlined AppShell Sidebar & Floorplan Layout', () => {
 
     expect(vp301.scale).toBeGreaterThanOrEqual(2.15);
     expect(vp508.scale).toBeGreaterThan(vp301.scale);
-    // 48 px/m trên canvas 960px (12.63 px/m) => kẹp ở ~3.80x thay vì phóng vọt lên 8.0x
+
     expect(vp508.scale).toBeLessThanOrEqual(4.0);
   });
 

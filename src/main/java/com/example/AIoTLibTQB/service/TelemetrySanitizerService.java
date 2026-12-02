@@ -93,13 +93,10 @@ public class TelemetrySanitizerService {
         Instant now = clock.instant();
         RawValidationTracker tracker = new RawValidationTracker();
 
-        // 1. Âm học (Acoustics)
         AcousticMetrics acoustics = sanitizeAcoustics(deviceId, data.getAcoustics(), now, tracker);
 
-        // 2. Bụi mịn (Air Quality)
         AirQualityMetrics airQuality = sanitizeAirQuality(deviceId, data.getAirQuality(), now, tracker);
 
-        // 3. Môi trường nhiệt ẩm ánh sáng (Environment)
         EnvironmentMetrics environment = sanitizeEnvironment(deviceId, data.getEnvironment(), now, tracker);
 
         return new SanitizedMetrics(
@@ -120,7 +117,6 @@ public class TelemetrySanitizerService {
     ) {
         String safeDeviceKey = deviceId != null ? deviceId : "unknown";
 
-        // Luồng mới: Thiết bị chỉ gửi độ ồn tức thời (noise), Server tự tính noiseAvg (cửa sổ trượt 30s) & noisePeak
         if (in != null && in.getNoise() != null) {
             double rawNoise = in.getNoise();
             if (Double.isFinite(rawNoise) && rawNoise >= NOISE_MIN && rawNoise <= NOISE_PEAK_MAX) {
@@ -148,7 +144,6 @@ public class TelemetrySanitizerService {
                     .build();
         }
 
-        // Tương thích ngược: Payload cũ gửi sẵn noise_avg / noise_peak
         if (in != null && (in.getNoiseAvg() != null || in.getNoisePeak() != null)) {
             Double avg = sanitizeField(deviceId, "acoustics.noiseAvg", in.getNoiseAvg(), NOISE_MIN, NOISE_AVG_MAX, now, tracker);
             Double peak = sanitizePeakWithoutForwardFill(deviceId, "acoustics.noisePeak", in.getNoisePeak(), NOISE_MIN, NOISE_PEAK_MAX, tracker);
@@ -161,7 +156,6 @@ public class TelemetrySanitizerService {
                     .build();
         }
 
-        // Trường hợp acoustics bị null hoặc noise = null: forward-fill noiseAvg trong 30s, tuyệt đối không forward-fill noisePeak
         Double avg = getNoiseWindowAverage(safeDeviceKey, now);
         if (avg == null) {
             avg = sanitizeField(deviceId, "acoustics.noiseAvg", null, NOISE_MIN, NOISE_AVG_MAX, now, tracker);
@@ -275,7 +269,7 @@ public class TelemetrySanitizerService {
                 && incomingValue >= min
                 && incomingValue <= max;
         if (hasValidIncoming) {
-            // New valid reading from physical sensor: update cache with current timestamp
+
             fieldCache.put(cacheKey, new TimestampedValue(incomingValue, now));
             tracker.markValid();
             return incomingValue;
@@ -287,14 +281,12 @@ public class TelemetrySanitizerService {
                     deviceId, fieldKey, incomingValue, min, max);
         }
 
-        // Check forward-fill window for this specific field
         if (lastKnown != null && Duration.between(lastKnown.timestamp(), now).compareTo(FORWARD_FILL_WINDOW) <= 0) {
             log.debug("Applying forward-fill for device '{}', metric '{}': fallbackValue={}",
                     deviceId, fieldKey, lastKnown.value());
             return lastKnown.value();
         }
 
-        // Expired or no previous value: do not forward-fill
         return null;
     }
 

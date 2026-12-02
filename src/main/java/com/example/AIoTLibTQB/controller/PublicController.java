@@ -21,10 +21,6 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.stream.Collectors;
 
-/**
- * Cổng API công khai chỉ đọc cho Kiosk và sinh viên tra cứu nhanh (GĐ4).
- * Được bảo vệ bởi RateLimitFilter (60 req/phút/IP) và trả về DTO tối giản không lộ hardwareId/deviceId.
- */
 @RestController
 @RequestMapping("/api/v1/public")
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)

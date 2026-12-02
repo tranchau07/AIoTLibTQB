@@ -84,12 +84,35 @@ public class RoomService {
         this(roomRepository, deviceRepository, null, null, null, null);
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN')")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'MANAGE_ZONES')")
     public RoomResponse create(RoomCreationRequest request) {
+        if (request == null) {
+            throw new AppException(ErrorCode.INVALID_REQUEST_PAYLOAD);
+        }
+        if (request.getCode() == null || request.getCode().isBlank()) {
+            throw new AppException(ErrorCode.ROOM_CODE_REQUIRED);
+        }
+        if (request.getName() == null || request.getName().isBlank()) {
+            throw new AppException(ErrorCode.ROOM_NAME_REQUIRED);
+        }
+        if (request.getFloor() == null) {
+            throw new AppException(ErrorCode.FLOOR_REQUIRED);
+        }
+
+        validateRoomNumericBounds(request.getFloor(), request.getCapacity(), request.getTargetComfortScore());
+        if (!FurnitureGeometryValidator.validateBoundaryPolygon(request.getBoundaryPolygon())) {
+            throw new AppException(ErrorCode.INVALID_PARAMETER);
+        }
+
         String normalizedCode = request.getCode().trim().toUpperCase();
         if (roomRepository.existsByCode(normalizedCode)) {
             throw new AppException(ErrorCode.ROOM_EXISTED);
         }
+
+        RoomType resolvedType = request.getType() != null ? request.getType() : RoomType.STUDY_ROOM;
+        RoomThresholdConfig validatedThresholds = request.getThresholds() != null
+                ? buildAndValidateThresholds(resolvedType, null, request.getThresholds())
+                : null;
 
         Room room = Room.builder()
                 .code(normalizedCode)
@@ -99,12 +122,17 @@ public class RoomService {
                 .description(request.getDescription())
                 .targetComfortScore(request.getTargetComfortScore())
                 .boundaryPolygon(request.getBoundaryPolygon())
-                .type(request.getType() != null ? request.getType() : RoomType.STUDY_ROOM)
+                .type(resolvedType)
+                .thresholds(validatedThresholds)
                 .build();
 
-        Room saved = roomRepository.save(room);
-        log.info("New room created: '{}' (code={}, floor={})", saved.getName(), saved.getCode(), saved.getFloor());
-        return toRoomResponse(saved);
+        try {
+            Room saved = roomRepository.save(room);
+            log.info("New room created: '{}' (code={}, floor={})", saved.getName(), saved.getCode(), saved.getFloor());
+            return toRoomResponse(saved);
+        } catch (DuplicateKeyException ex) {
+            throw new AppException(ErrorCode.ROOM_EXISTED);
+        }
     }
 
     public List<RoomResponse> getAll() {
@@ -159,8 +187,17 @@ public class RoomService {
                 .collect(Collectors.toList());
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN')")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'MANAGE_ZONES')")
     public RoomResponse update(String id, RoomUpdateRequest request) {
+        if (request == null) {
+            throw new AppException(ErrorCode.INVALID_REQUEST_PAYLOAD);
+        }
+        validateRoomNumericBounds(request.getFloor(), request.getCapacity(), request.getTargetComfortScore());
+        if (request.getBoundaryPolygon() != null
+                && !FurnitureGeometryValidator.validateBoundaryPolygon(request.getBoundaryPolygon())) {
+            throw new AppException(ErrorCode.INVALID_PARAMETER);
+        }
+
         Room room = findRoomById(id);
 
         if (request.getName() != null && !request.getName().isBlank()) {
@@ -202,15 +239,43 @@ public class RoomService {
         return toRoomResponse(updated);
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN')")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'MANAGE_ZONES')")
     public RoomResponse updateThresholds(String id, RoomThresholdUpdateRequest request) {
         if (request == null) {
             throw new AppException(ErrorCode.INVALID_REQUEST_PAYLOAD);
         }
         Room room = findRoomById(id);
         RoomType rType = room.getType() != null ? room.getType() : RoomType.STUDY_ROOM;
-        RoomThresholdConfig base = room.getThresholds() != null
-                ? room.getThresholds().mergeWithDefaults(rType)
+        RoomThresholdConfig merged = buildAndValidateThresholds(rType, room.getThresholds(), request);
+
+        room.setThresholds(merged);
+        Room updated = roomRepository.save(room);
+        if (alertRuleEngine != null) {
+            alertRuleEngine.invalidateRoomCache(id);
+        }
+        log.info("Room thresholds updated: '{}' (code={})", updated.getName(), updated.getCode());
+        return toRoomResponse(updated);
+    }
+
+    private void validateRoomNumericBounds(Integer floor, Integer capacity, Double targetComfortScore) {
+        if (floor != null && (floor < 0 || floor > 20)) {
+            throw new AppException(ErrorCode.INVALID_PARAMETER);
+        }
+        if (capacity != null && capacity < 0) {
+            throw new AppException(ErrorCode.INVALID_PARAMETER);
+        }
+        if (targetComfortScore != null
+                && (!Double.isFinite(targetComfortScore) || targetComfortScore < 0.0 || targetComfortScore > 100.0)) {
+            throw new AppException(ErrorCode.INVALID_PARAMETER);
+        }
+    }
+
+    private RoomThresholdConfig buildAndValidateThresholds(
+            RoomType rType,
+            RoomThresholdConfig baseConfig,
+            RoomThresholdUpdateRequest request) {
+        RoomThresholdConfig base = baseConfig != null
+                ? baseConfig.mergeWithDefaults(rType)
                 : RoomThresholdConfig.defaultFor(rType);
 
         RoomThresholdConfig merged = RoomThresholdConfig.builder()
@@ -224,6 +289,12 @@ public class RoomService {
                 .pm25Max(request.getPm25Max() != null ? request.getPm25Max() : base.getPm25Max())
                 .build();
 
+        if (!isFiniteOrNull(merged.getNoiseAvgMax()) || !isFiniteOrNull(merged.getNoisePeakMax())
+                || !isFiniteOrNull(merged.getNoisePeakImmediate()) || !isFiniteOrNull(merged.getTempMin())
+                || !isFiniteOrNull(merged.getTempMax()) || !isFiniteOrNull(merged.getHumidityMin())
+                || !isFiniteOrNull(merged.getHumidityMax()) || !isFiniteOrNull(merged.getPm25Max())) {
+            throw new AppException(ErrorCode.INVALID_PARAMETER);
+        }
         if (merged.getTempMin() != null && merged.getTempMax() != null && merged.getTempMin() >= merged.getTempMax()) {
             throw new AppException(ErrorCode.INVALID_PARAMETER);
         }
@@ -236,14 +307,14 @@ public class RoomService {
         if (merged.getNoisePeakMax() != null && merged.getNoisePeakImmediate() != null && merged.getNoisePeakMax() > merged.getNoisePeakImmediate()) {
             throw new AppException(ErrorCode.INVALID_PARAMETER);
         }
-
-        room.setThresholds(merged);
-        Room updated = roomRepository.save(room);
-        if (alertRuleEngine != null) {
-            alertRuleEngine.invalidateRoomCache(id);
+        if (merged.getPm25Max() != null && merged.getPm25Max() <= 0) {
+            throw new AppException(ErrorCode.INVALID_PARAMETER);
         }
-        log.info("Room thresholds updated: '{}' (code={})", updated.getName(), updated.getCode());
-        return toRoomResponse(updated);
+        return merged;
+    }
+
+    private static boolean isFiniteOrNull(Double val) {
+        return val == null || Double.isFinite(val);
     }
 
     @PreAuthorize("hasAuthority('ADMIN')")

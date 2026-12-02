@@ -334,12 +334,10 @@ describe('Phase 6 — Xử lý Cảnh báo Trực tiếp Trên Bản Đồ (TC-G
     const drawer = await screen.findByTestId('room-detail-drawer');
     const inspector = within(drawer).getByTestId('alert-inspector-drawer');
 
-    // Tóm tắt ngôn ngữ tự nhiên tiếng Việt (dễ hiểu cho quản lý)
     expect(inspector).toHaveTextContent(/Độ ồn tại TQB_302/i);
     expect(inspector).toHaveTextContent(/86\.0 dBA/);
     expect(inspector).toHaveTextContent(/Cần nhắc nhở độc giả giữ trật tự/i);
 
-    // Không hiển thị hộp SOP khuyến nghị & đầy đủ nút Xác nhận / Giao việc / Ghi chú
     expect(within(inspector).queryByTestId('alert-sop-alert-302-noise')).not.toBeInTheDocument();
     expect(within(inspector).getByTestId('alert-ack-btn-alert-302-noise')).toHaveTextContent(
       'Xác nhận'
@@ -441,8 +439,8 @@ describe('Phase 6 — Xử lý Cảnh báo Trực tiếp Trên Bản Đồ (TC-G
     const now = Date.now();
     const overdueStarted = new Date(
       now - (TIMING_CONFIG.overdueAlertMs + 5 * 60_000)
-    ).toISOString(); // 20 phút trước
-    const freshStarted = new Date(now - 4 * 60_000).toISOString(); // 4 phút trước
+    ).toISOString();
+    const freshStarted = new Date(now - 4 * 60_000).toISOString();
 
     vi.spyOn(roomsApi, 'list').mockResolvedValue({
       content: [room301, room302],
@@ -490,12 +488,10 @@ describe('Phase 6 — Xử lý Cảnh báo Trực tiếp Trên Bản Đồ (TC-G
     renderFloorplanPage();
     expect(screen.queryByTestId('map-alert-queue-panel')).not.toBeInTheDocument();
 
-    // Trên bản đồ Canvas, huy hiệu phòng ROOM_302 vẫn mang đánh dấu tồn đọng nổi bật
     const mapBadge302 = await screen.findByTestId('room-alert-badge-ROOM_302');
     expect(mapBadge302).toHaveAttribute('data-overdue', 'true');
     expect(mapBadge302).toHaveTextContent(/Tồn đọng/i);
 
-    // Kiểm chứng sắp xếp tồn đọng trên component MapAlertQueuePanel độc lập
     render(
       <MapAlertQueuePanel
         alerts={[freshAlert, overdueAlert]}
@@ -513,7 +509,6 @@ describe('Phase 6 — Xử lý Cảnh báo Trực tiếp Trên Bản Đồ (TC-G
     const overdueGroup = within(queuePanel).getByTestId('alert-group-ROOM_302');
     const freshGroup = within(queuePanel).getByTestId('alert-group-ROOM_301');
 
-    // Cảnh báo A tồn đọng 20 phút được gắn huy hiệu và xếp TRƯỚC cảnh báo B (4 phút) dù severity trung bình
     expect(within(overdueGroup).getByTestId('group-overdue-badge-ROOM_302')).toHaveTextContent(
       /Tồn đọng 20 phút/i
     );
@@ -569,14 +564,12 @@ describe('Phase 6 — Xử lý Cảnh báo Trực tiếp Trên Bản Đồ (TC-G
 
     const group301 = await screen.findByTestId('alert-group-ROOM_301');
     expect(group301).toHaveTextContent('P.301 (3 cảnh báo)');
-    expect(group301).toHaveTextContent('Khẩn cấp'); // Highest severity CRITICAL
+    expect(group301).toHaveTextContent('Khẩn cấp');
 
-    // Mặc định đang thu gọn nhóm 3 cảnh báo -> chưa hiện item con
     expect(
       within(group301).queryByTestId('queue-alert-item-a-301-pm25')
     ).not.toBeInTheDocument();
 
-    // Bấm Mở rộng (3)
     const expandBtn = within(group301).getByTestId('toggle-group-ROOM_301');
     fireEvent.click(expandBtn);
 
@@ -654,7 +647,6 @@ describe('Phase 6 — Xử lý Cảnh báo Trực tiếp Trên Bản Đồ (TC-G
       );
     });
 
-    // Drawer mở đúng phòng P.502 & ghim node ESP32_T5_02
     const drawer = await screen.findByTestId('room-detail-drawer');
     expect(drawer).toHaveTextContent('Node cảm biến đang định vị');
     expect(drawer).toHaveTextContent('ESP32_T5_02');
@@ -710,7 +702,6 @@ describe('Phase 6 — Xử lý Cảnh báo Trực tiếp Trên Bản Đồ (TC-G
       expect(capturedAlertListener).not.toBeNull();
     });
 
-    // 1. Gói tin STOMP ngoài phân khu (ZONE_B) phải bị chặn fail-closed
     act(() => {
       capturedAlertListener?.(
         makeAlert({
@@ -725,7 +716,6 @@ describe('Phase 6 — Xử lý Cảnh báo Trực tiếp Trên Bản Đồ (TC-G
     });
     expect(liveRegion).toHaveTextContent('');
 
-    // 2. Gói tin STOMP FIRING mới thuộc ZONE_A cập nhật vùng aria-live="assertive" bằng tiếng Việt
     act(() => {
       capturedAlertListener?.(
         makeAlert({

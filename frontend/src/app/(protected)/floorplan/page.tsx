@@ -27,7 +27,12 @@ import {
   type ManagerStatusFilter,
 } from '@/config/floorplan-hmi.config';
 import { type HeatmapLayerMetric } from '@/config/thresholds';
-import { FLOORPLAN_I18N_VI, UI_TEXT_VI } from '@/messages/vi';
+import { UI_TEXT_VI } from '@/messages/vi';
+import { useFloorplanI18n } from '@/i18n';
+import {
+  parseRoomDisplay,
+  resolveDynamicFloors,
+} from '@/lib/format/roomDisplay';
 import { formatMetrics } from '@/lib/format/metrics';
 import { isTelemetryStale } from '@/lib/format/datetime';
 import {
@@ -179,7 +184,7 @@ type StudyFilterMode = 'quiet' | 'group' | 'bright_cool' | 'multimedia';
 type EffectiveRoleView = 'ADMIN' | 'LIBRARIAN' | 'MAINTENANCE' | 'USER';
 
 function RoomStreamSubscriber({ roomId }: { roomId: string }) {
-  // Only subscribe to real backend MongoDB ObjectId rooms (not synthetic preset preview rooms)
+
   if (roomId.startsWith('PRESET_')) return null;
   return <RoomStreamInner roomId={roomId} />;
 }
@@ -190,6 +195,7 @@ function RoomStreamInner({ roomId }: { roomId: string }) {
 }
 
 export default function FloorplanPage() {
+  const { fp, locale } = useFloorplanI18n();
   const [selectedFloor, setSelectedFloor] = useState<number>(
     DEFAULT_FLOORPLAN_CONFIG.defaultFloor
   );
@@ -283,7 +289,7 @@ export default function FloorplanPage() {
       const vh = window.innerHeight;
       if (!vh || vh <= 0) return;
       setMaxViewportHeightPx(
-        Math.max(480, vh - (isFullscreen ? 64 : 96))
+        Math.max(460, vh - (isFullscreen ? 56 : 240))
       );
     };
     updateMaxH();
@@ -344,11 +350,10 @@ export default function FloorplanPage() {
         setIsFullscreen(true);
       }
     } catch {
-      // Ignore fullscreen denial in restricted environments
+
     }
   }, []);
 
-  // Xác định góc nhìn Role đang kích hoạt theo quyền tài khoản hiện tại
   const effectiveRole: EffectiveRoleView = useMemo(() => {
     if (capabilities.isAdmin) return 'ADMIN';
     if (capabilities.isMaintenance) return 'MAINTENANCE';
@@ -386,19 +391,16 @@ export default function FloorplanPage() {
     floor: selectedFloor,
   });
 
-  // Truy vấn danh sách toàn bộ phòng để dựng tổng quan 33 phòng & phân giải deep-link
   const allRoomsQuery = useRoomsQuery({
     page: 0,
     size: 100,
   });
 
-  // FE-VIZ-09: Khi ở góc nhìn USER/VIEWER, tuyệt đối không hiển thị danh sách thiết bị phần cứng
   const devicesQuery = useDevicesQuery(
     { page: 0, size: 100 },
     capabilities.canViewDevices && !isStudentView
   );
 
-  // Tích hợp danh sách Cảnh báo thời gian thực (Alert FSM) cho LIBRARIAN / ZONE_MANAGER / MAINTENANCE / ADMIN
   const alertsQuery = useAlertsQuery(
     { page: 0, size: 50 },
     capabilities.canViewAlerts && !isStudentView
@@ -428,22 +430,21 @@ export default function FloorplanPage() {
   }, [allBackendRooms, backendFloorRooms]);
 
   const floorOptions = useMemo(() => {
-    const set = new Set<number>(DEFAULT_FLOOR_OPTIONS);
+    const set = new Set<number>(resolveDynamicFloors(mergedBackendAllRooms));
     for (const p of TQB_ROOM_PRESETS) {
       set.add(p.floor);
     }
-    for (const r of mergedBackendAllRooms) {
-      set.add(r.floor === 0 ? 1 : r.floor);
+    if (set.size === 0) {
+      return DEFAULT_FLOOR_OPTIONS;
     }
     return Array.from(set).sort((a, b) => a - b);
   }, [mergedBackendAllRooms]);
 
-  // Hợp nhất phòng từ Backend DB và 33 preset kiến trúc TQB trên toàn bộ các tầng
   const allBuildingRooms: RoomResponse[] = useMemo(() => {
     const combined: RoomResponse[] = [];
     for (const floor of floorOptions) {
       const backendOnFloor = mergedBackendAllRooms.filter(
-        (r) => (r.floor === 0 ? 1 : r.floor) === floor
+        (r) => r.floor === floor
       );
       const enrichedBackend = backendOnFloor.map((r, idx) => {
         const poly = resolveRoomPolygon(r, idx);
@@ -487,12 +488,11 @@ export default function FloorplanPage() {
   const floorRooms: RoomResponse[] = useMemo(
     () =>
       allBuildingRooms.filter(
-        (r) => (r.floor === 0 ? 1 : r.floor) === selectedFloor
+        (r) => r.floor === selectedFloor
       ),
     [allBuildingRooms, selectedFloor]
   );
 
-  // Lọc theo assignedZones nếu là ZONE_MANAGER và đang bật chế độ lọc phân khu phụ trách
   const assignedZones = useMemo(
     () =>
       currentUser?.assignedZones && currentUser.assignedZones.length > 0
@@ -519,7 +519,6 @@ export default function FloorplanPage() {
     [floorRooms]
   );
 
-  // Active Backend Alerts (NEW / ACKNOWLEDGED / IN_PROGRESS) across the building
   const activeAlerts = useMemo(() => {
     const all = alertsQuery.data?.content ?? [];
     return all.filter(isAlertOpen);
@@ -530,8 +529,6 @@ export default function FloorplanPage() {
     [allDevices, floorRoomIds]
   );
 
-  // Đảm bảo mọi node phát sinh cảnh báo trên tầng luôn có chân pin hiển thị trên bản đồ nhiệt
-  // ngay cả khi vai trò hiện tại là Thủ thư hoặc node chưa đồng bộ trong danh sách thiết bị
   const floorDevices = useMemo(() => {
     if (isStudentView) return [];
     const list = [...realFloorDevices];
@@ -638,7 +635,7 @@ export default function FloorplanPage() {
 
     const perFloorCounters = new Map<number, number>();
     allBuildingRooms.forEach((room) => {
-      const f = room.floor === 0 ? 1 : room.floor;
+      const f = room.floor;
       const idxOnFloor = perFloorCounters.get(f) ?? 0;
       perFloorCounters.set(f, idxOnFloor + 1);
 
@@ -806,7 +803,7 @@ export default function FloorplanPage() {
     realFloorDevices.forEach((device, index) => {
       map[device.id] = deviceLatestQueries[index]?.data ?? null;
     });
-    // Fallback sang dữ liệu đo của phòng cho các trạm chưa có bản ghi telemetry riêng
+
     floorDevices.forEach((device) => {
       if (!map[device.id] && device.roomId) {
         map[device.id] = roomTelemetryMap[device.roomId] ?? null;
@@ -816,7 +813,6 @@ export default function FloorplanPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [realFloorDevices, floorDevices, realDeviceTelemetrySignature, roomTelemetryMap]);
 
-  // Chiều thời gian (-1h / Phát lại sự kiện / Ngày điển hình theo giờ)
   const bucketAnchorMs = useMemo(
     () => Math.floor(nowMs / (5 * 60_000)) * (5 * 60_000),
     [nowMs]
@@ -1459,7 +1455,6 @@ export default function FloorplanPage() {
     [activeAlerts]
   );
 
-  // Hàm định vị trực tiếp tới đúng tầng, đúng phòng, đúng lớp bản đồ nhiệt và đúng node cảnh báo
   const focusAlertOnMap = useCallback(
     (alert: AlertResponse) => {
       const candidateRooms =
@@ -1501,7 +1496,7 @@ export default function FloorplanPage() {
       try {
         await updateAlertWorkflowMutation.mutateAsync({ id: alertId, body });
       } catch {
-        // Error banner / mutation state surfaces failure without crashing view
+
       }
     },
     [updateAlertWorkflowMutation]
@@ -1516,14 +1511,13 @@ export default function FloorplanPage() {
             body: { workflowStatus: 'ACKNOWLEDGED' },
           });
         } catch {
-          // Continue remaining alerts in group gracefully
+
         }
       }
     },
     [updateAlertWorkflowMutation]
   );
 
-  // STOMP /topic/alerts -> fail-closed zone filter + aria-live="assertive" announcement & instant cache sync
   const allBuildingRoomsRef = useRef(allBuildingRooms);
   useEffect(() => {
     allBuildingRoomsRef.current = allBuildingRooms;
@@ -1596,7 +1590,6 @@ export default function FloorplanPage() {
     });
   }, [isStudentView, capabilities.canViewAlerts, queryClient]);
 
-  // Khôi phục trạng thái đầy đủ từ URL (Deep Link + Alert Acknowledge navigation)
   const [urlHydrated, setUrlHydrated] = useState<boolean>(false);
   const pendingUrlFloorRef = useRef<number | null>(null);
   const pendingUrlAlertIdRef = useRef<string | null>(null);
@@ -1611,7 +1604,6 @@ export default function FloorplanPage() {
       return;
     }
 
-    // Bỏ qua nếu URL hiện tại do chính state sync vừa ghi ra và không còn alertId/floor chờ phân giải
     if (
       lastWrittenSearchRef.current !== null &&
       search === lastWrittenSearchRef.current &&
@@ -1630,7 +1622,7 @@ export default function FloorplanPage() {
     });
 
     if (!urlHydrated || (lastWrittenSearchRef.current !== null && search !== lastWrittenSearchRef.current)) {
-      if (Number.isInteger(rawFloorNum) && rawFloorNum > 0 && !floorOptions.includes(rawFloorNum)) {
+      if (Number.isInteger(rawFloorNum) && rawFloorNum >= 0 && !floorOptions.includes(rawFloorNum)) {
         pendingUrlFloorRef.current = rawFloorNum;
       } else {
         pendingUrlFloorRef.current = null;
@@ -1686,7 +1678,6 @@ export default function FloorplanPage() {
       setUrlHydrated(true);
     }
 
-    // Giải quyết trễ khi tầng tùy chỉnh từ API vừa tải về
     if (
       pendingUrlFloorRef.current !== null &&
       floorOptions.includes(pendingUrlFloorRef.current)
@@ -1695,7 +1686,6 @@ export default function FloorplanPage() {
       pendingUrlFloorRef.current = null;
     }
 
-    // Giải quyết deep-link theo alertId sau khi dữ liệu cảnh báo tải xong
     if (pendingUrlAlertIdRef.current && alertsQuery.data) {
       const matchedAlert = alertsQuery.data.content.find(
         (a) => a.id === pendingUrlAlertIdRef.current
@@ -1706,7 +1696,6 @@ export default function FloorplanPage() {
       }
     }
 
-    // Ghim trạm cảm biến khi danh sách thiết bị tải xong
     const effectiveDevId = parsed.deviceId ?? null;
     const effectiveHwId = parsed.hardwareId ?? null;
     const devSig = `${search}|devs:${floorDevices.length}`;
@@ -1764,7 +1753,6 @@ export default function FloorplanPage() {
     ]
   );
 
-  // Đồng bộ 2 chiều trạng thái xem ra URL khi người dùng tương tác (sau khi đã khôi phục xong)
   useEffect(() => {
     if (typeof window === 'undefined' || !urlHydrated) return;
     if (pendingUrlAlertIdRef.current || pendingUrlFloorRef.current !== null) {
@@ -1796,9 +1784,6 @@ export default function FloorplanPage() {
     window.history.replaceState(null, '', nextSearch);
   }, [urlHydrated, currentUrlState]);
 
-  // ============================================================================
-  // ROLE 1 (USER / VIEWER): Smart Study Spot Finder ("Tìm Chỗ Ngồi Học Lý Tưởng")
-  // ============================================================================
   const studyRecommendations = useMemo(() => {
     const candidates: Array<{
       room: RoomResponse;
@@ -1811,7 +1796,7 @@ export default function FloorplanPage() {
     visibleFloorRooms.forEach((room, idx) => {
       const preset = resolveRoomPreset(room, idx);
       const roomType = preset?.roomType ?? room.type ?? 'STUDY_ROOM';
-      // Không gợi ý kho sách đóng kín cho sinh viên tự học
+
       if (roomType === 'BOOK_STORAGE') return;
 
       const tel = roomTelemetryMap[room.id];
@@ -1868,9 +1853,6 @@ export default function FloorplanPage() {
     return candidates.sort((a, b) => b.score - a.score).slice(0, 4);
   }, [visibleFloorRooms, roomTelemetryMap, studyFilter]);
 
-  // ============================================================================
-  // ROLE 2 (LIBRARIAN / ZONE_MANAGER): RoomType-Aware Operational Alerts (Book Storage Humidity, Study Room Noise/Heat)
-  // ============================================================================
   const librarianAdvisories = useMemo(() => {
     const list: Array<{
       id: string;
@@ -1899,7 +1881,6 @@ export default function FloorplanPage() {
       const temp = tel.environment?.temperature;
       const pm25 = tel.airQuality?.pm2_5;
 
-      // 1. BOOK_STORAGE (Kho sách 264.7 m² & Phòng Truyền thống 225 m²): Cảnh báo ẩm mốc nghiêm ngặt (> 58%RH)
       if (
         roomType === 'BOOK_STORAGE' &&
         typeof hum === 'number' &&
@@ -1920,7 +1901,6 @@ export default function FloorplanPage() {
         });
       }
 
-      // 2. STUDY_ROOM: Kiểm tra tiếng ồn (> 48 dBA) và nhiệt độ (> 24.2°C)
       if (roomType === 'STUDY_ROOM' && typeof noise === 'number' && noise >= 48.0) {
         list.push({
           id: `adv-noise-${room.id}`,
@@ -1973,9 +1953,6 @@ export default function FloorplanPage() {
     return list;
   }, [visibleFloorRooms, roomTelemetryMap]);
 
-  // ============================================================================
-  // ROLE 3 (MAINTENANCE): Infrastructure, Wi-Fi RSSI, Sensor Blindspots & HVAC Imbalance Diagnostics
-  // ============================================================================
   const maintenanceDiagnostics = useMemo(() => {
     const onlineCount = floorDevices.filter(
       (d) => d.online || d.connectionState === 'ONLINE'
@@ -2052,7 +2029,7 @@ export default function FloorplanPage() {
           : 'w-full max-w-none space-y-1.5'
       }
     >
-      {/* Screen Reader live alert announcement region (aria-live="assertive") */}
+
       {!isStudentView && capabilities.canViewAlerts && (
         <div
           data-testid="alert-live-region"
@@ -2064,45 +2041,20 @@ export default function FloorplanPage() {
         </div>
       )}
 
-      {/* Background STOMP Subscribers across all real building rooms */}
       {realBuildingRooms.map((r) => (
         <RoomStreamSubscriber key={r.id} roomId={r.id} />
       ))}
 
-      {/* Unified Compact Header, Dynamic Floor Selector, 7-Layer Metric Bar & Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white px-3 py-1.5">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-base font-semibold tracking-tight text-slate-900">
-            Bản đồ mặt bằng
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <h1 className="text-page-title font-semibold tracking-tight text-ink">
+            {fp.title}
           </h1>
 
-          {/* Dynamic Floor Selector */}
-          <div className="segmented" role="group" aria-label="Chọn tầng">
-            {floorOptions.map((f) => (
-              <button
-                key={f}
-                type="button"
-                onClick={() => {
-                  setSelectedFloor(f);
-                  setSelectedRoomId(null);
-                  setZoomedRoomId(null);
-                  setFocusedDeviceId(null);
-                  setSelectedBayId(null);
-                }}
-                className={`segmented-item ${
-                  selectedFloor === f ? 'segmented-item-active' : ''
-                }`}
-              >
-                Tầng {f}
-              </button>
-            ))}
-          </div>
-
-          {/* Inline Compact Breadcrumb */}
           <nav
-            aria-label="Đường dẫn vị trí bản đồ"
+            aria-label={fp.breadcrumbAriaLabel}
             data-testid="floorplan-breadcrumb"
-            className="hidden items-center gap-1 text-xs text-slate-600 xl:flex"
+            className="hidden items-center gap-1.5 text-caption text-ink-muted sm:flex"
           >
             <button
               type="button"
@@ -2113,113 +2065,80 @@ export default function FloorplanPage() {
                 setFocusedDeviceId(null);
                 setSelectedBayId(null);
               }}
-              className={`rounded font-semibold transition-colors hover:text-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-                !selectedRoom
-                  ? 'text-slate-900'
-                  : 'text-sky-700 underline-offset-2 hover:underline'
+              className={`rounded font-medium transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                !selectedRoom ? 'text-ink' : 'text-primary hover:underline'
               }`}
             >
-              {FLOORPLAN_I18N_VI.tree.floorPrefix} {selectedFloor}
+              {fp.floorOption(selectedFloor)}
             </button>
-            <span aria-hidden="true" className="text-slate-400">
+            <span aria-hidden="true" className="text-ink-subtle">
               ›
             </span>
             {selectedRoom ? (
               <span
                 data-testid="breadcrumb-room-label"
-                className="max-w-[180px] truncate font-semibold text-slate-900"
+                className="max-w-[200px] truncate font-medium text-ink"
                 title={`${selectedRoom.code} — ${selectedRoom.name}`}
               >
                 {selectedRoom.code} — {selectedRoom.name}
               </span>
             ) : (
-              <span className="text-slate-500">
-                {visibleFloorRooms.length} phòng
+              <span className="text-ink-muted">
+                {fp.roomsCountLabel(visibleFloorRooms.length)}
               </span>
             )}
           </nav>
         </div>
 
-        {/* 7-Layer Metric Bar + Architecture Controls */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            className="flex flex-wrap items-center gap-1"
-            role="group"
-            aria-label="Chọn lớp chỉ số"
-          >
-            {LAYER_OPTIONS.map((opt) => (
-              <button
-                key={opt.key}
-                type="button"
-                data-testid={`layer-btn-${opt.key}`}
-                aria-pressed={selectedLayer === opt.key}
-                onClick={() => setSelectedLayer(opt.key)}
-                className={`rounded-md px-2 py-1 text-xs font-medium transition-colors ${
-                  selectedLayer === opt.key
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-              >
-                {opt.shortLabel}
-              </button>
-            ))}
-          </div>
-
-          <span className="hidden h-4 w-px bg-slate-200 sm:inline-block" aria-hidden="true" />
-
-          {/* ISA-101 Deviation Mode: Only Exceeding Threshold */}
+        <div className="flex flex-wrap items-center gap-1.5">
           {!isStudentView && (
             <button
               type="button"
               data-testid="only-exceeding-toggle"
               aria-pressed={onlyExceedingThreshold}
               onClick={() => setOnlyExceedingThreshold((v) => !v)}
-              className={`rounded-lg border px-2 py-1 text-xs font-medium transition-colors ${
+              className={`h-8 rounded-control border px-2.5 text-caption font-medium transition-colors ${
                 onlyExceedingThreshold
-                  ? 'border-amber-700 bg-amber-950 text-amber-50'
-                  : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                  ? 'border-status-warn-border bg-status-warn-bg text-status-warn'
+                  : 'border-border-strong bg-surface text-ink hover:bg-page'
               }`}
-              title="Làm dịu các phòng đạt chuẩn (ISA-101), chỉ làm nổi bật vùng vượt ngưỡng"
+              title={fp.controls.onlyExceedingThresholdTitle}
             >
-              {FLOORPLAN_I18N_VI.controls.onlyExceedingThreshold}
+              {fp.controls.onlyExceedingThreshold}
             </button>
           )}
 
-          {/* Data Reliability Overlay Toggle (Measured / Interpolated / Blindspot / Stale) */}
           {!isStudentView && (
             <button
               type="button"
               data-testid="reliability-toggle-btn"
               aria-pressed={showReliabilityLayer}
               onClick={() => setShowReliabilityLayer((v) => !v)}
-              className={`rounded-lg border px-2 py-1 text-xs font-medium transition-colors ${
+              className={`h-8 rounded-control border px-2.5 text-caption font-medium transition-colors ${
                 showReliabilityLayer
-                  ? 'border-sky-700 bg-sky-900 text-sky-50'
-                  : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                  ? 'border-primary bg-primary-soft text-primary'
+                  : 'border-border-strong bg-surface text-ink hover:bg-page'
               }`}
-              title="Phân biệt vùng đo trực tiếp, ước lượng nội suy, vùng mù và dữ liệu trễ"
+              title={fp.controls.reliabilityLayerTitle}
             >
-              {FLOORPLAN_I18N_VI.controls.reliabilityLayer}
+              {fp.controls.reliabilityLayer}
             </button>
           )}
 
-          {/* Furniture Layer Visibility Toggle (Architectural 1:100 Layer) */}
           <button
             type="button"
             data-testid="furniture-layer-toggle-btn"
             aria-pressed={showFurnitureLayer}
             onClick={() => setShowFurnitureLayer((v) => !v)}
-            className={`rounded-lg border px-2 py-1 text-xs font-medium transition-colors ${
+            className={`h-8 rounded-control border px-2.5 text-caption font-medium transition-colors ${
               showFurnitureLayer
-                ? 'border-emerald-700 bg-emerald-950 text-emerald-50'
-                : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                ? 'border-status-good-border bg-status-good-bg text-status-good'
+                : 'border-border-strong bg-surface text-ink hover:bg-page'
             }`}
-            title="Bật/tắt lớp nội thất 1:100 (chỉ hiển thị, không làm sai lệch giá trị nhiệt)"
           >
-            {FLOORPLAN_I18N_VI.furniture.layerToggle}
+            {fp.furniture.layerToggle}
           </button>
 
-          {/* Furniture Edit Mode Toggle (RBAC: ADMIN / LIBRARIAN / MAINTENANCE / MANAGE_ZONES) */}
           {canEditFurnitureInCurrentView && (
             <button
               type="button"
@@ -2252,63 +2171,127 @@ export default function FloorplanPage() {
                   setSelectedFurnitureIds([]);
                 }
               }}
-              className={`rounded-lg border px-2 py-1 text-xs font-medium transition-colors ${
+              className={`h-8 rounded-control border px-2.5 text-caption font-medium transition-colors ${
                 furnitureEditMode
-                  ? 'border-sky-600 bg-sky-700 text-white'
-                  : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                  ? 'border-primary bg-primary text-surface'
+                  : 'border-border-strong bg-surface text-ink hover:bg-page'
               }`}
-              title="Bật/tắt chế độ chỉnh sửa nội thất tỉ lệ 1:100"
             >
               {furnitureEditMode
-                ? FLOORPLAN_I18N_VI.furniture.exitEdit
-                : FLOORPLAN_I18N_VI.furniture.editButton}
+                ? fp.furniture.exitEdit
+                : fp.furniture.editButton}
             </button>
           )}
-
-          {/* Toggle Full TQB Architectural Rooms */}
-          <button
-            type="button"
-            onClick={() => setIncludeTqbArchitecturePresets((v) => !v)}
-            className={`rounded-lg border px-2 py-1 text-xs font-medium transition-colors ${
-              includeTqbArchitecturePresets
-                ? 'border-slate-900 bg-slate-900 text-white'
-                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-            title="Hiển thị đầy đủ các phòng từ bản vẽ CAD Thư viện Tạ Quang Bửu"
-          >
-            Đủ phòng CAD ({visibleFloorRooms.length})
-          </button>
         </div>
       </div>
 
-      {/* Reconnecting Alert */}
+      <div className="flex h-9 flex-nowrap items-center gap-2 overflow-x-auto rounded-surface border border-border-base bg-surface px-2">
+        <div
+          className="flex shrink-0 items-center gap-1"
+          role="group"
+          aria-label={fp.floorsAllGroupAriaLabel}
+        >
+          {floorOptions.map((f) => {
+            const active = selectedFloor === f;
+            return (
+              <button
+                key={f}
+                type="button"
+                onClick={() => {
+                  setSelectedFloor(f);
+                  setSelectedRoomId(null);
+                  setZoomedRoomId(null);
+                  setFocusedDeviceId(null);
+                  setSelectedBayId(null);
+                }}
+                className={`h-7 whitespace-nowrap rounded-control border px-2.5 text-caption font-medium transition-colors ${
+                  active
+                    ? 'border-primary bg-primary-soft text-primary'
+                    : 'border-transparent text-ink-muted hover:bg-page hover:text-ink'
+                }`}
+              >
+                {fp.floorOption(f)}
+              </button>
+            );
+          })}
+        </div>
+
+        <span className="h-4 w-px shrink-0 bg-border-base" aria-hidden="true" />
+
+        <div
+          className="flex shrink-0 items-center gap-1"
+          role="group"
+          aria-label={fp.metricGroupAriaLabel}
+        >
+          {LAYER_OPTIONS.map((opt) => {
+            const active = selectedLayer === opt.key;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                data-testid={`layer-btn-${opt.key}`}
+                aria-pressed={active}
+                onClick={() => setSelectedLayer(opt.key)}
+                className={`h-7 whitespace-nowrap rounded-control border px-2.5 text-caption font-medium transition-colors ${
+                  active
+                    ? 'border-primary bg-primary-soft text-primary'
+                    : 'border-transparent text-ink-muted hover:bg-page hover:text-ink'
+                }`}
+              >
+                {fp.metricShortLabels[opt.key] ?? opt.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setIncludeTqbArchitecturePresets((v) => !v)}
+          className={`ml-auto h-7 shrink-0 whitespace-nowrap rounded-control border px-2.5 text-caption font-medium transition-colors ${
+            includeTqbArchitecturePresets
+              ? 'border-primary bg-primary-soft text-primary'
+              : 'border-border-base bg-surface text-ink-muted hover:text-ink'
+          }`}
+        >
+          CAD ({visibleFloorRooms.length})
+        </button>
+      </div>
+
       {!stompConnected && (
         <div
           role="status"
           data-testid="ws-reconnecting-banner"
-          className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-1.5 text-xs text-amber-900"
+          className="rounded-surface border border-status-warn-border bg-status-warn-bg px-3 py-2 text-caption text-status-warn"
         >
-          {UI_TEXT_VI.wsReconnectingBanner}
+          {locale === 'en'
+            ? 'Real-time stream disconnected. Polling every 15 seconds.'
+            : UI_TEXT_VI.wsReconnectingBanner}
         </div>
       )}
 
-      {/* Silent Sensor & Stale Telemetry Banner */}
       {!isStudentView &&
         (offlineFloorDevices.length > 0 || staleFloorRooms.length > 0) && (
           <div
             role="status"
             data-testid="silent-sensor-banner"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-950"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-surface border border-status-warn-border bg-status-warn-bg px-3 py-2 text-caption text-status-warn"
           >
             <span>
-              <strong>Lưu ý độ tin cậy:</strong>{' '}
               {offlineFloorDevices.length > 0 &&
-                `${offlineFloorDevices.length} cảm biến đang im lặng/mất kết nối`}
+                `${offlineFloorDevices.length} ${
+                  locale === 'en'
+                    ? 'sensor(s) silent or disconnected'
+                    : 'cảm biến đang im lặng/mất kết nối'
+                }`}
               {offlineFloorDevices.length > 0 &&
                 staleFloorRooms.length > 0 &&
                 ' · '}
               {staleFloorRooms.length > 0 &&
-                `${staleFloorRooms.length} phòng dữ liệu trễ > 5 phút`}
+                `${staleFloorRooms.length} ${
+                  locale === 'en'
+                    ? 'room(s) with data delayed > 5 min'
+                    : 'phòng dữ liệu trễ > 5 phút'
+                }`}
             </span>
             <button
               type="button"
@@ -2323,31 +2306,29 @@ export default function FloorplanPage() {
                   setZoomedRoomId(targetRoomId);
                 }
               }}
-              className="rounded-md border border-amber-700 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
+              className="h-7 rounded-control border border-status-warn-border bg-surface px-2.5 text-caption font-medium text-status-warn hover:bg-page"
             >
-              Xem trên bản đồ
+              {fp.controls.drawerOpen}
             </button>
           </div>
         )}
 
-      {/* Error State */}
       {roomsQuery.isError && (
         <ErrorBanner
-          message="Không thể tải danh sách phòng đọc của tầng này."
+          message={fp.panels.noSensorData}
           onRetry={() => void roomsQuery.refetch()}
         />
       )}
 
-      {/* Loading or Full-Width Canvas + Sliding Drawer */}
       {roomsQuery.isLoading ? (
         <Skeleton className="h-[520px] w-full" />
       ) : visibleFloorRooms.length === 0 ? (
         <EmptyState
           title={UI_TEXT_VI.emptyRoomsFloor}
-          description="Tầng này chưa có phòng đọc nào thuộc phân khu đang lọc."
+          description={fp.kiosk.emptyFloor}
         />
       ) : (
-        <div className="space-y-1.5">
+        <div className="space-y-3">
           <div className="w-full">
             <div
               className={`relative min-w-0 w-full ${
@@ -2358,7 +2339,7 @@ export default function FloorplanPage() {
               data-testid="floorplan-main-stage"
               data-drawer-open={selectedRoom ? 'true' : 'false'}
             >
-              <div className="card min-w-0 flex-1 overflow-hidden">
+              <div className="relative min-w-0 flex-1 overflow-hidden rounded-surface border border-border-base bg-[#FFFFFF]">
                 <FloorplanCanvas
                   rooms={visibleFloorRooms}
                   devices={floorDevices}
@@ -2440,34 +2421,40 @@ export default function FloorplanPage() {
                     commitRoomFurnitureItems(selectedRoom.id, nextItems);
                   }}
                 />
+                <FloorplanLegend
+                  layer={selectedLayer}
+                  onlyExceedingThreshold={onlyExceedingThreshold}
+                  activeRoomTypes={visibleFloorRooms.map(
+                    (r) => r.type ?? 'STUDY_ROOM'
+                  )}
+                  showReliabilityKey={showReliabilityLayer}
+                  floating
+                  className="m-2 lg:absolute lg:bottom-3 lg:left-3 lg:z-20 lg:m-0 lg:max-w-sm"
+                />
               </div>
 
-            {/* Side-docked Right Room Detail Panel (Shifts map left so heatmap is never covered) */}
             {selectedRoom && (
               <aside
                 role="complementary"
                 data-testid="room-detail-drawer"
-                aria-label={`Chi tiết phòng ${selectedRoom.name}`}
+                aria-label={`${fp.controls.viewRoomDetail}: ${selectedRoom.name}`}
                 style={
                   maxViewportHeightPx
                     ? { maxHeight: `${Math.max(460, maxViewportHeightPx + 40)}px` }
                     : undefined
                 }
-                className="card w-full shrink-0 space-y-3.5 overflow-y-auto border-slate-200 bg-white p-3.5 shadow-sm lg:w-[332px] xl:w-[352px]"
+                className="w-full shrink-0 space-y-3.5 overflow-y-auto rounded-surface border border-border-base bg-surface p-4 lg:w-[332px] xl:w-[352px]"
               >
-                <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex items-start justify-between gap-2 border-b border-border-subtle pb-3">
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5 text-2xs text-slate-500">
-                      <span className="font-mono font-semibold text-slate-700">
+                    <div className="flex flex-wrap items-center gap-1.5 text-caption text-ink-muted">
+                      <span className="font-mono font-semibold text-ink">
                         {selectedRoom.code}
                       </span>
                       {(selectedRoom.id.startsWith('PRESET_') ||
                         selectedRoomTelemetry?.isSynthetic) && (
-                        <span
-                          className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-amber-800"
-                          title="Dữ liệu tham khảo kiến trúc khi chưa gắn cảm biến thật"
-                        >
-                          Tham khảo
+                        <span className="rounded border border-status-warn-border bg-status-warn-bg px-1.5 py-0.5 font-sans text-caption font-medium text-status-warn">
+                          {fp.panels.presetBadge}
                         </span>
                       )}
                       {isTelemetryStale(
@@ -2476,15 +2463,12 @@ export default function FloorplanPage() {
                         selectedRoomTelemetry?.isSynthetic ||
                           selectedRoom.id.startsWith('PRESET_')
                       ) && (
-                        <span
-                          className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-sans text-[10px] font-medium text-slate-600"
-                          title="Dữ liệu đo đã quá 5 phút chưa cập nhật mới"
-                        >
-                          Dữ liệu trễ
+                        <span className="rounded border border-border-base bg-page px-1.5 py-0.5 font-sans text-caption font-medium text-ink-muted">
+                          {fp.reliability.STALE.badge}
                         </span>
                       )}
                       <span>·</span>
-                      <span>Tầng {selectedRoom.floor}</span>
+                      <span>{fp.floorOption(selectedRoom.floor)}</span>
                       {selectedRoomPreset && (
                         <>
                           <span>·</span>
@@ -2495,11 +2479,10 @@ export default function FloorplanPage() {
                       <span>
                         {selectedRoom.capacity ??
                           selectedRoomPreset?.capacity ??
-                          60}{' '}
-                        chỗ
+                          60}
                       </span>
                     </div>
-                    <h2 className="mt-0.5 truncate text-sm font-semibold text-slate-900">
+                    <h2 className="mt-1 truncate text-section font-semibold text-ink">
                       {selectedRoom.name}
                     </h2>
                   </div>
@@ -2529,7 +2512,7 @@ export default function FloorplanPage() {
                             setSelectedFurnitureIds([]);
                           }
                         }}
-                        className={`btn-sm h-7 rounded-md border px-2 text-2xs font-medium transition-colors ${
+                        className={`btn-sm h-7 rounded-md border px-2 text-caption font-medium transition-colors ${
                           furnitureEditMode
                             ? 'border-sky-600 bg-sky-700 text-white'
                             : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -2547,7 +2530,7 @@ export default function FloorplanPage() {
                             : selectedRoom.id
                         )
                       }
-                      className="btn-secondary btn-sm h-7 px-2 text-2xs"
+                      className="btn-secondary btn-sm h-7 px-2 text-caption"
                     >
                       {zoomedRoomId === selectedRoom.id ? 'Thu nhỏ' : 'Phóng to'}
                     </button>
@@ -2566,7 +2549,6 @@ export default function FloorplanPage() {
                   </div>
                 </div>
 
-                {/* Comfort Score Header */}
                 <div className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2">
                   <GradeBadge
                     grade={selectedRoomTelemetry?.comfortScore?.grade}
@@ -2578,11 +2560,10 @@ export default function FloorplanPage() {
                         selectedRoomTelemetry?.comfortScore?.overall
                       )}
                     </span>
-                    <span className="text-2xs text-slate-400">/100</span>
+                    <span className="text-caption text-slate-400">/100</span>
                   </div>
                 </div>
 
-                {/* Time Mode Readout (-1h Delta / Playback Propagation Role) */}
                 {!isStudentView &&
                   (selectedRoomDelta || selectedRoomPlaybackState) && (
                     <div
@@ -2617,7 +2598,6 @@ export default function FloorplanPage() {
                     </div>
                   )}
 
-                {/* Manager-Friendly Data Reliability Summary */}
                 {!isStudentView && selectedRoomReliability && (
                   <div
                     data-testid="drawer-reliability-card"
@@ -2629,7 +2609,7 @@ export default function FloorplanPage() {
                         Độ tin cậy số liệu
                       </span>
                       <div className="flex items-center gap-1.5">
-                        <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-800">
+                        <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-caption font-semibold text-slate-800">
                           {selectedRoomReliability.qualityLabel}
                         </span>
                         <span className="font-semibold text-slate-900">
@@ -2637,10 +2617,10 @@ export default function FloorplanPage() {
                         </span>
                       </div>
                     </div>
-                    <p className="mt-1 text-[11px] leading-snug text-slate-600">
+                    <p className="mt-1 text-caption leading-snug text-slate-600">
                       {selectedRoomReliability.tooltipText}
                     </p>
-                    <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
+                    <div className="mt-1 flex items-center justify-between text-caption text-slate-500">
                       <span>
                         Cập nhật: {selectedRoomReliability.relativeTimeText}
                       </span>
@@ -2655,10 +2635,9 @@ export default function FloorplanPage() {
                   </div>
                 )}
 
-                {/* Compact 6 Metrics Grid */}
                 <div className="grid grid-cols-3 gap-2 text-xs">
                   <div className="rounded-lg border border-slate-100 bg-slate-50/40 p-2">
-                    <span className="block text-2xs text-slate-500">Độ ồn</span>
+                    <span className="block text-caption text-slate-500">Độ ồn</span>
                     <span className="mt-0.5 block font-semibold tabular text-slate-800">
                       {formatMetrics.noise(
                         selectedRoomTelemetry?.acoustics?.noiseAvg
@@ -2666,7 +2645,7 @@ export default function FloorplanPage() {
                     </span>
                   </div>
                   <div className="rounded-lg border border-slate-100 bg-slate-50/40 p-2">
-                    <span className="block text-2xs text-slate-500">Nhiệt độ</span>
+                    <span className="block text-caption text-slate-500">Nhiệt độ</span>
                     <span className="mt-0.5 block font-semibold tabular text-slate-800">
                       {formatMetrics.temperature(
                         selectedRoomTelemetry?.environment?.temperature
@@ -2674,7 +2653,7 @@ export default function FloorplanPage() {
                     </span>
                   </div>
                   <div className="rounded-lg border border-slate-100 bg-slate-50/40 p-2">
-                    <span className="block text-2xs text-slate-500">Độ ẩm</span>
+                    <span className="block text-caption text-slate-500">Độ ẩm</span>
                     <span className="mt-0.5 block font-semibold tabular text-slate-800">
                       {formatMetrics.humidity(
                         selectedRoomTelemetry?.environment?.humidity
@@ -2682,7 +2661,7 @@ export default function FloorplanPage() {
                     </span>
                   </div>
                   <div className="rounded-lg border border-slate-100 bg-slate-50/40 p-2">
-                    <span className="block text-2xs text-slate-500">
+                    <span className="block text-caption text-slate-500">
                       Ánh sáng
                     </span>
                     <span className="mt-0.5 block font-semibold tabular text-slate-800">
@@ -2690,7 +2669,7 @@ export default function FloorplanPage() {
                     </span>
                   </div>
                   <div className="rounded-lg border border-slate-100 bg-slate-50/40 p-2">
-                    <span className="block text-2xs text-slate-500">PM2.5</span>
+                    <span className="block text-caption text-slate-500">PM2.5</span>
                     <span className="mt-0.5 block font-semibold tabular text-slate-800">
                       {formatMetrics.pm(
                         selectedRoomTelemetry?.airQuality?.pm2_5
@@ -2698,14 +2677,13 @@ export default function FloorplanPage() {
                     </span>
                   </div>
                   <div className="rounded-lg border border-slate-100 bg-slate-50/40 p-2">
-                    <span className="block text-2xs text-slate-500">Wi-Fi</span>
+                    <span className="block text-caption text-slate-500">Wi-Fi</span>
                     <span className="mt-0.5 block font-semibold tabular text-slate-800">
                       {formatMetrics.rssi(selectedRoomTelemetry?.wifiRssi)}
                     </span>
                   </div>
                 </div>
 
-                {/* Focused Sensor Node Callout (when deep-linked from Alert Acknowledge or selected on map) */}
                 {!isStudentView &&
                   focusedDevice &&
                   focusedDevice.roomId === selectedRoom.id && (
@@ -2718,7 +2696,7 @@ export default function FloorplanPage() {
                         <button
                           type="button"
                           onClick={() => setFocusedDeviceId(null)}
-                          className="text-2xs font-medium text-rose-700 hover:underline"
+                          className="text-caption font-medium text-rose-700 hover:underline"
                         >
                           Bỏ ghim
                         </button>
@@ -2728,7 +2706,7 @@ export default function FloorplanPage() {
                           <p className="truncate font-semibold text-slate-900">
                             {focusedDevice.name}
                           </p>
-                          <p className="font-mono text-2xs text-rose-700">
+                          <p className="font-mono text-caption text-rose-700">
                             {focusedDevice.hardwareId}
                           </p>
                         </div>
@@ -2737,7 +2715,6 @@ export default function FloorplanPage() {
                     </div>
                   )}
 
-                {/* Active Room Alerts Workflow Inspector (4-state FSM, SOP, Assignee, Note, Overdue) */}
                 {!isStudentView && selectedRoomAlerts.length > 0 && (
                   <AlertInspectorDrawer
                     alerts={selectedRoomAlerts}
@@ -2753,7 +2730,6 @@ export default function FloorplanPage() {
                   />
                 )}
 
-                {/* Interactive Furniture Layer Editor (1:100 Real-World Meters) */}
                 {furnitureEditMode && canEditFurnitureInCurrentView && (
                   <FurnitureLayerEditor
                     room={selectedRoom}
@@ -2807,7 +2783,6 @@ export default function FloorplanPage() {
                   />
                 )}
 
-                {/* Collapsible 1: Reading Bays Breakdown (Default collapsed) */}
                 {selectedRoomMicroZones.length > 0 && (
                   <CollapsibleSection
                     title="Phân khu bàn đọc"
@@ -2832,22 +2807,22 @@ export default function FloorplanPage() {
                             }}
                             className={`w-full rounded-md border p-2 text-left text-xs transition-colors ${
                               isBayActive
-                                ? 'border-slate-900 bg-slate-50'
-                                : 'border-slate-100 bg-slate-50/40 hover:bg-slate-100/60'
+                                ? 'border-primary bg-primary-soft'
+                                : 'border-border-base bg-page hover:bg-surface'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="truncate font-medium text-slate-900">
                                 {bay.nameVi}
                               </span>
-                              <span className="font-mono text-2xs font-semibold text-slate-700">
+                              <span className="font-mono text-caption font-semibold text-slate-700">
                                 {formatLayerMetricValue(
                                   bay.metrics[selectedLayer],
                                   selectedLayer
                                 )}
                               </span>
                             </div>
-                            <div className="mt-1 flex items-center gap-2 font-mono text-2xs text-slate-500">
+                            <div className="mt-1 flex items-center gap-2 font-mono text-caption text-slate-500">
                               <span>{bay.seatCapacity} chỗ</span>
                               <span>·</span>
                               <span>{bay.metrics.temperature}°C</span>
@@ -2863,7 +2838,6 @@ export default function FloorplanPage() {
                   </CollapsibleSection>
                 )}
 
-                {/* Collapsible 2: Hardware Devices (Default collapsed, strict FE-VIZ-09) */}
                 {!isStudentView &&
                   (capabilities.canViewDevices ||
                     selectedRoomDevices.length > 0) && (
@@ -2879,7 +2853,7 @@ export default function FloorplanPage() {
                       defaultOpen={Boolean(focusedDeviceId)}
                     >
                       {selectedRoomDevices.length === 0 ? (
-                        <p className="text-2xs text-slate-400">
+                        <p className="text-caption text-slate-400">
                           Chưa gắn trạm đo vật lý.
                         </p>
                       ) : (
@@ -2907,14 +2881,14 @@ export default function FloorplanPage() {
                                   <p className="truncate font-medium text-slate-800">
                                     {d.name}
                                   </p>
-                                  <p className="font-mono text-2xs text-slate-400">
+                                  <p className="font-mono text-caption text-slate-400">
                                     {d.hardwareId}
                                   </p>
                                 </div>
                                 <div className="flex shrink-0 flex-col items-end gap-1">
                                   <ConnectionBadge online={d.online} />
                                   {devVal !== null && (
-                                    <span className="font-mono text-2xs font-semibold tabular text-slate-700">
+                                    <span className="font-mono text-caption font-semibold tabular text-slate-700">
                                       {formatLayerMetricValue(
                                         devVal,
                                         selectedLayer
@@ -2930,7 +2904,6 @@ export default function FloorplanPage() {
                     </CollapsibleSection>
                   )}
 
-                {/* Action Buttons */}
                 {!selectedRoom.id.startsWith('PRESET_') && (
                   <div className="flex items-center gap-2 border-t border-slate-100 pt-3">
                     <Link
@@ -2958,24 +2931,21 @@ export default function FloorplanPage() {
         </div>
       )}
 
-      {/* ISA-101 Color Scale & Geometric Status Legend */}
-      {!roomsQuery.isLoading && visibleFloorRooms.length > 0 && (
-        <FloorplanLegend
-          layer={selectedLayer}
-          onlyExceedingThreshold={onlyExceedingThreshold}
-          activeRoomTypes={visibleFloorRooms.map((r) => r.type ?? 'STUDY_ROOM')}
-          showReliabilityKey={showReliabilityLayer}
-        />
-      )}
-
-      {/* Unconfigured Rooms Callout (Collapsed by default) */}
       {!roomsQuery.isLoading &&
         visibleFloorRooms.length > 0 &&
         unconfiguredRooms.length > 0 &&
         !isStudentView && (
           <CollapsibleSection
-            title="Phòng chưa lưu đa giác tùy chỉnh"
-            summary="Đang áp dụng đa giác CAD mặc định"
+            title={
+              locale === 'en'
+                ? 'Rooms without saved custom polygons'
+                : 'Phòng chưa lưu đa giác tùy chỉnh'
+            }
+            summary={
+              locale === 'en'
+                ? 'Using default CAD preset geometry'
+                : 'Đang áp dụng đa giác CAD mặc định'
+            }
             badge={
               <span className="badge-warning">
                 {unconfiguredRooms.length}
@@ -2996,7 +2966,7 @@ export default function FloorplanPage() {
                   {capabilities.canManageRooms && (
                     <Link
                       href={`/admin/rooms/${room.id}/polygon`}
-                      className="btn-secondary btn-sm h-6 px-2 text-2xs"
+                      className="btn-secondary btn-sm h-6 px-2 text-caption"
                     >
                       Sửa CAD
                     </Link>
@@ -3007,7 +2977,6 @@ export default function FloorplanPage() {
           </CollapsibleSection>
         )}
 
-      {/* Collapsible Role-Specific Operational Panel (Positioned below the heatmap) */}
       {isStudentView ? (
         <CollapsibleSection
           title="Gợi ý chỗ ngồi học tối ưu"
@@ -3063,7 +3032,7 @@ export default function FloorplanPage() {
                   }}
                   className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                     studyFilter === item.key
-                      ? 'bg-slate-900 text-white'
+                      ? 'border border-primary bg-primary-soft text-primary'
                       : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                   }`}
                 >
@@ -3088,13 +3057,13 @@ export default function FloorplanPage() {
                     }}
                     className={`flex flex-col justify-between rounded-lg border p-3 text-left transition-colors ${
                       isChosen
-                        ? 'border-slate-900 bg-slate-50'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+                        ? 'border-primary bg-primary-soft'
+                        : 'border-border-base bg-surface hover:border-border-strong'
                     }`}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-2xs font-medium text-slate-500">
+                        <span className="text-caption font-medium text-slate-500">
                           #{idx + 1} · {rec.room.code}
                         </span>
                         <span className="font-mono text-xs font-semibold text-slate-900">
@@ -3104,11 +3073,11 @@ export default function FloorplanPage() {
                       <h3 className="mt-1 truncate text-xs font-semibold text-slate-900">
                         {rec.bay.nameVi}
                       </h3>
-                      <p className="mt-0.5 truncate text-2xs text-slate-500">
+                      <p className="mt-0.5 truncate text-caption text-slate-500">
                         {rec.reasonVi}
                       </p>
                     </div>
-                    <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-1.5 text-2xs text-slate-500">
+                    <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-1.5 text-caption text-slate-500">
                       <span>{rec.bay.seatCapacity} chỗ</span>
                       <span className="inline-flex items-center gap-0.5 font-medium text-slate-700">
                         <span>Định vị</span>
@@ -3130,9 +3099,9 @@ export default function FloorplanPage() {
               <button
                 type="button"
                 onClick={() => setShowBlindspots((v) => !v)}
-                className={`rounded-md border px-2 py-1 text-2xs font-medium transition-colors ${
+                className={`rounded-md border px-2 py-1 text-caption font-medium transition-colors ${
                   showBlindspots
-                    ? 'border-slate-900 bg-slate-900 text-white'
+                    ? 'border-primary bg-primary-soft text-primary'
                     : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                 }`}
               >
@@ -3141,7 +3110,7 @@ export default function FloorplanPage() {
               <button
                 type="button"
                 onClick={() => setSelectedLayer('wifiRssi')}
-                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-2xs font-medium text-slate-600 hover:bg-slate-50"
+                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-caption font-medium text-slate-600 hover:bg-slate-50"
               >
                 Lớp Wi-Fi
               </button>
@@ -3152,26 +3121,26 @@ export default function FloorplanPage() {
         >
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3">
-              <span className="text-2xs text-slate-500">Trạm ESP32</span>
+              <span className="text-caption text-slate-500">Trạm ESP32</span>
               <p className="mt-0.5 text-sm font-semibold text-slate-900">
                 {maintenanceDiagnostics.onlineCount} /{' '}
                 {maintenanceDiagnostics.totalDevices} trực tuyến
               </p>
             </div>
             <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3">
-              <span className="text-2xs text-slate-500">Lệch nhiệt (ΔT)</span>
+              <span className="text-caption text-slate-500">Lệch nhiệt (ΔT)</span>
               <p className="mt-0.5 text-sm font-semibold text-slate-900">
                 {maintenanceDiagnostics.hvacImbalanceRooms.length} phòng
               </p>
             </div>
             <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3">
-              <span className="text-2xs text-slate-500">Vùng mù cảm biến</span>
+              <span className="text-caption text-slate-500">Vùng mù cảm biến</span>
               <p className="mt-0.5 text-sm font-semibold text-slate-900">
                 {maintenanceDiagnostics.blindspotRooms.length} phòng cần bổ sung
               </p>
             </div>
             <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3">
-              <span className="text-2xs text-slate-500">Tín hiệu Wi-Fi</span>
+              <span className="text-caption text-slate-500">Tín hiệu Wi-Fi</span>
               <p className="mt-0.5 text-sm font-semibold text-slate-900">
                 {maintenanceDiagnostics.weakWifiRooms.length === 0
                   ? 'Ổn định (> -70 dBm)'
@@ -3201,9 +3170,9 @@ export default function FloorplanPage() {
             <button
               type="button"
               onClick={() => setOnlyAssignedZones((v) => !v)}
-              className={`rounded-md border px-2 py-1 text-2xs font-medium transition-colors ${
+              className={`rounded-md border px-2 py-1 text-caption font-medium transition-colors ${
                 onlyAssignedZones
-                  ? 'border-slate-900 bg-slate-900 text-white'
+                  ? 'border-primary bg-primary-soft text-primary'
                   : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
               }`}
             >
@@ -3232,8 +3201,8 @@ export default function FloorplanPage() {
                     }}
                     className={`flex flex-col justify-between rounded-lg border p-3 text-left transition-colors ${
                       isSelected
-                        ? 'border-slate-900 bg-slate-50'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+                        ? 'border-primary bg-primary-soft'
+                        : 'border-border-base bg-surface hover:border-border-strong'
                     }`}
                   >
                     <div>
@@ -3241,15 +3210,15 @@ export default function FloorplanPage() {
                         <span className="truncate text-xs font-semibold text-slate-900">
                           {item.roomCode} · {item.badgeText}
                         </span>
-                        <span className="font-mono text-2xs font-semibold text-slate-700">
+                        <span className="font-mono text-caption font-semibold text-slate-700">
                           {item.valueText}
                         </span>
                       </div>
-                      <p className="mt-1 line-clamp-2 text-2xs text-slate-500">
+                      <p className="mt-1 line-clamp-2 text-caption text-slate-500">
                         {item.recommendation}
                       </p>
                     </div>
-                    <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-1.5 text-2xs text-slate-500">
+                    <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-1.5 text-caption text-slate-500">
                       <span>{item.roomName}</span>
                       <span className="inline-flex items-center gap-0.5 font-medium text-slate-700">
                         <span>Định vị</span>
@@ -3264,7 +3233,6 @@ export default function FloorplanPage() {
         </CollapsibleSection>
       )}
 
-      {/* Collapsible Data Table for Screen Readers & Detailed Audit (FE-A11Y-05) */}
       <CollapsibleSection
         title={`Bảng dữ liệu Tầng ${selectedFloor}`}
         badge={
@@ -3306,12 +3274,12 @@ export default function FloorplanPage() {
                       <div className="flex items-center gap-1.5 font-medium text-slate-900">
                         <span>{room.name}</span>
                         {(room.id.startsWith('PRESET_') || tel?.isSynthetic) && (
-                          <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-caption font-semibold text-amber-800">
                             Mô phỏng
                           </span>
                         )}
                       </div>
-                      <div className="font-mono text-2xs text-slate-400">
+                      <div className="font-mono text-caption text-slate-400">
                         {room.code}
                       </div>
                     </td>

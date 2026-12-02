@@ -20,20 +20,51 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { getGradeStyle } from '@/config/thresholds';
+import { getGradeLabel, getGradeStyle } from '@/config/thresholds';
+import { useI18n } from '@/i18n';
 import type { ComfortGrade } from '@/types/api';
+import { Button } from './Button';
+import { StatusIndicator, type StatusTone } from './Status';
 
-// 1. Skeleton Shimmer (FE-UI-01)
+export { Button, ButtonLink, getButtonClasses } from './Button';
+export type { ButtonProps, ButtonLinkProps, ButtonSize, ButtonVariant } from './Button';
+export { FormField, Input, Textarea } from './Input';
+export type { FormFieldProps, InputProps, TextareaProps } from './Input';
+export { Select } from './Select';
+export type { SelectProps } from './Select';
+export {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeaderCell,
+  TableRow,
+  TableScroll,
+  TableSurface,
+} from './Table';
+export { RowActionMenu } from './RowActionMenu';
+export type { RowActionItem, RowActionMenuProps } from './RowActionMenu';
+export { SeverityBadge, StatusIndicator, SummaryStrip } from './Status';
+export type {
+  SeverityBadgeProps,
+  StatusIndicatorProps,
+  StatusTone,
+  SummaryStripItem,
+} from './Status';
+export { PageHeader } from './PageHeader';
+export type { BreadcrumbItem, PageHeaderProps } from './PageHeader';
+export { Drawer } from './Drawer';
+export type { DrawerProps } from './Drawer';
+
 export function Skeleton({ className = '' }: { className?: string }) {
   return (
     <div
       aria-hidden="true"
-      className={`animate-pulse rounded-md bg-slate-200/70 ${className}`}
+      className={`animate-pulse rounded-control bg-status-empty-bg ${className}`.trim()}
     />
   );
 }
 
-// 2. Empty State with Contextual CTA (FE-UI-01)
 export function EmptyState({
   title,
   description,
@@ -42,28 +73,29 @@ export function EmptyState({
   icon,
 }: {
   title: string;
-  description: string;
+  description?: string;
   actionLabel?: string;
   onAction?: () => void;
   icon?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-white px-6 py-12 text-center">
-      <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-slate-400">
-        {icon ?? <Inbox className="h-5 w-5" aria-hidden="true" />}
+    <div className="flex flex-col items-center justify-center rounded-surface border border-border-base bg-surface px-6 py-12 text-center">
+      <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-control bg-page text-ink-muted">
+        {icon ?? <Inbox size={16} strokeWidth={1.5} aria-hidden="true" />}
       </div>
-      <p className="text-sm font-semibold text-slate-900">{title}</p>
-      <p className="mt-1 max-w-sm text-sm text-slate-500">{description}</p>
+      <p className="text-body font-medium text-ink">{title}</p>
+      {description && (
+        <p className="mt-1 max-w-sm text-caption text-ink-muted">{description}</p>
+      )}
       {actionLabel && onAction && (
-        <button type="button" onClick={onAction} className="btn-primary mt-5">
+        <Button variant="secondary" onClick={onAction} className="mt-4">
           {actionLabel}
-        </button>
+        </Button>
       )}
     </div>
   );
 }
 
-// 3. Error Banner with Retry (FE-UI-01)
 export function ErrorBanner({
   message,
   onRetry,
@@ -71,28 +103,24 @@ export function ErrorBanner({
   message: string;
   onRetry?: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <div
       role="alert"
-      className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50/70 px-4 py-3 text-sm text-red-800"
+      className="flex items-center gap-3 rounded-surface border border-border-base bg-status-danger-bg px-4 py-3 text-body text-status-danger"
     >
-      <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" aria-hidden="true" />
+      <XCircle size={16} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
       <span className="flex-1">{message}</span>
       {onRetry && (
-        <button
-          type="button"
-          onClick={onRetry}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium text-red-700 hover:bg-red-100"
-        >
-          <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-          Thử lại
-        </button>
+        <Button variant="secondary" size="sm" onClick={onRetry}>
+          <RotateCw size={16} strokeWidth={1.5} aria-hidden="true" />
+          <span>{t.common.retry}</span>
+        </Button>
       )}
     </div>
   );
 }
 
-// 4. Comfort Grade Badge (FE-UI-04, FE-A11Y-01: Color + Icon + Text)
 export function GradeBadge({
   grade,
   score,
@@ -100,22 +128,22 @@ export function GradeBadge({
   grade?: ComfortGrade | 'N/A' | string | null;
   score?: number | null;
 }) {
+  const { locale } = useI18n();
   const style = getGradeStyle(grade, score);
-  return (
-    <span
-      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-white px-2 py-0.5 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-200"
-    >
-      <span
-        className="h-2 w-2 rounded-full"
-        style={{ backgroundColor: style.hex }}
-        aria-hidden="true"
-      />
-      <span>{style.labelVi}</span>
-    </span>
-  );
+  const label = getGradeLabel(grade, score, locale);
+
+  const tone: StatusTone =
+    style.grade === 'Platinum' || style.grade === 'Gold'
+      ? 'ok'
+      : style.grade === 'Silver'
+        ? 'warn'
+        : style.grade === 'Bronze' || style.grade === 'Poor'
+          ? 'danger'
+          : 'empty';
+
+  return <StatusIndicator tone={tone} label={label} />;
 }
 
-// 5. Connection Badge (FE-A11Y-01: Never convey status by color alone)
 export function ConnectionBadge({
   online,
   connectionState,
@@ -123,25 +151,18 @@ export function ConnectionBadge({
   online?: boolean;
   connectionState?: string | null;
 }) {
+  const { t } = useI18n();
   const isOnline =
     online === true ||
-    (online === undefined &&
-      connectionState?.toUpperCase() === 'ONLINE');
+    (online === undefined && connectionState?.toUpperCase() === 'ONLINE');
 
   return isOnline ? (
-    <span className="badge-success">
-      <span className="dot bg-emerald-500" aria-hidden="true" />
-      Trực tuyến
-    </span>
+    <StatusIndicator tone="ok" label={t.status.connection.online} />
   ) : (
-    <span className="badge-neutral">
-      <span className="dot bg-slate-400" aria-hidden="true" />
-      Mất kết nối
-    </span>
+    <StatusIndicator tone="empty" label={t.status.connection.offline} />
   );
 }
 
-// 5.5. Collapsible Section for Progressive Disclosure
 export function CollapsibleSection({
   title,
   summary,
@@ -165,11 +186,11 @@ export function CollapsibleSection({
 
   return (
     <div
-      className={`rounded-xl border border-slate-200/80 bg-white ${className}`}
+      className={`rounded-surface border border-border-base bg-surface ${className}`.trim()}
     >
       <div
         className={`flex items-center justify-between gap-3 ${
-          compact ? 'px-3 py-2' : 'px-4 py-2.5'
+          compact ? 'px-3 py-2' : 'px-4 py-3'
         }`}
       >
         <button
@@ -179,21 +200,19 @@ export function CollapsibleSection({
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
           <ChevronDown
-            className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 ${
-              open ? 'rotate-180 text-slate-700' : ''
+            size={16}
+            strokeWidth={1.5}
+            className={`shrink-0 text-ink-muted transition-transform duration-150 ${
+              open ? 'rotate-180 text-ink' : ''
             }`}
             aria-hidden="true"
           />
-          <span
-            className={`truncate font-semibold text-slate-900 ${
-              compact ? 'text-xs' : 'text-[13px]'
-            }`}
-          >
+          <span className="truncate text-section font-semibold text-ink">
             {title}
           </span>
           {badge && <span className="shrink-0">{badge}</span>}
           {summary && (
-            <span className="hidden truncate text-xs text-slate-500 sm:inline">
+            <span className="hidden truncate text-caption text-ink-muted sm:inline">
               · {summary}
             </span>
           )}
@@ -204,8 +223,8 @@ export function CollapsibleSection({
       </div>
       {open && (
         <div
-          className={`border-t border-slate-100 ${
-            compact ? 'p-3' : 'px-4 py-3.5'
+          className={`border-t border-border-base ${
+            compact ? 'p-3' : 'p-4'
           }`}
         >
           {children}
@@ -215,20 +234,22 @@ export function CollapsibleSection({
   );
 }
 
-// 6. Accessible Modal / Confirm Dialog with Keyboard Escape & Focus Trap (FE-A11Y-03, FE-SEC-06)
 export function ModalDialog({
   open,
   title,
   description,
+  size = 'md',
   onClose,
   children,
 }: {
   open: boolean;
   title: string;
   description?: string;
+  size?: 'md' | 'lg';
   onClose: () => void;
   children: React.ReactNode;
 }) {
+  const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -247,7 +268,7 @@ export function ModalDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 pt-[10vh] backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/30 p-4 pt-[8vh]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
@@ -258,33 +279,34 @@ export function ModalDialog({
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className="w-full max-w-lg rounded-xl border border-slate-200 bg-white shadow-xl outline-none"
+        className={`w-full ${
+          size === 'lg' ? 'max-w-2xl' : 'max-w-lg'
+        } rounded-surface border border-border-base bg-surface shadow-overlay outline-none`}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-border-base px-6 py-4">
           <div>
-            <h2 id="modal-title" className="text-base font-semibold text-slate-900">
+            <h2 id="modal-title" className="text-section font-semibold text-ink">
               {title}
             </h2>
             {description && (
-              <p className="mt-0.5 text-sm text-slate-500">{description}</p>
+              <p className="mt-1 text-caption text-ink-muted">{description}</p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Đóng hộp thoại"
-            className="btn-icon -mr-1.5 -mt-1"
+            aria-label={t.common.closeDialog}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-control text-ink-muted transition-colors hover:bg-page hover:text-ink"
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <X size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
-        <div className="px-5 py-4">{children}</div>
+        <div className="px-6 py-4">{children}</div>
       </div>
     </div>
   );
 }
 
-// 7. Pagination Controls (0-based matching PageResponse<T>, FE-API-04)
 export function PaginationBar({
   page,
   totalPages,
@@ -296,40 +318,41 @@ export function PaginationBar({
   totalElements: number;
   onPageChange: (nextPage: number) => void;
 }) {
+  const { t } = useI18n();
+  const safeTotalPages = Math.max(1, totalPages);
+
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-[13px] text-slate-500">
-      <span className="tabular">
-        {totalElements} bản ghi · Trang{' '}
-        <span className="font-medium text-slate-900">{page + 1}</span> /{' '}
-        {Math.max(1, totalPages)}
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-base bg-surface px-4 py-2.5 text-caption text-ink-muted">
+      <span className="tabular-nums">
+        {t.common.recordsCount(totalElements)} ·{' '}
+        {t.common.pageOf(page + 1, safeTotalPages)}
       </span>
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
+      <div className="flex items-center gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
           disabled={page <= 0}
           onClick={() => onPageChange(page - 1)}
-          className="btn-secondary btn-sm"
-          aria-label="Trang trước"
+          aria-label={t.common.prevPage}
         >
-          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-          Trước
-        </button>
-        <button
-          type="button"
+          <ChevronLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+          <span>{t.common.prevPage}</span>
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
           disabled={page + 1 >= totalPages}
           onClick={() => onPageChange(page + 1)}
-          className="btn-secondary btn-sm"
-          aria-label="Trang sau"
+          aria-label={t.common.nextPage}
         >
-          Sau
-          <ChevronRight className="h-4 w-4" aria-hidden="true" />
-        </button>
+          <span>{t.common.nextPage}</span>
+          <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
+        </Button>
       </div>
     </div>
   );
 }
 
-// 8. Toast Notification System with aria-live (FE-A11Y-04)
 export interface ToastItem {
   id: string;
   title: string;
@@ -387,13 +410,37 @@ export function useToast() {
 }
 
 const TOAST_ICON: Record<ToastItem['variant'], React.ReactNode> = {
-  info: <Info className="h-4 w-4 text-brand-600" aria-hidden="true" />,
-  success: <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />,
-  warning: <AlertTriangle className="h-4 w-4 text-amber-500" aria-hidden="true" />,
-  danger: <XCircle className="h-4 w-4 text-red-600" aria-hidden="true" />,
+  info: (
+    <Info size={16} strokeWidth={1.5} className="text-primary" aria-hidden="true" />
+  ),
+  success: (
+    <CheckCircle2
+      size={16}
+      strokeWidth={1.5}
+      className="text-status-ok"
+      aria-hidden="true"
+    />
+  ),
+  warning: (
+    <AlertTriangle
+      size={16}
+      strokeWidth={1.5}
+      className="text-status-warn"
+      aria-hidden="true"
+    />
+  ),
+  danger: (
+    <XCircle
+      size={16}
+      strokeWidth={1.5}
+      className="text-status-danger"
+      aria-hidden="true"
+    />
+  ),
 };
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
+  const { t } = useI18n();
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [audioMuted, setAudioMutedState] = useState<boolean>(false);
   const [audioUnlocked, setAudioUnlocked] = useState<boolean>(false);
@@ -408,7 +455,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         setAudioMutedState(true);
       }
     } catch {
-      // Ignore storage access errors
+
     }
   }, []);
 
@@ -422,7 +469,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         );
       }
     } catch {
-      // Ignore storage access errors
+
     }
   }, []);
 
@@ -468,12 +515,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       osc.start();
       osc.stop(ctx.currentTime + 0.32);
     } catch {
-      // Ignore browser audio policy errors
+
     }
   }, [audioMuted, audioUnlocked]);
 
   const dismiss = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+    setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
   const pushToast = useCallback(
@@ -496,27 +543,29 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     >
       {children}
       <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-full max-w-sm flex-col gap-2">
-        {toasts.map((t) => (
+        {toasts.map((item) => (
           <div
-            key={t.id}
-            role={t.variant === 'danger' ? 'alert' : 'status'}
-            aria-live={t.variant === 'danger' ? 'assertive' : 'polite'}
-            className="pointer-events-auto flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-lg"
+            key={item.id}
+            role={item.variant === 'danger' ? 'alert' : 'status'}
+            aria-live={item.variant === 'danger' ? 'assertive' : 'polite'}
+            className="pointer-events-auto flex items-start gap-3 rounded-surface border border-border-base bg-surface p-4 shadow-overlay"
           >
-            <span className="mt-0.5">{TOAST_ICON[t.variant]}</span>
+            <span className="mt-0.5 shrink-0">{TOAST_ICON[item.variant]}</span>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-slate-900">{t.title}</p>
-              {t.message && (
-                <p className="mt-0.5 text-[13px] text-slate-500">{t.message}</p>
+              <p className="text-body font-medium text-ink">{item.title}</p>
+              {item.message && (
+                <p className="mt-0.5 text-caption text-ink-muted">
+                  {item.message}
+                </p>
               )}
             </div>
             <button
               type="button"
-              onClick={() => dismiss(t.id)}
-              aria-label="Đóng thông báo"
-              className="-m-1 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              onClick={() => dismiss(item.id)}
+              aria-label={t.common.closeNotification}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-page hover:text-ink"
             >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <X size={16} strokeWidth={1.5} aria-hidden="true" />
             </button>
           </div>
         ))}

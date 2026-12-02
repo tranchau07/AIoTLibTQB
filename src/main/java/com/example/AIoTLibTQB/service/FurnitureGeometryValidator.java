@@ -6,11 +6,6 @@ import com.example.AIoTLibTQB.document.Point2D;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Hình học không gian thực 1:100 trên mặt bằng TQB (76.0m × 57.2m):
- * kiểm tra hộp xoay OBB nằm trọn trong đa giác phòng (kể cả đa giác lõm)
- * và kiểm tra chồng lấn bằng định lý trục tách (SAT).
- */
 public final class FurnitureGeometryValidator {
 
     public static final double TQB_BUILDING_WIDTH_M = 76.0;
@@ -237,5 +232,84 @@ public final class FurnitureGeometryValidator {
 
     private static double cross(double ax, double ay, double bx, double by, double cx, double cy) {
         return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    }
+
+    public static boolean validateBoundaryPolygon(List<Point2D> polygon) {
+        if (polygon == null || polygon.isEmpty()) {
+            return true;
+        }
+        int n = polygon.size();
+        if (n < 3) {
+            return false;
+        }
+        for (Point2D pt : polygon) {
+            if (pt == null || pt.getX() == null || pt.getY() == null) {
+                return false;
+            }
+            double x = pt.getX();
+            double y = pt.getY();
+            if (!Double.isFinite(x) || !Double.isFinite(y)
+                    || x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0) {
+                return false;
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            Point2D pi = polygon.get(i);
+            for (int j = i + 1; j < n; j++) {
+                Point2D pj = polygon.get(j);
+                if (Math.hypot(pi.getX() - pj.getX(), pi.getY() - pj.getY()) < 1e-4) {
+                    return false;
+                }
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            Point2D a1 = polygon.get(i);
+            Point2D a2 = polygon.get((i + 1) % n);
+            for (int j = i + 2; j < n; j++) {
+                if (i == 0 && j == n - 1) {
+                    continue;
+                }
+                Point2D b1 = polygon.get(j);
+                Point2D b2 = polygon.get((j + 1) % n);
+                if (segmentsProperlyOrCollinearIntersect(a1, a2, b1, b2)) {
+                    return false;
+                }
+            }
+        }
+        double area2 = 0.0;
+        for (int i = 0; i < n; i++) {
+            Point2D cur = polygon.get(i);
+            Point2D next = polygon.get((i + 1) % n);
+            area2 += cur.getX() * next.getY() - next.getX() * cur.getY();
+        }
+        return Math.abs(area2 * 0.5) >= 1e-4;
+    }
+
+    private static boolean pointOnNormSegment(Point2D p, Point2D a, Point2D b) {
+        double c = Math.abs(cross(a.getX(), a.getY(), b.getX(), b.getY(), p.getX(), p.getY()));
+        if (c > 1e-7) {
+            return false;
+        }
+        double minX = Math.min(a.getX(), b.getX()) - 1e-7;
+        double maxX = Math.max(a.getX(), b.getX()) + 1e-7;
+        double minY = Math.min(a.getY(), b.getY()) - 1e-7;
+        double maxY = Math.max(a.getY(), b.getY()) + 1e-7;
+        return p.getX() >= minX && p.getX() <= maxX && p.getY() >= minY && p.getY() <= maxY;
+    }
+
+    private static boolean segmentsProperlyOrCollinearIntersect(Point2D p1, Point2D p2, Point2D p3, Point2D p4) {
+        double d1 = cross(p3.getX(), p3.getY(), p4.getX(), p4.getY(), p1.getX(), p1.getY());
+        double d2 = cross(p3.getX(), p3.getY(), p4.getX(), p4.getY(), p2.getX(), p2.getY());
+        double d3 = cross(p1.getX(), p1.getY(), p2.getX(), p2.getY(), p3.getX(), p3.getY());
+        double d4 = cross(p1.getX(), p1.getY(), p2.getX(), p2.getY(), p4.getX(), p4.getY());
+
+        if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0))
+                && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+            return true;
+        }
+        return pointOnNormSegment(p1, p3, p4)
+                || pointOnNormSegment(p2, p3, p4)
+                || pointOnNormSegment(p3, p1, p2)
+                || pointOnNormSegment(p4, p1, p2);
     }
 }

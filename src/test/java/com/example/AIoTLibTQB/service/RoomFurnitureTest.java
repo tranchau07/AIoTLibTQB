@@ -179,7 +179,6 @@ class RoomFurnitureTest {
 
         verify(roomFurnitureLayoutRepository, never()).save(any());
 
-        // Race-condition during Mongo save throws OptimisticLockingFailureException -> translated to 5007
         RoomFurnitureUpdateRequest concurrentReq = RoomFurnitureUpdateRequest.builder()
                 .expectedVersion(3L)
                 .items(List.of(desk("d2", 0.30, 0.30, 0.0)))
@@ -195,7 +194,7 @@ class RoomFurnitureTest {
     @Test
     @DisplayName("Kiểm tra ranh giới phòng lõm và chồng lấn SAT phía Backend (ErrorCode 5008)")
     void updateFurnitureLayout_rejectsOutOfBoundsConcaveAndSatOverlap() {
-        // Concave L-shape polygon (notch around elevator core at x: 0.25..0.45, y: 0.10..0.25)
+
         Room lRoom = Room.builder()
                 .id("room-201")
                 .code("TQB_201")
@@ -212,7 +211,6 @@ class RoomFurnitureTest {
                 .build();
         when(roomRepository.findById("room-201")).thenReturn(Optional.of(lRoom));
 
-        // Desk placed inside cutout core (0.35, 0.16)
         RoomFurnitureUpdateRequest outReq = RoomFurnitureUpdateRequest.builder()
                 .items(List.of(desk("d-core", 0.35, 0.16, 0.0)))
                 .build();
@@ -224,7 +222,6 @@ class RoomFurnitureTest {
                     assertThat(ec.getCode()).isEqualTo(5008);
                 });
 
-        // Two overlapping rotated desks inside valid zone
         RoomFurnitureUpdateRequest overlapReq = RoomFurnitureUpdateRequest.builder()
                 .items(List.of(
                         desk("a", 0.20, 0.35, 45.0),
@@ -276,7 +273,6 @@ class RoomFurnitureTest {
         RoomController roomController = new RoomController(roomService);
         PublicController publicController = new PublicController(roomRepository, telemetryService, roomFurnitureLayoutRepository);
 
-        // 1. Reader role USER -> hides IOT_NODE & auditHistory
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("student01", "n/a", List.of(new SimpleGrantedAuthority("USER")))
         );
@@ -286,7 +282,6 @@ class RoomFurnitureTest {
         assertThat(readerResp.getResult().getAuditHistory()).isEmpty();
         assertThat(readerResp.getResult().getUpdatedBy()).isNull();
 
-        // 2. Maintenance role -> sees full IOT_NODE & auditHistory
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("ktv.minh", "n/a", List.of(new SimpleGrantedAuthority("MAINTENANCE")))
         );
@@ -295,14 +290,12 @@ class RoomFurnitureTest {
         assertThat(maintResp.getResult().getAuditHistory()).hasSize(1);
         assertThat(maintResp.getResult().getUpdatedBy()).isEqualTo("ktv.minh");
 
-        // 3. Anonymous public kiosk endpoint -> hides IOT_NODE & auditHistory
         SecurityContextHolder.clearContext();
         ApiResponse<RoomFurnitureResponse> kioskResp = publicController.getPublicRoomFurniture("room-301");
         assertThat(kioskResp.getResult().getItems()).extracting(FurnitureItemDoc::getTypeId)
                 .containsExactly("DESK");
         assertThat(kioskResp.getResult().getAuditHistory()).isEmpty();
 
-        // 4. PUT /api/v1/rooms/{id}/furniture security annotation excludes VIEWER & ZONE_MANAGER
         Method putMethod = RoomController.class.getMethod("updateFurniture", String.class, RoomFurnitureUpdateRequest.class);
         PutMapping putMapping = putMethod.getAnnotation(PutMapping.class);
         PreAuthorize preAuth = putMethod.getAnnotation(PreAuthorize.class);
@@ -330,7 +323,6 @@ class RoomFurnitureTest {
                 .build();
         when(roomRepository.findById("room-301")).thenReturn(Optional.of(room301RealBounds));
 
-        // Cột BTCT ở (0.399, 0.032) của TQB_301 -> đặt bàn đè trúng tâm cột phải ném 5008 FURNITURE_OUT_OF_BOUNDS
         RoomFurnitureUpdateRequest overlapColReq = RoomFurnitureUpdateRequest.builder()
                 .items(List.of(desk("desk-on-col", 0.399, 0.035, 0.0)))
                 .build();
@@ -343,7 +335,6 @@ class RoomFurnitureTest {
                     assertThat(ec.getCode()).isEqualTo(5008);
                 });
 
-        // Kiểm tra hàm validator trực tiếp: IOT_NODE gắn trên cột không bị coi là va chạm lối đi
         FurnitureItemDoc sensorOnCol = FurnitureItemDoc.builder()
                 .id("sensor-col")
                 .typeId("IOT_NODE")

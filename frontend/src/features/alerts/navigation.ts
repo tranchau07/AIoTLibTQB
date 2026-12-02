@@ -42,9 +42,6 @@ function resolveAirOrSensorLayerFromMessage(
   return fallback;
 }
 
-/**
- * Suy luận lớp bản đồ nhiệt (HeatmapLayerMetric) phù hợp nhất với loại cảnh báo sự cố.
- */
 export function resolveAlertHeatmapLayer(
   alert: Pick<AlertResponse, 'type' | 'message'> & { metricType?: string | null }
 ): HeatmapLayerMetric {
@@ -79,10 +76,6 @@ export function resolveAlertHeatmapLayer(
   }
 }
 
-/**
- * Phân giải tọa độ đích (Tầng, Phòng, Node cảm biến, Lớp Heatmap và URL deep-link)
- * từ một bản ghi cảnh báo để điều hướng trực tiếp tới đúng vị trí trên Bản đồ nhiệt 2D.
- */
 export function resolveAlertFloorplanTarget(
   alert: Pick<AlertResponse, 'id' | 'type' | 'message'> & {
     metricType?: string | null;

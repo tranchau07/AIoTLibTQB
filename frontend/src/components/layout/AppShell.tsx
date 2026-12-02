@@ -15,17 +15,17 @@ import {
   Cpu,
   KeyRound,
   LayoutDashboard,
-  Map,
+  Map as MapIcon,
   Menu,
   MonitorPlay,
   PanelLeftClose,
   PanelLeftOpen,
   Radar,
+  Settings,
   ShieldAlert,
   Table2,
   UserCircle2,
   Users,
-  WifiOff,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -34,6 +34,7 @@ import { authKeys, useMyInfoQuery } from '@/features/auth/queries';
 import { AlertBellPopover } from '@/features/alerts/components/AlertBellPopover';
 import { useUnreadAlertsCountQuery } from '@/features/alerts/queries';
 import { useDevicesQuery } from '@/features/devices/queries';
+import { useI18n } from '@/i18n';
 import { decodeJwtScope } from '@/lib/rbac/scope-parser';
 import { upsertRealtimeAlertList } from '@/lib/realtime/stomp-client';
 import {
@@ -41,8 +42,7 @@ import {
   useGlobalAlertStream,
   useStompConnectionState,
 } from '@/lib/realtime/use-room-stream';
-import { UI_TEXT_VI } from '@/messages/vi';
-import { Skeleton, useToast } from '@/components/ui/primitives';
+import { Skeleton, StatusIndicator, useToast } from '@/components/ui/primitives';
 import type { AlertResponse, UserResponse } from '@/types/api';
 
 interface NavItem {
@@ -50,7 +50,6 @@ interface NavItem {
   label: string;
   icon: LucideIcon;
   visible: boolean;
-  /** Chỉ coi là active khi khớp đúng (không gồm route con). */
   exact?: boolean;
 }
 
@@ -65,6 +64,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const queryClient = useQueryClient();
+  const { t } = useI18n();
   const { playAlertChime } = useToast();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
@@ -77,7 +77,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         setDesktopCollapsed(true);
       }
     } catch {
-      // Ignore storage access failures
+
     }
   }, []);
 
@@ -99,7 +99,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       try {
         window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(next));
       } catch {
-        // Ignore storage access failures
+
       }
       return next;
     });
@@ -244,7 +244,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }, [hydrated, accessToken, refreshToken, router]);
 
-  // Đóng menu mobile khi đổi trang
   useEffect(() => {
     setMobileOpen(false);
   }, [pathname]);
@@ -253,7 +252,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     Boolean(accessToken && capabilities.canViewAlerts)
   );
 
-  // Đưa thẳng vào chuông thông báo, không bật popup toast góc dưới; chỉ phát 1 tiếng chime nhẹ 0.3s khi có sự cố Tầng 2 mới
   const handleIncomingAlert = useCallback(
     (alert: AlertResponse) => {
       if (
@@ -350,73 +348,94 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const navGroups: NavGroup[] = useMemo(
     () => [
       {
-        label: 'Giám sát',
+        label: t.nav.groups.monitoring,
         items: [
-          { href: '/dashboard', label: 'Tổng quan', icon: LayoutDashboard, visible: true },
-          { href: '/floorplan', label: 'Bản đồ tầng', icon: Map, visible: true },
+          {
+            href: '/dashboard',
+            label: t.nav.items.dashboard,
+            icon: LayoutDashboard,
+            visible: true,
+          },
+          {
+            href: '/floorplan',
+            label: t.nav.items.floorplan,
+            icon: MapIcon,
+            visible: true,
+          },
           {
             href: '/alerts',
-            label: 'Cảnh báo',
+            label: t.nav.items.alerts,
             icon: ShieldAlert,
             visible: capabilities.canViewAlerts,
           },
           {
             href: '/telemetry-explorer',
-            label: 'Dữ liệu cảm biến',
+            label: t.nav.items.telemetry,
             icon: Table2,
             visible: capabilities.canViewRawTelemetry,
           },
         ],
       },
       {
-        label: 'Vận hành',
+        label: t.nav.groups.operations,
         items: [
           {
             href: '/admin/rooms',
-            label: 'Phòng đọc',
+            label: t.nav.items.rooms,
             icon: Building2,
             visible: capabilities.canManageRooms,
           },
           {
             href: '/admin/devices',
-            label: 'Thiết bị',
+            label: t.nav.items.devices,
             icon: Cpu,
             visible: capabilities.canViewDevices,
             exact: true,
           },
           {
             href: '/admin/devices/discovery',
-            label: 'Thiết bị mới',
+            label: t.nav.items.discovery,
             icon: Radar,
             visible: capabilities.canManageDevices,
           },
         ],
       },
       {
-        label: 'Quản trị',
+        label: t.nav.groups.admin,
         items: [
           {
             href: '/admin/users',
-            label: 'Người dùng',
+            label: t.nav.items.users,
             icon: Users,
             visible: capabilities.canManageUsers,
           },
           {
             href: '/admin/roles',
-            label: 'Vai trò & quyền',
+            label: t.nav.items.roles,
             icon: KeyRound,
             visible: capabilities.canManageRoles,
           },
         ],
       },
       {
-        label: 'Khác',
+        label: t.nav.groups.other,
         items: [
-          { href: '/kiosk', label: 'Màn hình Kiosk', icon: MonitorPlay, visible: true },
+          {
+            href: '/kiosk',
+            label: t.nav.items.kiosk,
+            icon: MonitorPlay,
+            visible: true,
+          },
+          {
+            href: '/settings',
+            label: t.nav.items.settings,
+            icon: Settings,
+            visible: true,
+          },
         ],
       },
     ],
-    [capabilities]
+    [capabilities, t]
   );
 
   const isActive = useCallback(
@@ -424,7 +443,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if (!pathname) return false;
       if (pathname === item.href) return true;
       if (item.exact) {
-        // /admin/devices/[id] vẫn thuộc "Thiết bị", nhưng /admin/devices/discovery thì không
         return (
           pathname.startsWith(`${item.href}/`) &&
           !pathname.startsWith(`${item.href}/discovery`)
@@ -437,7 +455,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   if (!hydrated || !accessToken) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-canvas p-8">
+      <div className="flex min-h-screen items-center justify-center bg-page p-8">
         <div className="w-full max-w-md space-y-3">
           <Skeleton className="h-6 w-40" />
           <Skeleton className="h-28 w-full" />
@@ -450,29 +468,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const initials = (effectiveUser?.username?.[0] ?? '?').toUpperCase();
 
   const sidebar = (
-    <div className="flex h-full flex-col">
-      <div className="flex h-14 items-center gap-2.5 px-4">
+    <div className="flex h-full flex-col bg-page">
+      <div className="flex h-14 items-center px-4">
         <Link href="/dashboard" className="flex items-center gap-2.5">
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-600 text-[13px] font-semibold text-white">
+          <span className="flex h-7 w-7 items-center justify-center rounded-control bg-primary text-caption font-semibold text-white">
             TQB
           </span>
           <span className="leading-tight">
-            <span className="block text-sm font-semibold text-slate-900">
-              {UI_TEXT_VI.appName}
+            <span className="block text-body font-semibold text-ink">
+              {t.common.appName}
             </span>
-            <span className="block text-2xs text-slate-500">Thư viện Tạ Quang Bửu</span>
+            <span className="block text-caption text-ink-muted">
+              {t.common.libraryName}
+            </span>
           </span>
         </Link>
       </div>
 
-      <nav aria-label="Điều hướng chính" className="flex-1 overflow-y-auto px-3 pb-4 pt-2">
+      <nav
+        aria-label={t.nav.ariaLabel}
+        className="flex-1 overflow-y-auto px-3 pb-4 pt-2"
+      >
         {navGroups.map((group) => {
           const items = group.items.filter((i) => i.visible);
           if (items.length === 0) return null;
           return (
-            <div key={group.label} className="mb-5">
-              <p className="mb-1 px-2 text-2xs font-medium text-slate-400">{group.label}</p>
-              <ul className="space-y-0.5">
+            <div key={group.label} className="mb-4">
+              <p className="mb-1 px-3 text-caption font-medium text-ink-muted">
+                {group.label}
+              </p>
+              <ul className="space-y-1">
                 {items.map((item) => {
                   const active = isActive(item);
                   const Icon = item.icon;
@@ -481,21 +506,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       <Link
                         href={item.href}
                         aria-current={active ? 'page' : undefined}
-                        className={`group flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] font-medium transition-colors ${
+                        className={`flex h-9 items-center gap-2 rounded-control px-3 text-body font-medium transition-colors ${
                           active
-                            ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200'
-                            : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900'
+                            ? 'bg-primary-soft text-primary'
+                            : 'text-ink-muted hover:bg-surface hover:text-ink'
                         }`}
                       >
                         <Icon
-                          className={`h-4 w-4 shrink-0 ${
-                            active ? 'text-brand-600' : 'text-slate-400 group-hover:text-slate-600'
+                          size={16}
+                          strokeWidth={1.5}
+                          className={`shrink-0 ${
+                            active ? 'text-primary' : 'text-ink-muted'
                           }`}
                           aria-hidden="true"
                         />
                         <span className="flex-1 truncate">{item.label}</span>
                         {item.href === '/alerts' && unreadCount > 0 && (
-                          <span className="rounded bg-red-500 px-1.5 text-2xs font-semibold tabular-nums text-white">
+                          <span className="rounded-badge bg-status-danger-bg px-1.5 py-0.5 text-caption font-medium tabular-nums text-status-danger">
                             {unreadCount}
                           </span>
                         )}
@@ -509,78 +536,79 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         })}
       </nav>
 
-      <div className="border-t border-slate-200/80 p-3">
+      <div className="border-t border-border-base p-3">
         <Link
           href="/profile"
-          className={`flex items-center gap-2.5 rounded-md p-1.5 transition-colors hover:bg-slate-200/50 ${
-            pathname === '/profile' ? 'bg-white shadow-xs ring-1 ring-slate-200' : ''
+          className={`flex items-center gap-2.5 rounded-control p-2 transition-colors ${
+            pathname === '/profile'
+              ? 'bg-primary-soft text-primary'
+              : 'hover:bg-surface'
           }`}
         >
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-border-base text-caption font-semibold text-ink">
             {initials}
           </span>
           <span className="min-w-0 flex-1 leading-tight">
-            <span className="block truncate text-[13px] font-medium text-slate-900">
-              {effectiveUser?.username ?? 'Đang tải…'}
+            <span className="block truncate text-body font-medium text-ink">
+              {effectiveUser?.username ?? t.common.loading}
             </span>
-            <span className="block truncate text-2xs text-slate-500">
-              {effectiveUser?.assignedZones && effectiveUser.assignedZones.length > 0
-                ? `Phân vùng: ${effectiveUser.assignedZones.join(', ')}`
-                : 'Hồ sơ & phiên đăng nhập'}
+            <span className="block truncate text-caption text-ink-muted">
+              {effectiveUser?.assignedZones &&
+              effectiveUser.assignedZones.length > 0
+                ? t.nav.zonesSummary(effectiveUser.assignedZones.join(', '))
+                : t.nav.accountSubtitle}
             </span>
           </span>
-          <UserCircle2 className="h-4 w-4 text-slate-400" aria-hidden="true" />
+          <UserCircle2
+            size={16}
+            strokeWidth={1.5}
+            className="shrink-0 text-ink-muted"
+            aria-hidden="true"
+          />
         </Link>
       </div>
     </div>
   );
 
-  const allItems = navGroups.flatMap((g) => g.items);
-  const currentTitle =
-    pathname === '/profile'
-      ? 'Hồ sơ cá nhân'
-      : pathname?.startsWith('/rooms/')
-      ? 'Chi tiết phòng đọc'
-      : pathname?.endsWith('/polygon')
-      ? 'Mặt bằng phòng'
-      : allItems.find((i) => isActive(i))?.label ?? '';
-
   return (
     <div
       data-sidebar-collapsed={desktopCollapsed ? 'true' : 'false'}
-      className="flex min-h-screen bg-canvas text-slate-900"
+      className="flex min-h-screen bg-page text-ink"
     >
-      {/* Sidebar desktop */}
+
       <aside
-        aria-label="Thanh điều hướng bên trái"
+        aria-label={t.nav.ariaLabel}
         aria-hidden={desktopCollapsed}
         data-testid="desktop-sidebar"
         data-collapsed={desktopCollapsed ? 'true' : 'false'}
-        className={`sticky top-0 hidden h-screen shrink-0 overflow-hidden bg-slate-50 transition-[width,opacity] duration-200 ease-in-out lg:block ${
+        className={`sticky top-0 hidden h-screen shrink-0 overflow-hidden bg-page transition-[width,opacity] duration-200 ease-in-out lg:block ${
           desktopCollapsed
             ? 'invisible pointer-events-none w-0 border-r-0 opacity-0'
-            : 'visible w-60 border-r border-slate-200/80 opacity-100'
+            : 'visible w-[232px] border-r border-border-base opacity-100'
         }`}
       >
-        <div className="h-full w-60">{sidebar}</div>
+        <div className="h-full w-[232px]">{sidebar}</div>
       </aside>
 
-      {/* Sidebar mobile */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true">
+        <div
+          className="fixed inset-0 z-40 lg:hidden"
+          role="dialog"
+          aria-modal="true"
+        >
           <div
-            className="absolute inset-0 bg-slate-900/30"
+            className="absolute inset-0 bg-ink/30"
             onClick={() => setMobileOpen(false)}
             aria-hidden="true"
           />
-          <aside className="absolute inset-y-0 left-0 w-64 border-r border-slate-200 bg-slate-50 shadow-xl">
+          <aside className="absolute inset-y-0 left-0 w-[232px] border-r border-border-base bg-page shadow-overlay">
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
               className="btn-icon absolute right-2 top-3"
-              aria-label="Đóng menu"
+              aria-label={t.common.closeMenu}
             >
-              <X className="h-4 w-4" aria-hidden="true" />
+              <X size={16} strokeWidth={1.5} aria-hidden="true" />
             </button>
             {sidebar}
           </aside>
@@ -588,23 +616,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header
-          className={`sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-slate-200/80 bg-white/80 px-4 backdrop-blur transition-[padding] duration-200 ${
-            pathname?.startsWith('/floorplan')
-              ? 'h-11 lg:px-3'
-              : desktopCollapsed
-                ? 'h-14 lg:px-4'
-                : 'h-14 lg:px-8'
-          }`}
-        >
-          <div className="flex min-w-0 items-center gap-2">
+
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-border-base bg-surface px-6">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
               className="btn-icon lg:hidden"
-              aria-label="Mở menu"
+              aria-label={t.common.openMenu}
             >
-              <Menu className="h-4 w-4" aria-hidden="true" />
+              <Menu size={16} strokeWidth={1.5} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -612,43 +633,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               data-testid="desktop-sidebar-toggle"
               aria-expanded={!desktopCollapsed}
               aria-label={
-                desktopCollapsed ? 'Mở thanh điều hướng' : 'Thu gọn thanh điều hướng'
+                desktopCollapsed
+                  ? t.nav.expandSidebar
+                  : t.nav.collapseSidebar
               }
               title={
-                desktopCollapsed ? 'Mở thanh điều hướng' : 'Thu gọn thanh điều hướng'
+                desktopCollapsed
+                  ? t.nav.expandSidebar
+                  : t.nav.collapseSidebar
               }
               className="btn-icon hidden lg:inline-flex"
             >
               {desktopCollapsed ? (
-                <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
+                <PanelLeftOpen size={16} strokeWidth={1.5} aria-hidden="true" />
               ) : (
-                <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
+                <PanelLeftClose size={16} strokeWidth={1.5} aria-hidden="true" />
               )}
             </button>
-            <span className="truncate text-sm font-medium text-slate-900">{currentTitle}</span>
           </div>
 
-          <div className="flex items-center gap-2">
-            {!stompConnected && (
-              <span
-                role="status"
-                aria-live="polite"
-                title={UI_TEXT_VI.wsReconnectingBanner}
-                className="badge-warning"
-              >
-                <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Đang kết nối lại realtime…</span>
-              </span>
-            )}
-            {stompConnected && (
-              <span className="hidden items-center gap-1.5 text-xs text-slate-500 sm:inline-flex">
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-                </span>
-                Trực tiếp
-              </span>
-            )}
+          <div className="flex items-center gap-4">
+            <span role="status" aria-live="polite" data-testid="topbar-connection-status">
+              <StatusIndicator
+                tone={stompConnected ? 'ok' : 'warn'}
+                label={stompConnected ? t.common.realtime : t.common.reconnecting}
+              />
+            </span>
 
             {capabilities.canViewAlerts && (
               <AlertBellPopover
@@ -667,10 +677,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <main
           className={
             pathname?.startsWith('/floorplan')
-              ? 'flex-1 px-2 py-1.5 lg:px-2.5 lg:py-1.5'
-              : desktopCollapsed
-                ? 'flex-1 px-4 py-6 lg:px-5 lg:py-6'
-                : 'flex-1 px-4 py-6 lg:px-8 lg:py-8'
+              ? 'flex-1 p-4'
+              : 'flex-1 p-6'
           }
         >
           {children}

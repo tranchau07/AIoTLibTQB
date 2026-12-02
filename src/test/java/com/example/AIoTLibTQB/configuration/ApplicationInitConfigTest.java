@@ -116,7 +116,6 @@ class ApplicationInitConfigTest {
                     .hasSize(16)
                     .isNotEqualTo("admin");
 
-            // Kiểm tra mật khẩu ngẫu nhiên chứa đầy đủ chữ hoa, chữ thường, số và ký tự đặc biệt
             assertThat(rawGeneratedPassword).matches(".*[A-Z].*");
             assertThat(rawGeneratedPassword).matches(".*[a-z].*");
             assertThat(rawGeneratedPassword).matches(".*[0-9].*");
@@ -161,7 +160,6 @@ class ApplicationInitConfigTest {
             assertThat(existingAdmin.getPassword()).isEqualTo("existing_encoded_hash");
             assertThat(existingAdmin.getRoles()).contains(adminRole);
 
-            // passwordEncoder.encode không được gọi cho admin
             verify(passwordEncoder, never()).encode(anyString());
         }
     }

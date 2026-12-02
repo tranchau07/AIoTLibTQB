@@ -6,18 +6,17 @@ import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
   Bell,
-  CheckCircle2,
-  Edit3,
-  MapPin,
   RotateCw,
   ShieldCheck,
-  Tag,
-  UserCheck,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import { useToast } from '@/components/ui/primitives';
+import {
+  Button,
+  Input,
+  useToast,
+} from '@/components/ui/primitives';
 import {
   AlertSeverityBadge,
   AlertStatusBadge,
@@ -28,7 +27,7 @@ import { resolveAlertFloorplanTarget } from '@/features/alerts/navigation';
 import {
   type QuickResolutionTagOption,
   resolveQuickTagsForAlert,
-  resolveResolutionTagLabelVi,
+  resolveResolutionTagLabel,
 } from '@/features/alerts/quickTags';
 import {
   useAlertsQuery,
@@ -36,14 +35,16 @@ import {
 } from '@/features/alerts/queries';
 import { useDevicesQuery } from '@/features/devices/queries';
 import { useRoomsQuery } from '@/features/rooms/queries';
+import { useI18n } from '@/i18n';
 import {
-  formatRelativeTimeVi,
-  formatVietnamDateTime,
+  formatDateTime,
+  formatRelativeTime,
 } from '@/lib/format/datetime';
 import {
-  formatBottleneckReasonVi,
-  formatNumber,
+  formatBottleneckReason,
+  formatThresholdComparison,
 } from '@/lib/format/metrics';
+import { parseRoomDisplay } from '@/lib/format/roomDisplay';
 import { ApiError } from '@/lib/http/error-mapper';
 import { upsertRealtimeAlertList } from '@/lib/realtime/stomp-client';
 import type { AlertResponse } from '@/types/api';
@@ -70,6 +71,7 @@ export function AlertBellPopover({
   canViewDevices,
 }: AlertBellPopoverProps) {
   const router = useRouter();
+  const { locale, t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const { audioMuted, setAudioMuted } = useToast();
 
@@ -107,7 +109,6 @@ export function AlertBellPopover({
 
   const updateWorkflowMutation = useUpdateAlertWorkflowMutation();
 
-  // Đóng popover khi click ra ngoài hoặc nhấn Escape
   useEffect(() => {
     if (!open) return;
 
@@ -133,7 +134,6 @@ export function AlertBellPopover({
     };
   }, [open]);
 
-  // Tự động ẩn thông báo phản hồi nội bộ sau 3.5 giây
   useEffect(() => {
     if (!feedback) return;
     const timer = setTimeout(() => setFeedback(null), 3500);
@@ -152,12 +152,12 @@ export function AlertBellPopover({
   const roomLabelMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const r of rooms) {
-      map.set(r.id, `${r.name} (${r.code})`);
+      const parsed = parseRoomDisplay(r);
+      map.set(r.id, `${parsed.shortName} (${parsed.code})`);
     }
     return map;
   }, [rooms]);
 
-  // Hợp nhất dữ liệu từ API và các cảnh báo realtime STOMP theo thứ tự ưu tiên mức độ
   const mergedAlerts = useMemo(() => {
     let list: AlertResponse[] = alertsQuery.data?.content
       ? [...alertsQuery.data.content]
@@ -180,11 +180,10 @@ export function AlertBellPopover({
   const displayedAlerts = filterTab === 'OPEN' ? openAlerts : mergedAlerts;
 
   const resolveRoomLabel = (roomId?: string | null) => {
-    if (!roomId) return 'Toàn hệ thống';
+    if (!roomId) return t.alerts.globalRoom;
     return roomLabelMap.get(roomId) ?? roomId;
   };
 
-  // CHẠM 1: Nhận xử lý (tự gán người nhận & chuyển IN_PROGRESS)
   const handleClaimAlert = async (alert: AlertResponse) => {
     setPendingAlertId(alert.id);
     setFeedback(null);
@@ -196,22 +195,19 @@ export function AlertBellPopover({
       if (updated) onAlertUpdated?.(updated);
       setFeedback({
         variant: 'success',
-        text: `Đã nhận xử lý tại ${resolveRoomLabel(alert.roomId)}.`,
+        text: t.alerts.claimSuccessMessage(resolveRoomLabel(alert.roomId)),
       });
     } catch (err) {
       setFeedback({
         variant: 'danger',
         text:
-          err instanceof ApiError
-            ? err.message
-            : 'Không thể tiếp nhận cảnh báo.',
+          err instanceof ApiError ? err.message : t.alerts.claimErrorFallback,
       });
     } finally {
       setPendingAlertId(null);
     }
   };
 
-  // CHẠM 2: Chọn 1 Chip Tag chốt đóng hoặc cập nhật bổ sung Tag sau khi đã đóng
   const handleSelectQuickTag = async (
     alert: AlertResponse,
     tag: QuickResolutionTagOption
@@ -232,13 +228,16 @@ export function AlertBellPopover({
       setEditingAlertId(null);
       setFeedback({
         variant: 'success',
-        text: `Đã chốt nhật ký "${tag.labelVi}" tại ${resolveRoomLabel(alert.roomId)}.`,
+        text: t.alerts.resolveSuccessMessage(
+          tag.labelVi,
+          resolveRoomLabel(alert.roomId)
+        ),
       });
     } catch (err) {
       setFeedback({
         variant: 'danger',
         text:
-          err instanceof ApiError ? err.message : 'Không thể đóng cảnh báo.',
+          err instanceof ApiError ? err.message : t.alerts.resolveErrorFallback,
       });
     } finally {
       setPendingAlertId(null);
@@ -275,15 +274,12 @@ export function AlertBellPopover({
       setEditingAlertId(null);
       setFeedback({
         variant: 'success',
-        text: 'Đã lưu ghi chú ca trực.',
+        text: t.common.save,
       });
     } catch (err) {
       setFeedback({
         variant: 'danger',
-        text:
-          err instanceof ApiError
-            ? err.message
-            : 'Không thể lưu ghi chú xử lý.',
+        text: err instanceof ApiError ? err.message : t.errors[9999],
       });
     } finally {
       setPendingAlertId(null);
@@ -312,17 +308,19 @@ export function AlertBellPopover({
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Cảnh báo chưa đọc: ${badgeCount}`}
-        title="Xem và xử lý cảnh báo"
-        className={`btn-icon relative ${
-          open ? 'bg-slate-100 text-slate-900' : ''
+        aria-label={t.alerts.bellUnreadLabel(badgeCount)}
+        title={t.alerts.bellTitle}
+        className={`inline-flex h-9 items-center gap-1.5 rounded-control border px-2.5 text-body transition-colors ${
+          open
+            ? 'border-primary bg-primary-soft text-primary'
+            : 'border-border-input bg-surface text-ink hover:bg-page'
         }`}
       >
-        <Bell className="h-4 w-4" aria-hidden="true" />
+        <Bell size={16} strokeWidth={1.5} aria-hidden="true" />
         {badgeCount > 0 && (
           <span
             data-testid="alert-bell-badge"
-            className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold tabular-nums text-white ring-2 ring-white"
+            className="rounded-badge bg-status-danger-bg px-1.5 py-0.5 text-caption font-medium tabular-nums text-status-danger"
           >
             {badgeCount > 99 ? '99+' : badgeCount}
           </span>
@@ -332,18 +330,18 @@ export function AlertBellPopover({
       {open && (
         <div
           role="dialog"
-          aria-label="Thông báo cảnh báo"
+          aria-label={t.alerts.bellTitle}
           data-testid="alert-bell-popover"
-          className="absolute right-0 top-full z-50 mt-2 flex max-h-[min(82vh,640px)] w-[min(480px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
+          className="absolute right-0 top-full z-50 mt-2 flex max-h-[min(82vh,640px)] w-[min(460px,calc(100vw-24px))] flex-col overflow-hidden rounded-surface border border-border-base bg-surface shadow-overlay"
         >
-          {/* Header */}
-          <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-3">
+
+          <div className="flex items-center justify-between gap-2 border-b border-border-base bg-surface px-4 py-3">
             <div className="flex items-center gap-2">
-              <h2 className="text-sm font-semibold text-slate-900">
-                Cảnh báo &amp; Sự cố
+              <h2 className="text-section font-semibold text-ink">
+                {t.alerts.bellTitle}
               </h2>
-              <span className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-red-700 ring-1 ring-inset ring-red-200">
-                {openAlerts.length} đang mở
+              <span className="rounded-badge bg-status-danger-bg px-2 py-0.5 text-caption font-medium tabular-nums text-status-danger">
+                {openAlerts.length}
               </span>
             </div>
 
@@ -352,114 +350,108 @@ export function AlertBellPopover({
                 type="button"
                 data-testid="bell-audio-toggle"
                 onClick={() => setAudioMuted(!audioMuted)}
-                aria-label={
-                  audioMuted ? 'Bật âm báo tại quầy' : 'Tắt âm báo tại quầy'
-                }
-                title={
-                  audioMuted ? 'Đã tắt chuông (bấm để bật)' : 'Chuông nhẹ khi có sự cố mới'
-                }
-                className="btn-icon h-7 w-7"
+                aria-label={audioMuted ? t.alerts.bellOff : t.alerts.bellOn}
+                title={audioMuted ? t.alerts.bellOff : t.alerts.bellOn}
+                className="btn-icon"
               >
                 {audioMuted ? (
-                  <VolumeX className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                  <VolumeX size={16} strokeWidth={1.5} className="text-ink-muted" aria-hidden="true" />
                 ) : (
-                  <Volume2 className="h-3.5 w-3.5 text-brand-600" aria-hidden="true" />
+                  <Volume2 size={16} strokeWidth={1.5} className="text-primary" aria-hidden="true" />
                 )}
               </button>
               <button
                 type="button"
                 onClick={() => void alertsQuery.refetch()}
-                aria-label="Làm mới danh sách cảnh báo"
-                title="Làm mới"
-                className="btn-icon h-7 w-7"
+                aria-label={t.common.refresh}
+                title={t.common.refresh}
+                className="btn-icon"
               >
                 <RotateCw
-                  className={`h-3.5 w-3.5 ${
-                    alertsQuery.isFetching ? 'animate-spin' : ''
-                  }`}
+                  size={16}
+                  strokeWidth={1.5}
+                  className={alertsQuery.isFetching ? 'animate-spin' : ''}
                   aria-hidden="true"
                 />
               </button>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                aria-label="Đóng bảng cảnh báo"
-                className="btn-icon h-7 w-7"
+                aria-label={t.common.closeDialog}
+                className="btn-icon"
               >
-                <X className="h-4 w-4" aria-hidden="true" />
+                <X size={16} strokeWidth={1.5} aria-hidden="true" />
               </button>
             </div>
           </div>
 
-          {/* Filter Tabs */}
-          <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-2">
-            <div className="segmented" role="group" aria-label="Lọc cảnh báo">
+          <div className="flex items-center justify-between gap-2 border-b border-border-base px-4 py-2">
+            <div className="segmented" role="group" aria-label={t.alerts.filterStatus}>
               <button
                 type="button"
                 data-testid="bell-filter-open"
                 onClick={() => setFilterTab('OPEN')}
-                className={`segmented-item px-2.5 py-0.5 text-xs ${
-                  filterTab === 'OPEN' ? 'segmented-item-active' : ''
-                }`}
+                className={
+                  filterTab === 'OPEN'
+                    ? 'segmented-item-active'
+                    : 'segmented-item'
+                }
               >
-                Đang mở ({openAlerts.length})
+                {t.alerts.bellTabOpen} ({openAlerts.length})
               </button>
               <button
                 type="button"
                 data-testid="bell-filter-all"
                 onClick={() => setFilterTab('ALL')}
-                className={`segmented-item px-2.5 py-0.5 text-xs ${
-                  filterTab === 'ALL' ? 'segmented-item-active' : ''
-                }`}
+                className={
+                  filterTab === 'ALL'
+                    ? 'segmented-item-active'
+                    : 'segmented-item'
+                }
               >
-                Tất cả ({mergedAlerts.length})
+                {t.alerts.bellTabAll} ({mergedAlerts.length})
               </button>
             </div>
           </div>
 
-          {/* Inline Feedback Banner */}
           {feedback && (
             <div
               role="status"
               data-testid="bell-feedback-banner"
-              className={`border-b px-4 py-2 text-xs font-medium ${
+              className={`border-b border-border-base px-4 py-2 text-caption font-medium ${
                 feedback.variant === 'danger'
-                  ? 'border-red-200 bg-red-50 text-red-800'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  ? 'bg-status-danger-bg text-status-danger'
+                  : 'bg-status-ok-bg text-status-ok'
               }`}
             >
               {feedback.text}
             </div>
           )}
 
-          {/* Body List */}
-          <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+          <div className="flex-1 divide-y divide-border-base overflow-y-auto">
             {alertsQuery.isLoading && displayedAlerts.length === 0 ? (
               <div className="space-y-3 p-4">
-                <div className="h-20 animate-pulse rounded-lg bg-slate-100" />
-                <div className="h-20 animate-pulse rounded-lg bg-slate-100" />
+                <div className="h-20 animate-pulse rounded-control bg-status-empty-bg" />
+                <div className="h-20 animate-pulse rounded-control bg-status-empty-bg" />
               </div>
             ) : displayedAlerts.length === 0 ? (
               <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
                 <ShieldCheck
-                  className="h-9 w-9 text-emerald-500"
+                  size={20}
+                  strokeWidth={1.5}
+                  className="text-status-ok"
                   aria-hidden="true"
                 />
-                <p className="mt-2 text-sm font-semibold text-slate-800">
-                  {filterTab === 'OPEN'
-                    ? 'Không có cảnh báo đang mở'
-                    : 'Chưa có cảnh báo nào'}
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  Mọi phòng đọc và cảm biến trong phạm vi quản lý đang hoạt động bình thường.
+                <p className="mt-2 text-body font-medium text-ink">
+                  {t.alerts.bellEmpty}
                 </p>
               </div>
             ) : (
               displayedAlerts.map((alert) => {
                 const valueFmt = resolveAlertValueFormat(alert);
                 const formattedMessage = alert.message
-                  ? formatBottleneckReasonVi(alert.message)
-                  : `Thiết bị ${alert.hardwareId ?? alert.deviceId ?? ''} phát cảnh báo`;
+                  ? formatBottleneckReason(alert.message, locale)
+                  : `${alert.hardwareId ?? alert.deviceId ?? ''}`;
                 const isBusy = pendingAlertId === alert.id;
                 const isEditing = editingAlertId === alert.id;
                 const isResolved = alert.status === 'RESOLVED';
@@ -470,9 +462,10 @@ export function AlertBellPopover({
                 const showQuickTags =
                   pickingTagAlertId === alert.id ||
                   (!isResolved && Boolean(alert.sensorRecovered));
-                const quickTags = resolveQuickTagsForAlert(alert);
-                const tagLabel = resolveResolutionTagLabelVi(
-                  alert.resolutionTag
+                const quickTags = resolveQuickTagsForAlert(alert, locale);
+                const tagLabel = resolveResolutionTagLabel(
+                  alert.resolutionTag,
+                  locale
                 );
                 const spreadCount =
                   (alert.affectedNodes?.length ?? 0) > 1
@@ -483,157 +476,103 @@ export function AlertBellPopover({
                   <article
                     key={alert.id}
                     data-testid={`bell-alert-item-${alert.id}`}
-                    className={`space-y-2.5 p-3.5 transition-colors ${
-                      alert.sensorRecovered && !isResolved
-                        ? 'bg-emerald-50/40'
-                        : alert.status === 'FIRING'
-                          ? 'bg-rose-50/35'
-                          : 'bg-white hover:bg-slate-50/50'
-                    }`}
+                    className="space-y-2 bg-surface p-4"
                   >
-                    {/* Top Row: Severity, Status, Sensor Recovered, Time */}
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <AlertSeverityBadge severity={alert.severity} />
                         <AlertStatusBadge status={alert.status} />
                         {alert.sensorRecovered && !isResolved && (
                           <span
                             data-testid={`bell-recovered-badge-${alert.id}`}
-                            className="inline-flex items-center rounded border border-emerald-300 bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-900"
+                            className="rounded-badge bg-status-ok-bg px-2 py-0.5 text-caption font-medium text-status-ok"
                           >
-                            Đã êm — Chờ xác nhận
-                          </span>
-                        )}
-                        {isClaimed && !alert.sensorRecovered && (
-                          <span className="inline-flex items-center rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[11px] font-medium text-sky-800">
-                            Đang đi nhắc
+                            {t.alerts.stabilized}
                           </span>
                         )}
                       </div>
                       <span
-                        className="text-[11px] text-slate-400"
-                        title={formatVietnamDateTime(alert.startedAt)}
+                        className="text-caption tabular-nums text-ink-muted"
+                        title={formatDateTime(alert.startedAt, locale)}
                       >
-                        {formatRelativeTimeVi(alert.startedAt)}
+                        {formatRelativeTime(alert.startedAt, Date.now(), locale)}
                       </span>
                     </div>
 
-                    {/* Type + Room + Epicenter Hardware ID + Multi-node spread */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-body">
                       <AlertTypeBadge type={alert.type} />
-                      <div className="flex flex-wrap items-center gap-1.5 text-slate-600">
-                        <span className="font-semibold text-slate-900">
+                      <div className="flex flex-wrap items-center gap-2 text-caption text-ink-muted">
+                        <span className="font-medium text-ink">
                           {resolveRoomLabel(alert.roomId)}
                         </span>
                         {alert.hardwareId && (
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
-                            Tâm điểm: {alert.hardwareId}
+                          <span className="font-mono text-caption text-ink-muted">
+                            {alert.hardwareId}
                           </span>
                         )}
                         {spreadCount > 0 && (
-                          <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800">
-                            +{spreadCount} trạm bị lan
+                          <span className="text-caption text-ink-muted">
+                            ({t.alerts.spreadCount(spreadCount)})
                           </span>
                         )}
                       </div>
                     </div>
 
-                    {/* Message & Measured vs Threshold */}
-                    <div className="space-y-1 text-xs">
-                      <p className="font-medium leading-snug text-slate-800">
-                        {formattedMessage}
-                      </p>
+                    <div className="space-y-1">
+                      <p className="text-body text-ink">{formattedMessage}</p>
                       {!valueFmt.isOffline &&
                         (alert.currentValue != null ||
                           alert.threshold != null) && (
-                          <p className="font-mono text-[11px] text-slate-600">
-                            {alert.currentValue != null && (
-                              <span>
-                                Giá trị đo:{' '}
-                                <strong className="text-slate-900">
-                                  {formatNumber(
-                                    alert.currentValue,
-                                    valueFmt.decimals
-                                  )}
-                                  {valueFmt.unit ? ` ${valueFmt.unit}` : ''}
-                                </strong>
-                              </span>
-                            )}
-                            {alert.currentValue != null &&
-                              alert.threshold != null && <span> · </span>}
-                            {alert.threshold != null && (
-                              <span>
-                                Ngưỡng:{' '}
-                                {formatNumber(
-                                  alert.threshold,
-                                  valueFmt.decimals
-                                )}
-                                {valueFmt.unit ? ` ${valueFmt.unit}` : ''}
-                              </span>
+                          <p className="text-caption font-medium tabular-nums text-status-danger">
+                            {formatThresholdComparison(
+                              alert.currentValue,
+                              alert.threshold,
+                              valueFmt.decimals,
+                              valueFmt.unit,
+                              locale
                             )}
                           </p>
                         )}
                     </div>
 
-                    {/* Assignee / Tag / Note metadata */}
-                    {(alert.assignedTo ||
-                      tagLabel ||
-                      alert.handlingNote ||
-                      alert.resolvedBy) && (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
-                        {alert.assignedTo && (
-                          <span className="inline-flex items-center gap-1">
-                            <UserCheck className="h-3 w-3 text-sky-600" />
-                            <span>
-                              Nhận việc:{' '}
-                              <strong className="text-slate-700">
-                                {alert.assignedTo}
-                              </strong>
-                            </span>
-                          </span>
-                        )}
+                    {(alert.assignedTo || tagLabel || alert.handlingNote) && (
+                      <div className="flex flex-wrap items-center gap-2 text-caption text-ink-muted">
+                        {alert.assignedTo && <span>{alert.assignedTo}</span>}
                         {tagLabel && (
-                          <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-800 ring-1 ring-inset ring-emerald-200">
-                            <Tag className="h-2.5 w-2.5" />
-                            <span>{tagLabel}</span>
+                          <span className="rounded-badge bg-status-ok-bg px-1.5 py-0.5 text-status-ok">
+                            {tagLabel}
                           </span>
                         )}
-                        {alert.handlingNote && (
-                          <span>Ghi chú: {alert.handlingNote}</span>
-                        )}
+                        {alert.handlingNote && <span>{alert.handlingNote}</span>}
                       </div>
                     )}
 
-                    {/* 2-Tap Action Buttons */}
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      <button
-                        type="button"
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                      <Button
+                        variant="text"
+                        size="sm"
                         data-testid={`bell-locate-${alert.id}`}
                         onClick={() => handleLocateOnMap(alert)}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900"
                       >
-                        <MapPin className="h-3 w-3" aria-hidden="true" />
-                        <span>Xem bản đồ</span>
-                      </button>
+                        {t.alerts.viewOnMap}
+                      </Button>
 
-                      {/* CHẠM 1: Nhận xử lý */}
                       {canAcknowledgeAlert && !isResolved && !isClaimed && (
-                        <button
-                          type="button"
+                        <Button
+                          variant="primary"
+                          size="sm"
                           data-testid={`bell-ack-${alert.id}`}
                           disabled={isBusy}
                           onClick={() => void handleClaimAlert(alert)}
-                          className="inline-flex items-center gap-1 rounded-md border border-brand-200 bg-brand-600 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-brand-700 disabled:opacity-50"
                         >
-                          <UserCheck className="h-3 w-3" aria-hidden="true" />
-                          <span>Nhận xử lý</span>
-                        </button>
+                          {t.alerts.claim}
+                        </Button>
                       )}
 
-                      {/* CHẠM 2: Đã nhắc xong (hoặc Gắn/Sửa Tag sau khi tự đóng) */}
                       {canResolveAlert && (
-                        <button
-                          type="button"
+                        <Button
+                          variant={isResolved ? 'secondary' : 'secondary'}
+                          size="sm"
                           data-testid={`bell-resolve-${alert.id}`}
                           disabled={isBusy}
                           onClick={() =>
@@ -641,117 +580,94 @@ export function AlertBellPopover({
                               prev === alert.id ? null : alert.id
                             )
                           }
-                          className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
-                            isResolved
-                              ? 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                              : 'border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700'
-                          }`}
                         >
-                          <CheckCircle2
-                            className="h-3 w-3"
-                            aria-hidden="true"
-                          />
-                          <span>
-                            {isResolved ? 'Sửa Tag ca trực' : 'Đã nhắc xong'}
-                          </span>
-                        </button>
+                          {isResolved ? t.alerts.editLabel : t.alerts.resolve}
+                        </Button>
                       )}
 
                       {canAcknowledgeAlert && (
-                        <button
-                          type="button"
+                        <Button
+                          variant="text"
+                          size="sm"
                           data-testid={`bell-edit-workflow-${alert.id}`}
                           onClick={() => handleOpenWorkflowEdit(alert)}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
                         >
-                          <Edit3 className="h-3 w-3" aria-hidden="true" />
-                          <span>{isEditing ? 'Ẩn ghi chú' : 'Ghi chú thêm'}</span>
-                        </button>
+                          {isEditing ? t.common.close : t.alerts.noteLabel}
+                        </Button>
                       )}
                     </div>
 
-                    {/* CHẠM 2: 1-Click Quick-Tag Chips */}
                     {canResolveAlert && showQuickTags && (
                       <div
                         data-testid={`bell-quick-tags-${alert.id}`}
-                        className="space-y-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 p-2 text-xs"
+                        className="flex flex-wrap gap-2 rounded-control border border-border-base bg-page p-2"
                       >
-                        <p className="text-[11px] font-semibold text-emerald-950">
-                          Chọn nhanh kết quả xử lý (1 chạm lưu nhật ký ca trực):
-                        </p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {quickTags.map((tag) => (
-                            <button
-                              key={tag.code}
-                              type="button"
-                              disabled={isBusy}
-                              data-testid={`bell-tag-${alert.id}-${tag.code}`}
-                              onClick={() =>
-                                void handleSelectQuickTag(alert, tag)
-                              }
-                              className="rounded-full border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-medium text-emerald-900 shadow-2xs transition-colors hover:bg-emerald-600 hover:text-white disabled:opacity-50"
-                            >
-                              {tag.labelVi}
-                            </button>
-                          ))}
-                        </div>
+                        {quickTags.map((tag) => (
+                          <button
+                            key={tag.code}
+                            type="button"
+                            disabled={isBusy}
+                            data-testid={`bell-tag-${alert.id}-${tag.code}`}
+                            onClick={() => void handleSelectQuickTag(alert, tag)}
+                            className="h-8 rounded-control border border-border-input bg-surface px-3 text-caption font-medium text-ink transition-colors hover:border-primary hover:bg-primary-soft hover:text-primary disabled:opacity-50"
+                          >
+                            {tag.labelVi}
+                          </button>
+                        ))}
                       </div>
                     )}
 
-                    {/* Optional Extra Note / Assignee Editor */}
                     {isEditing && (
-                      <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/80 p-2.5 text-xs">
+                      <div className="space-y-3 rounded-control border border-border-base bg-page p-3">
                         {!isResolved && (
                           <div>
                             <label
                               htmlFor={`bell-assignee-${alert.id}`}
-                              className="mb-1 block text-[11px] font-medium text-slate-600"
+                              className="mb-1 block text-caption font-medium text-ink-muted"
                             >
-                              Người phụ trách
+                              {t.alerts.assigneeLabel}
                             </label>
-                            <input
+                            <Input
                               id={`bell-assignee-${alert.id}`}
                               type="text"
                               value={assigneeDraft}
                               onChange={(e) => setAssigneeDraft(e.target.value)}
-                              placeholder="Mặc định tự gán người bấm Nhận xử lý"
-                              className="input h-7 text-xs"
+                              placeholder={t.alerts.assigneePlaceholder}
                             />
                           </div>
                         )}
                         <div>
                           <label
                             htmlFor={`bell-note-${alert.id}`}
-                            className="mb-1 block text-[11px] font-medium text-slate-600"
+                            className="mb-1 block text-caption font-medium text-ink-muted"
                           >
-                            Ghi chú xử lý
+                            {t.alerts.noteLabel}
                           </label>
-                          <input
+                          <Input
                             id={`bell-note-${alert.id}`}
                             type="text"
                             value={noteDraft}
                             onChange={(e) => setNoteDraft(e.target.value)}
-                            placeholder="VD: Nhóm bàn số 4 gần cửa sổ Bắc"
-                            className="input h-7 text-xs"
+                            placeholder={t.alerts.notePlaceholder}
                           />
                         </div>
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
+                        <div className="flex items-center justify-end gap-2">
+                          <Button
+                            variant="secondary"
+                            size="sm"
                             onClick={() => setEditingAlertId(null)}
-                            className="btn-secondary btn-sm h-7 px-2 text-xs"
                           >
-                            Hủy
-                          </button>
-                          <button
-                            type="button"
+                            {t.common.cancel}
+                          </Button>
+                          <Button
+                            variant="primary"
+                            size="sm"
                             data-testid={`bell-save-workflow-${alert.id}`}
                             disabled={isBusy}
                             onClick={() => void handleSaveWorkflow(alert)}
-                            className="btn-primary btn-sm h-7 px-2.5 text-xs"
                           >
-                            Lưu
-                          </button>
+                            {t.common.save}
+                          </Button>
                         </div>
                       </div>
                     )}
@@ -761,18 +677,17 @@ export function AlertBellPopover({
             )}
           </div>
 
-          {/* Footer */}
-          <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-4 py-2.5">
-            <span className="text-[11px] text-slate-500">
-              Hiển thị {displayedAlerts.length} cảnh báo
+          <div className="flex items-center justify-between border-t border-border-base bg-surface px-4 py-3">
+            <span className="text-caption text-ink-muted tabular-nums">
+              {t.common.recordsCount(displayedAlerts.length)}
             </span>
             <Link
               href="/alerts"
               onClick={() => setOpen(false)}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-700"
+              className="inline-flex items-center gap-1.5 text-body font-medium text-primary hover:text-primary-hover"
             >
-              <span>Xem tất cả cảnh báo</span>
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{t.alerts.bellViewAll}</span>
+              <ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />
             </Link>
           </div>
         </div>

@@ -1,12 +1,13 @@
 'use client';
 
 import React from 'react';
-import type { HeatmapLayerMetric } from '@/config/thresholds';
 import {
+  getPaletteCssGradient,
   METRIC_LAYER_META,
   WEATHER_PALETTES,
-  getPaletteCssGradient,
 } from '@/lib/floorplan/weatherPalette';
+import { useFloorplanI18n } from '@/i18n';
+import type { HeatmapLayerMetric } from '@/config/thresholds';
 import type { RoomType } from '@/types/api';
 
 export interface FloorplanLegendProps {
@@ -14,6 +15,7 @@ export interface FloorplanLegendProps {
   onlyExceedingThreshold?: boolean;
   activeRoomTypes?: readonly RoomType[];
   showReliabilityKey?: boolean;
+  floating?: boolean;
   className?: string;
 }
 
@@ -22,87 +24,141 @@ export function FloorplanLegend({
   onlyExceedingThreshold = false,
   activeRoomTypes = [],
   showReliabilityKey = false,
+  floating = false,
   className = '',
 }: FloorplanLegendProps) {
-  const meta = METRIC_LAYER_META[layer];
-  const stops = WEATHER_PALETTES[layer] || WEATHER_PALETTES.temperature;
+  const { fp } = useFloorplanI18n();
+  const meta = METRIC_LAYER_META[layer] ?? METRIC_LAYER_META.comfortScore;
+  const stops = WEATHER_PALETTES[layer] ?? WEATHER_PALETTES.comfortScore;
+  const gradientCss = getPaletteCssGradient(layer);
   const hasBookStorage = activeRoomTypes.includes('BOOK_STORAGE');
 
+  const isComfort = layer === 'comfortScore';
+
   return (
-    <section
+    <div
       data-testid="floorplan-legend"
-      aria-label={`Chú giải thang màu chỉ số ${meta.label}`}
-      className={`card space-y-2 px-3.5 py-2.5 text-xs ${className}`}
+      role="region"
+      aria-label={fp.legend.ariaLabel}
+      className={`rounded-[6px] border border-border-base bg-surface/95 px-3 py-2 text-caption text-ink ${
+        floating ? 'backdrop-blur-sm' : ''
+      } ${className}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <span className="font-medium text-ink">
+            {fp.metricFullLabels[layer] ?? meta.label}
+          </span>{' '}
           <span
             data-testid="legend-metric-unit"
-            className="font-semibold text-slate-900"
+            className="rounded border border-border-base bg-page px-1.5 py-0.5 font-mono text-caption text-ink-muted tabular-nums"
           >
-            {meta.label} ({meta.unitLabel})
+            ({fp.metricUnits[layer] ?? meta.unitLabel})
           </span>
-          {onlyExceedingThreshold && (
-            <span className="rounded-md border border-amber-700/30 bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-950">
-              ISA-101: Chỉ hiện vùng vượt ngưỡng
+        </div>
+
+        {onlyExceedingThreshold && (
+          <span className="rounded border border-status-warn-border bg-status-warn-bg px-2 py-0.5 text-caption font-medium text-status-warn">
+            {fp.controls.onlyExceedingThreshold}
+          </span>
+        )}
+      </div>
+
+      {isComfort ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-caption text-ink">
+            <span
+              aria-hidden="true"
+              className="inline-block h-3 w-3 rounded-[2px] border border-border-base"
+              style={{ backgroundColor: '#A8D5BA' }}
+            />
+            <span>● {fp.legend.comfortGood}</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-caption text-ink">
+            <span
+              aria-hidden="true"
+              className="inline-block h-3 w-3 rounded-[2px] border border-border-base"
+              style={{ backgroundColor: '#F2D58A' }}
+            />
+            <span>▲ {fp.legend.comfortModerate}</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-caption text-ink">
+            <span
+              aria-hidden="true"
+              className="inline-block h-3 w-3 rounded-[2px] border border-border-base"
+              style={{ backgroundColor: '#E9A39B' }}
+            />
+            <span>◆ {fp.legend.comfortPoor}</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-caption text-ink-muted">
+            <span
+              aria-hidden="true"
+              className="inline-block h-3 w-3 rounded-[2px] border border-dashed border-ink-muted"
+              style={{ backgroundColor: '#F1F3F4' }}
+            />
+            <span>○ {fp.legend.noData}</span>
+          </span>
+          <div className="sr-only">
+            {stops
+              .filter((s) => Boolean(s.label))
+              .map((stop) => (
+                <span key={`${stop.val}-${stop.label}`}>{stop.label}</span>
+              ))}
+          </div>
+        </div>
+      ) : (
+        <div className="mt-2 space-y-1.5">
+          <div
+            className="h-2.5 w-full rounded-[4px] border border-border-base"
+            style={{ background: gradientCss }}
+          />
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 font-mono text-caption text-ink-muted tabular-nums">
+            {stops.map((stop) => (
+              <span key={`${stop.val}-${stop.label ?? ''}`}>
+                {stop.label ?? String(stop.val)}
+              </span>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-ink-muted">
+            <span className="inline-flex items-center gap-1 text-ink">
+              <span aria-hidden="true" className="text-status-good">●</span>
+              <span>
+                {fp.legend.statusNormal}: {fp.metricNormalRanges[layer]}
+              </span>
             </span>
-          )}
-          {meta.storageNoteVi && (hasBookStorage || layer === 'humidity') && (
-            <span className="rounded-md border border-sky-700/30 bg-sky-100 px-2 py-0.5 text-[11px] font-medium text-sky-950">
+            <span className="inline-flex items-center gap-1 text-ink">
+              <span aria-hidden="true" className="text-status-warn">▲</span>
+              <span>
+                {fp.legend.statusAttention}: {fp.metricAttentionRanges[layer]}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1 text-ink">
+              <span aria-hidden="true" className="text-status-danger">◆</span>
+              <span>
+                {fp.legend.statusCritical}: {fp.metricCriticalRanges[layer]}
+              </span>
+            </span>
+          </div>
+          {hasBookStorage && layer === 'humidity' && meta.storageNoteVi && (
+            <p className="text-caption text-status-warn">
               {meta.storageNoteVi}
-            </span>
+            </p>
           )}
         </div>
-
-        {/* Non-colorblind dependent geometric status legend (WCAG 2.2 AA contrast) */}
-        <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium">
-          <span className="inline-flex items-center gap-1 rounded border border-sky-700/30 bg-sky-50 px-1.5 py-0.5 text-sky-950">
-            <span aria-hidden="true" className="text-sky-700">
-              ●
-            </span>
-            <span>Đạt chuẩn: {meta.normalRangeVi}</span>
-          </span>
-          <span className="inline-flex items-center gap-1 rounded border border-amber-700/30 bg-amber-50 px-1.5 py-0.5 text-amber-950">
-            <span aria-hidden="true" className="text-amber-700">
-              ▲
-            </span>
-            <span>Lưu ý: {meta.attentionThresholdVi}</span>
-          </span>
-          <span className="inline-flex items-center gap-1 rounded border border-rose-800/30 bg-rose-50 px-1.5 py-0.5 text-rose-950">
-            <span aria-hidden="true" className="text-rose-800">
-              ◆
-            </span>
-            <span>Vượt ngưỡng: {meta.criticalThresholdVi}</span>
-          </span>
-        </div>
-      </div>
-
-      <div>
-        <div
-          data-testid="legend-gradient-bar"
-          className="h-2.5 w-full rounded-full border border-slate-300"
-          style={{ background: getPaletteCssGradient(layer) }}
-          aria-hidden="true"
-        />
-        <div className="mt-1 flex flex-wrap justify-between gap-2 font-mono text-[11px] text-slate-700">
-          {stops.map((stop, idx) => (
-            <span key={idx}>{stop.label}</span>
-          ))}
-        </div>
-      </div>
+      )}
 
       {showReliabilityKey && (
         <div
           data-testid="legend-reliability-key"
-          className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-1.5 text-[11px] text-slate-700"
+          className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-subtle pt-1.5 text-caption text-ink-muted"
         >
-          <span className="font-semibold text-slate-900">Độ tin cậy:</span>
-          <span>● Đo trực tiếp</span>
-          <span>◐ Ước lượng nội suy</span>
-          <span>▨ Vùng mù (chưa có cảm biến)</span>
-          <span>⌛ Dữ liệu trễ (&gt; 5 phút)</span>
+          <span>{fp.reliability.MEASURED.badge}</span>
+          <span>·</span>
+          <span>{fp.reliability.BLINDSPOT.badge}</span>
+          <span>·</span>
+          <span>{fp.reliability.STALE.badge}</span>
         </div>
       )}
-    </section>
+    </div>
   );
 }

@@ -45,9 +45,9 @@ export interface LabelRequest {
   height: number;
   polygon: readonly Point2D[];
   priority: number;
-  /** Optional preferred label style; enables placedStyle metadata and fallback cascade */
+
   style?: RoomLabelStyle;
-  /** Optional ordered fallback tiers (e.g. rich -> pill -> code) when primary tier doesn't fit */
+
   fallbackTiers?: readonly LabelStyleTier[];
 }
 
@@ -77,9 +77,6 @@ const BASE_FONT_SIZE_PX = 10.5;
 const MIN_NODE_SIZE_PX = 8;
 const MAX_NODE_SIZE_PX = 14;
 
-/**
- * Co giãn cỡ chữ theo mức zoom nhưng luôn kẹp chặt trong [10px, 14px] để dễ đọc (Mục B.4).
- */
 export function computeScaledFontSizePx(scale: number): number {
   if (!Number.isFinite(scale)) return BASE_FONT_SIZE_PX;
   const clampedScale = Math.max(
@@ -95,9 +92,6 @@ export function computeScaledFontSizePx(scale: number): number {
   );
 }
 
-/**
- * Co giãn kích thước hiển thị node cảm biến theo mức zoom, kẹp chặt trong [8px, 14px] để không lấn át bàn ghế.
- */
 export function computeScaledNodeSizePx(
   scale: number,
   density: LabelDensity = 'balanced'
@@ -143,10 +137,6 @@ export function getAlertSeverityWeight(
   return 0;
 }
 
-/**
- * Công thức ưu tiên chống đè nhãn theo chuẩn HMI:
- * ZoomTarget > Mức độ cảnh báo mở (CRITICAL > HIGH > MEDIUM > LOW) > Selected > Diện tích.
- */
 export function computeRoomLabelPriority(params: {
   isZoomTarget?: boolean;
   alertSeverity?: AlertSeverity | null;
@@ -166,15 +156,11 @@ export function computeRoomLabelPriority(params: {
   );
 }
 
-/**
- * Resolves 3-level Semantic Zoom Level-of-Detail (LOD) visibility rules
- * across Canvas and DOM layers based on user-selected density and continuous zoom scale (or boolean legacy flag).
- */
 export function getLodConfig(
   density: LabelDensity,
   zoomOrIsZoomed: boolean | number = 1.0
 ): LodConfig {
-  // Legacy boolean mode preserved strictly for backwards compatibility with core-standard tests
+
   if (typeof zoomOrIsZoomed === 'boolean') {
     if (zoomOrIsZoomed) {
       const fontSizePx = computeScaledFontSizePx(2.1);
@@ -270,21 +256,20 @@ export function getLodConfig(
   const nodeVisualSizePx = computeScaledNodeSizePx(scale, density);
   const clusterSensors = scale < FLOORPLAN_INTERACTION_CONFIG.clusterMaxScale;
 
-  // Cấp 3 — Chi tiết (scale >= 1.85)
   if (scale >= ZOOM_CONFIG.intermediateMaxScale) {
     const isClean = density === 'clean';
     return {
       zoomLevel: 'detail',
       roomLabel: isClean ? 'pill' : 'rich',
       hideSmallRoomsUnderM2: 0,
-      sensorStyle: isClean ? 'dot' : 'pin',
+      sensorStyle: 'pin',
       sensorDotSizePx: nodeVisualSizePx,
       nodeVisualSizePx,
       fontSizePx,
       fontScale,
       showSensors: true,
       clusterSensors: false,
-      showSensorBadge: !isClean,
+      showSensorBadge: true,
       bayStyle: 'pill',
       showFurniture: true,
       showDetailedFurniture: true,
@@ -294,7 +279,6 @@ export function getLodConfig(
     };
   }
 
-  // Cấp 2 — Trung gian (1.25 <= scale < 1.85)
   if (scale >= ZOOM_CONFIG.overviewMaxScale) {
     const isDetailed = density === 'detailed';
     const isClean = density === 'clean';
@@ -319,7 +303,6 @@ export function getLodConfig(
     };
   }
 
-  // Cấp 1 — Tổng quan (1.00 <= scale < 1.25)
   if (density === 'detailed') {
     return {
       zoomLevel: 'overview',
@@ -458,7 +441,7 @@ function buildCandidateOffsets(width: number, height: number): Point2D[] {
     { x: dx2, y: -dy2 },
     { x: -dx2, y: dy2 },
     { x: dx2, y: dy2 },
-    // Extra tight offsets helpful for dodging small center obstacles in compact study rooms
+
     { x: 0, y: -tightDy },
     { x: 0, y: tightDy },
     { x: -tightDx, y: 0 },
@@ -466,11 +449,6 @@ function buildCandidateOffsets(width: number, height: number): Point2D[] {
   ];
 }
 
-/**
- * Greedy screen-space collision avoidance for room labels.
- * Places highest-priority labels first (ZoomTarget -> CRITICAL/HIGH alerts -> Selected -> Area)
- * and supports 3-step style fallback (rich -> pill -> code) when narrow rooms cannot fit a rich card.
- */
 export function computeLabelPlacements(
   requests: readonly LabelRequest[],
   obstacles: readonly Obstacle[],
@@ -539,7 +517,6 @@ export function computeLabelPlacements(
         const cy = req.anchor.y + offset.y;
         const box = makeLabelBox(cx, cy, tier.width, tier.height);
 
-        // 1. Must stay inside viewport bounds
         if (
           box.left < VIEWPORT_MARGIN_PX ||
           box.right > viewport.width - VIEWPORT_MARGIN_PX ||
@@ -549,7 +526,6 @@ export function computeLabelPlacements(
           continue;
         }
 
-        // 2. Center and inset cardinal points must lie inside the room polygon
         if (
           !isCandidateInsidePolygon(
             cx,
@@ -562,7 +538,6 @@ export function computeLabelPlacements(
           continue;
         }
 
-        // 3. Must not intersect any obstacle (sensor pin/cluster, reading bay, landmark)
         let hitsObstacle = false;
         for (const obs of obstacles) {
           if (boxIntersectsCircle(box, obs, OBSTACLE_PADDING_PX)) {
@@ -572,7 +547,6 @@ export function computeLabelPlacements(
         }
         if (hitsObstacle) continue;
 
-        // 4. Must not overlap any already-placed higher-priority label
         let hitsPlacedLabel = false;
         for (const placed of placedBoxes) {
           if (boxesOverlap(box, placed, LABEL_PADDING_PX)) {

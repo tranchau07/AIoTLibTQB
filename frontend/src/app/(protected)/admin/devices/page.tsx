@@ -4,18 +4,28 @@ import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
-  ChevronRight,
-  Plus,
-  Radar,
-  RotateCw,
-} from 'lucide-react';
-import {
+  Button,
+  ButtonLink,
   ConnectionBadge,
   EmptyState,
   ErrorBanner,
+  FormField,
+  Input,
   ModalDialog,
+  PageHeader,
   PaginationBar,
+  RowActionMenu,
+  Select,
   Skeleton,
+  StatusIndicator,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeaderCell,
+  TableRow,
+  TableScroll,
+  TableSurface,
   useToast,
 } from '@/components/ui/primitives';
 import { useAuthStore } from '@/features/auth/store';
@@ -27,97 +37,75 @@ import {
   useToggleDeviceStatusMutation,
 } from '@/features/devices/queries';
 import { useRoomsQuery } from '@/features/rooms/queries';
+import { useI18n } from '@/i18n';
+import { formatDateTime, formatRelativeTime } from '@/lib/format/datetime';
 import { getDefaultDevicePositionForRoom } from '@/lib/floorplan/coords';
-import {
-  formatRelativeTimeVi,
-  formatVietnamDateTime,
-} from '@/lib/format/datetime';
-import { ApiError } from '@/lib/http/error-mapper';
-import { ERROR_MESSAGES_VI } from '@/messages/vi';
+import { parseRoomDisplay } from '@/lib/format/roomDisplay';
+import { getFriendlyErrorMessage } from '@/lib/http/error-mapper';
+import type { DeviceResponse, RoomResponse } from '@/types/api';
 
 interface RegisterDeviceForm {
-  name: string;
   hardwareId: string;
-  zoneId: string;
-  roomId: string;
+  name: string;
   deviceType: string;
+  roomId: string;
+  zoneId: string;
   location: string;
   posX: string;
   posY: string;
 }
 
 const DEFAULT_REGISTER_FORM: RegisterDeviceForm = {
-  name: '',
   hardwareId: '',
-  zoneId: 'ZONE_FLOOR_1',
-  roomId: '',
+  name: '',
   deviceType: 'ESP32_MULTI_SENSOR',
+  roomId: '',
+  zoneId: 'ZONE_FLOOR_1',
   location: '',
   posX: '0.5',
   posY: '0.5',
 };
 
-function AdminDevicesPageContent() {
-  const capabilities = useAuthStore((s) => s.capabilities);
+function formatDeviceTypeLabel(
+  deviceType: string,
+  t: ReturnType<typeof useI18n>['t']
+): string {
+  if (
+    deviceType === 'ESP32_MULTI_SENSOR' ||
+    deviceType === 'ESP32_ENV_NODE'
+  ) {
+    return t.deviceAdmin.types.ESP32_ENV_NODE;
+  }
+  if (deviceType === 'GATEWAY') return t.deviceAdmin.types.GATEWAY;
+  if (deviceType === 'OTHER') return t.deviceAdmin.types.OTHER;
+  return deviceType;
+}
+
+function DevicesPageContent() {
+  const { t, locale } = useI18n();
   const { pushToast } = useToast();
   const searchParams = useSearchParams();
   const initialRoomId = searchParams.get('roomId') ?? '';
+  const capabilities = useAuthStore((s) => s.capabilities);
 
   const [page, setPage] = useState(0);
-  const [zoneIdFilter, setZoneIdFilter] = useState('');
-  const [roomIdFilter, setRoomIdFilter] = useState(initialRoomId);
-
-  useEffect(() => {
-    const paramRoomId = searchParams.get('roomId');
-    if (paramRoomId) {
-      setRoomIdFilter(paramRoomId);
-      setPage(0);
-    }
-  }, [searchParams]);
-
-  const [nowTick, setNowTick] = useState<number>(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNowTick(Date.now());
-    }, 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const roomsQuery = useRoomsQuery({ page: 0, size: 100 });
-  const rooms = roomsQuery.data?.content ?? [];
-  const roomMap = useMemo(() => {
-    const map = new Map<string, { code: string; name: string; floor: number }>();
-    for (const r of rooms) {
-      map.set(r.id, { code: r.code, name: r.name, floor: r.floor });
-    }
-    return map;
-  }, [rooms]);
-
-  const devicesQuery = useDevicesQuery(
-    {
-      page,
-      size: 10,
-      zoneId: zoneIdFilter.trim() || undefined,
-      roomId: roomIdFilter || undefined,
-    },
-    capabilities.canViewDevices
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'offline'>(
+    'all'
   );
-
-  const toggleStatusMutation = useToggleDeviceStatusMutation();
-  const registerMutation = useRegisterDeviceMutation();
+  const [roomIdFilter, setRoomIdFilter] = useState(initialRoomId);
+  const [nowTick, setNowTick] = useState<number>(0);
 
   const [registerOpen, setRegisterOpen] = useState(false);
-  const [registerForm, setRegisterForm] = useState<RegisterDeviceForm>(
-    DEFAULT_REGISTER_FORM
-  );
+  const [registerForm, setRegisterForm] =
+    useState<RegisterDeviceForm>(DEFAULT_REGISTER_FORM);
   const [registerError, setRegisterError] = useState<string | null>(null);
-
   const [keyDialogState, setKeyDialogState] = useState<{
     open: boolean;
     deviceName: string;
     hardwareId: string;
     rawApiKey: string | null;
-    alreadyExisted?: boolean;
+    alreadyExisted: boolean;
   }>({
     open: false,
     deviceName: '',
@@ -126,65 +114,122 @@ function AdminDevicesPageContent() {
     alreadyExisted: false,
   });
 
-  const handleToggleActive = async (
-    deviceId: string,
-    deviceName: string,
-    nextActive: boolean
-  ) => {
-    try {
-      await toggleStatusMutation.mutateAsync({
-        id: deviceId,
-        active: nextActive,
-      });
-      pushToast({
-        title: 'Cập nhật trạng thái',
-        message: `Thiết bị ${deviceName} đã ${nextActive ? 'được bật' : 'bị tắt'}.`,
-        variant: 'success',
-      });
-    } catch (err) {
-      const msg =
-        err instanceof ApiError
-          ? err.message
-          : 'Không thể cập nhật trạng thái thiết bị.';
-      pushToast({
-        title: 'Cập nhật thất bại',
-        message: msg,
-        variant: 'danger',
-      });
-    }
+  useEffect(() => {
+    setRoomIdFilter(initialRoomId);
+    setPage(0);
+  }, [initialRoomId]);
+
+  useEffect(() => {
+    setNowTick(Date.now());
+    const timer = window.setInterval(() => setNowTick(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const canReadDevices =
+    capabilities.canViewDevices || capabilities.canManageDevices;
+
+  const devicesQuery = useDevicesQuery(
+    {
+      page,
+      size: 10,
+      roomId: roomIdFilter || undefined,
+    },
+    canReadDevices
+  );
+
+  const roomsQuery = useRoomsQuery({ page: 0, size: 200 }, canReadDevices);
+  const registerMutation = useRegisterDeviceMutation();
+  const toggleStatusMutation = useToggleDeviceStatusMutation();
+
+  const rooms = roomsQuery.data?.content ?? [];
+  const roomMap = useMemo(() => {
+    const map = new Map<string, RoomResponse>();
+    for (const r of rooms) map.set(r.id, r);
+    return map;
+  }, [rooms]);
+
+  const pageData = devicesQuery.data;
+  const rawDevices = pageData?.content ?? [];
+
+  const filteredDevices = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return rawDevices.filter((d) => {
+      if (statusFilter === 'online' && !d.online) return false;
+      if (statusFilter === 'offline' && d.online) return false;
+      if (q) {
+        const matchHw = d.hardwareId.toLowerCase().includes(q);
+        const matchName = d.name.toLowerCase().includes(q);
+        if (!matchHw && !matchName) return false;
+      }
+      return true;
+    });
+  }, [rawDevices, searchQuery, statusFilter]);
+
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() || statusFilter !== 'all' || roomIdFilter
+  );
+
+  const handleResetFilters = () => {
+    setSearchQuery('');
+    setStatusFilter('all');
+    setRoomIdFilter('');
+    setPage(0);
   };
 
-  const handleManualRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const openCreateModal = () => {
+    const preRoom = roomIdFilter ? roomMap.get(roomIdFilter) : undefined;
+    const defPos = getDefaultDevicePositionForRoom(preRoom ?? null);
+    setRegisterForm({
+      ...DEFAULT_REGISTER_FORM,
+      roomId: roomIdFilter,
+      zoneId: preRoom ? `ZONE_FLOOR_${preRoom.floor}` : 'ZONE_FLOOR_1',
+      posX: String(defPos.x),
+      posY: String(defPos.y),
+    });
+    setRegisterError(null);
+    setRegisterOpen(true);
+  };
+
+  const handleRoomSelectionInForm = (nextRoomId: string) => {
+    const selected = nextRoomId ? roomMap.get(nextRoomId) : undefined;
+    const defPos = getDefaultDevicePositionForRoom(selected ?? null);
+    setRegisterForm((prev) => ({
+      ...prev,
+      roomId: nextRoomId,
+      zoneId: selected ? `ZONE_FLOOR_${selected.floor}` : prev.zoneId || 'ZONE_FLOOR_1',
+      posX: String(defPos.x),
+      posY: String(defPos.y),
+    }));
+  };
+
+  const handleRegisterSubmit = async (
+    event: React.FormEvent<HTMLFormElement>
+  ) => {
+    event.preventDefault();
     setRegisterError(null);
 
-    const hwId = registerForm.hardwareId.trim();
+    const hardwareId = registerForm.hardwareId.trim();
     const name = registerForm.name.trim();
-    const zoneId = registerForm.zoneId.trim();
-
-    if (!hwId || !name || !zoneId) {
-      setRegisterError('Vui lòng điền đầy đủ các trường bắt buộc (*).');
+    if (!hardwareId) {
+      setRegisterError(t.deviceAdmin.hardwareIdRequired);
       return;
     }
 
-    const posX = parseFloat(registerForm.posX);
-    const posY = parseFloat(registerForm.posY);
+    const parsedX = Number.parseFloat(registerForm.posX);
+    const parsedY = Number.parseFloat(registerForm.posY);
 
     try {
       const res = await registerMutation.mutateAsync({
-        hardwareId: hwId,
-        name,
-        zoneId,
+        hardwareId,
+        name: name || hardwareId,
+        zoneId: registerForm.zoneId.trim() || 'ZONE_FLOOR_1',
         roomId: registerForm.roomId || undefined,
         deviceType: registerForm.deviceType || 'ESP32_MULTI_SENSOR',
-        location: registerForm.location || undefined,
-        posX: Number.isNaN(posX) ? 0.5 : posX,
-        posY: Number.isNaN(posY) ? 0.5 : posY,
+        location: registerForm.location.trim() || undefined,
+        posX: Number.isFinite(parsedX) ? parsedX : undefined,
+        posY: Number.isFinite(parsedY) ? parsedY : undefined,
       });
-
       setRegisterOpen(false);
-      setRegisterForm(DEFAULT_REGISTER_FORM);
-
       setKeyDialogState({
         open: true,
         deviceName: res.name,
@@ -192,419 +237,375 @@ function AdminDevicesPageContent() {
         rawApiKey: res.rawApiKey,
         alreadyExisted: res.alreadyExisted,
       });
-    } catch (err) {
-      const msg =
-        err instanceof ApiError
-          ? err.message
-          : 'Đăng ký thiết bị thất bại.';
-      setRegisterError(msg);
+    } catch (err: unknown) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? Number((err as { code?: number }).code)
+          : undefined;
+      setRegisterError(getFriendlyErrorMessage(code, undefined, locale));
     }
   };
 
-  if (!capabilities.canViewDevices) {
+  const handleToggleActive = async (device: DeviceResponse) => {
+    try {
+      await toggleStatusMutation.mutateAsync({
+        id: device.id,
+        active: !device.active,
+      });
+      pushToast({
+        title: t.deviceAdmin.toggledActiveToast(device.name, !device.active),
+        message: '',
+        variant: 'success',
+      });
+    } catch {
+      pushToast({
+        title: t.errors[9999],
+        message: '',
+        variant: 'danger',
+      });
+    }
+  };
+
+  if (!canReadDevices) {
     return (
-      <div className="page">
-        <ErrorBanner message="Bạn không có quyền truy cập danh sách thiết bị." />
+      <div className="space-y-6">
+        <PageHeader title={t.devices.title} />
+        <EmptyState title={t.common.noPermission} />
       </div>
     );
   }
 
-  const devicesPage = devicesQuery.data;
-  const devices = devicesPage?.content ?? [];
-  const totalPages = devicesPage?.totalPages ?? 1;
-  const totalElements = devicesPage?.totalElements ?? 0;
-
   return (
-    <div className="page">
-      {/* Header */}
-      <div className="page-header">
-        <h1 className="page-title">Thiết bị cảm biến</h1>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {capabilities.canManageDevices && (
-            <>
-              <Link
-                href="/admin/devices/discovery"
-                className="btn-secondary btn-sm"
-              >
-                <span>Phát hiện thiết bị mới</span>
-              </Link>
-              <button
-                type="button"
-                onClick={() => {
-                  setRegisterError(null);
-                  setRegisterOpen(true);
-                }}
-                className="btn-primary btn-sm"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>Đăng ký thiết bị</span>
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Filter Bar */}
-      <div className="card p-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div>
-            <label htmlFor="filter-zone" className="label">
-              Mã phân vùng (Zone ID)
-            </label>
-            <input
-              id="filter-zone"
-              type="text"
-              value={zoneIdFilter}
-              onChange={(e) => {
-                setZoneIdFilter(e.target.value);
-                setPage(0);
-              }}
-              placeholder="VD: ZONE_FLOOR_1..."
-              className="input text-xs"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="filter-room" className="label">
-              Phòng đọc gắn kèm
-            </label>
-            <select
-              id="filter-room"
-              value={roomIdFilter}
-              onChange={(e) => {
-                setRoomIdFilter(e.target.value);
-                setPage(0);
-              }}
-              className="select text-xs"
-            >
-              <option value="">-- Tất cả phòng đọc --</option>
-              {rooms.map((room) => (
-                <option key={room.id} value={room.id}>
-                  [{room.code}] {room.name} (Tầng {room.floor})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex items-end gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setZoneIdFilter('');
-                setRoomIdFilter('');
-                setPage(0);
-              }}
-              className="btn-secondary btn-sm flex-1"
-            >
-              Đặt lại
-            </button>
-            <button
-              type="button"
-              onClick={() => void devicesQuery.refetch()}
-              className="btn-secondary btn-sm"
-              aria-label="Làm mới"
-            >
-              <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* 4-State Table View */}
-      <div className="card">
-        {devicesQuery.isLoading ? (
-          <div className="p-5 space-y-3">
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
-          </div>
-        ) : devicesQuery.isError ? (
-          <div className="p-5">
-            <ErrorBanner
-              message={
-                devicesQuery.error instanceof ApiError
-                  ? devicesQuery.error.message
-                  : ERROR_MESSAGES_VI[9999]
-              }
-              onRetry={() => void devicesQuery.refetch()}
-            />
-          </div>
-        ) : devices.length === 0 ? (
-          <div className="p-5">
-            <EmptyState
-              title="Chưa có thiết bị nào phù hợp bộ lọc"
-              description="Bạn có thể cấp phát tự động từ hàng đợi phát hiện ESP32 hoặc đăng ký thủ công."
-              actionLabel={
-                capabilities.canManageDevices ? 'Đăng ký thiết bị mới' : undefined
-              }
-              onAction={
-                capabilities.canManageDevices
-                  ? () => setRegisterOpen(true)
-                  : undefined
-              }
-            />
-          </div>
-        ) : (
+    <div className="space-y-6">
+      <PageHeader
+        title={t.devices.title}
+        actions={
           <>
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
+            <ButtonLink
+              href="/admin/devices/discovery"
+              variant="secondary"
+              size="md"
+            >
+              {t.devices.discoveryLink}
+            </ButtonLink>
+            {capabilities.canManageDevices && (
+              <Button variant="primary" size="md" onClick={openCreateModal}>
+                {t.devices.registerButton}
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      <div className="flex flex-wrap items-center gap-3 rounded-surface border border-border-base bg-surface p-3">
+        <div className="min-w-[220px] flex-1">
+          <Input
+            type="search"
+            aria-label={t.deviceAdmin.searchPlaceholder}
+            placeholder={t.deviceAdmin.searchPlaceholder}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
+
+        <div className="w-full sm:w-48">
+          <Select
+            aria-label={t.deviceAdmin.filterStatus}
+            value={statusFilter}
+            onChange={(e) =>
+              setStatusFilter(e.target.value as 'all' | 'online' | 'offline')
+            }
+          >
+            <option value="all">
+              {t.deviceAdmin.filterStatus}: {t.deviceAdmin.filterAllStatuses}
+            </option>
+            <option value="online">{t.deviceAdmin.filterOnline}</option>
+            <option value="offline">{t.deviceAdmin.filterOffline}</option>
+          </Select>
+        </div>
+
+        <div className="w-full sm:w-56">
+          <Select
+            aria-label={t.deviceAdmin.filterRoom}
+            value={roomIdFilter}
+            onChange={(e) => {
+              setRoomIdFilter(e.target.value);
+              setPage(0);
+            }}
+          >
+            <option value="">{t.deviceAdmin.filterAllRooms}</option>
+            {rooms.map((r) => {
+              const parsed = parseRoomDisplay(r);
+              return (
+                <option key={r.id} value={r.id}>
+                  {parsed.code
+                    ? `${parsed.code} — ${parsed.shortName}`
+                    : parsed.shortName}
+                </option>
+              );
+            })}
+          </Select>
+        </div>
+
+        <div className="ml-auto flex items-center gap-2">
+          {hasActiveFilters && (
+            <Button variant="text" size="md" onClick={handleResetFilters}>
+              {t.common.reset}
+            </Button>
+          )}
+          <Button
+            variant="secondary"
+            size="md"
+            disabled={devicesQuery.isFetching}
+            onClick={() => void devicesQuery.refetch()}
+          >
+            {t.common.refresh}
+          </Button>
+        </div>
+      </div>
+
+      {devicesQuery.isLoading ? (
+        <Skeleton className="h-64 w-full rounded-surface" />
+      ) : devicesQuery.isError ? (
+        <ErrorBanner
+          message={t.errors[9999]}
+          onRetry={() => void devicesQuery.refetch()}
+        />
+      ) : filteredDevices.length === 0 ? (
+        <EmptyState
+          title={t.deviceAdmin.emptyTitle}
+          description={t.deviceAdmin.emptyDesc}
+          actionLabel={hasActiveFilters ? t.common.reset : undefined}
+          onAction={hasActiveFilters ? handleResetFilters : undefined}
+        />
+      ) : (
+        <div className="space-y-4">
+          <TableSurface>
+            <TableScroll>
+              <Table>
+                <TableHead>
                   <tr>
-                    <th>Tên trạm & Phần cứng</th>
-                    <th>Phân vùng / Phòng đọc</th>
-                    <th>Trạng thái kết nối</th>
-                    <th>Lần cuối gửi tin</th>
-                    <th>Kích hoạt</th>
-                    <th className="text-right">Thao tác</th>
+                    <TableHeaderCell>{t.deviceAdmin.columns.device}</TableHeaderCell>
+                    <TableHeaderCell>
+                      {t.deviceAdmin.columns.hardwareId}
+                    </TableHeaderCell>
+                    <TableHeaderCell>{t.deviceAdmin.columns.room}</TableHeaderCell>
+                    <TableHeaderCell>{t.deviceAdmin.columns.type}</TableHeaderCell>
+                    <TableHeaderCell>
+                      {t.deviceAdmin.columns.connection}
+                    </TableHeaderCell>
+                    <TableHeaderCell>
+                      {t.deviceAdmin.columns.activeState}
+                    </TableHeaderCell>
+                    <TableHeaderCell>
+                      {t.deviceAdmin.columns.lastSeen}
+                    </TableHeaderCell>
+                    <TableHeaderCell align="right">
+                      {t.deviceAdmin.columns.actions}
+                    </TableHeaderCell>
                   </tr>
-                </thead>
-                <tbody>
-                  {devices.map((device) => {
-                    const roomInfo = device.roomId
+                </TableHead>
+                <TableBody>
+                  {filteredDevices.map((device) => {
+                    const room = device.roomId
                       ? roomMap.get(device.roomId)
                       : undefined;
+                    const parsedRoom = room ? parseRoomDisplay(room) : null;
+                    const rowActions = [
+                      {
+                        key: 'detail',
+                        label: t.common.details,
+                        href: `/admin/devices/${encodeURIComponent(device.id)}`,
+                      },
+                      ...(device.roomId
+                        ? [
+                            {
+                              key: 'floorplan',
+                              label: t.deviceAdmin.viewRoomFloorplan,
+                              href: `/admin/rooms/${encodeURIComponent(device.roomId)}/polygon`,
+                            },
+                          ]
+                        : []),
+                      ...(capabilities.canManageDevices
+                        ? [
+                            {
+                              key: 'toggle',
+                              label: device.active
+                                ? t.deviceAdmin.disableAction
+                                : t.deviceAdmin.enableAction,
+                              onClick: () => void handleToggleActive(device),
+                            },
+                          ]
+                        : []),
+                    ];
 
                     return (
-                      <tr key={device.id}>
-                        <td>
-                          <div className="font-semibold text-slate-900">
+                      <TableRow key={device.id}>
+                        <TableCell>
+                          <Link
+                            href={`/admin/devices/${encodeURIComponent(device.id)}`}
+                            className="font-medium text-ink hover:text-primary"
+                          >
                             {device.name}
-                          </div>
-                          <div className="font-mono text-2xs text-slate-400">
-                            {device.hardwareId} · {device.deviceType}
-                          </div>
-                        </td>
-
-                        <td>
-                          <span className="badge-neutral font-mono">
-                            {device.zoneId}
-                          </span>
-                          <div className="mt-1 text-xs text-slate-600">
-                            {roomInfo ? (
-                              <Link
-                                href={`/rooms/${device.roomId}`}
-                                className="font-medium text-brand-600 hover:text-brand-700"
-                              >
-                                [{roomInfo.code}] {roomInfo.name}
-                              </Link>
-                            ) : device.roomId ? (
-                              <span>Phòng: {device.roomId}</span>
-                            ) : (
-                              <span className="text-slate-400 italic">
-                                Chưa gán phòng
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        <td className="whitespace-nowrap">
+                          </Link>
+                          {device.location && (
+                            <p className="text-caption text-ink-muted">
+                              {device.location}
+                            </p>
+                          )}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap font-mono text-caption text-ink-muted">
+                          {device.hardwareId}
+                        </TableCell>
+                        <TableCell className="text-ink">
+                          {parsedRoom ? (
+                            <span>
+                              {parsedRoom.code} — {parsedRoom.shortName}
+                            </span>
+                          ) : (
+                            <span className="text-ink-muted">
+                              {t.deviceAdmin.unassignedRoom}
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-ink-muted">
+                          {formatDeviceTypeLabel(device.deviceType, t)}
+                        </TableCell>
+                        <TableCell>
                           <ConnectionBadge
                             online={device.online}
                             connectionState={device.connectionState}
                           />
-                        </td>
-
-                        <td className="whitespace-nowrap text-xs text-slate-600 tabular">
-                          <div className="font-medium text-slate-800">
-                            {formatRelativeTimeVi(device.lastSeenAt, nowTick)}
-                          </div>
-                          {device.lastSeenAt && (
-                            <div className="text-2xs text-slate-400">
-                              {formatVietnamDateTime(device.lastSeenAt)}
-                            </div>
-                          )}
-                        </td>
-
-                        <td>
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={device.active}
-                            aria-label={`Chuyển trạng thái kích hoạt cho ${device.name}`}
-                            disabled={
-                              !capabilities.canManageDevices ||
-                              toggleStatusMutation.isPending
+                        </TableCell>
+                        <TableCell>
+                          <StatusIndicator
+                            tone={device.active ? 'ok' : 'empty'}
+                            label={
+                              device.active
+                                ? t.deviceAdmin.enabledBadge
+                                : t.deviceAdmin.disabledBadge
                             }
-                            onClick={() =>
-                              void handleToggleActive(
-                                device.id,
-                                device.name,
-                                !device.active
-                              )
-                            }
-                            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
-                              device.active ? 'bg-brand-600' : 'bg-slate-200'
-                            }`}
-                          >
-                            <span
-                              className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                                device.active ? 'translate-x-4' : 'translate-x-0'
-                              }`}
-                            />
-                          </button>
-                        </td>
-
-                        <td className="text-right whitespace-nowrap">
-                          <Link
-                            href={`/admin/devices/${device.id}`}
-                            className="btn-secondary btn-sm"
-                          >
-                            <span>Chi tiết</span>
-                            <ChevronRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                          </Link>
-                        </td>
-                      </tr>
+                          />
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-ink-muted tabular-nums">
+                          {device.lastSeenAt
+                            ? nowTick > 0
+                              ? formatRelativeTime(
+                                  device.lastSeenAt,
+                                  nowTick,
+                                  locale
+                                )
+                              : formatDateTime(device.lastSeenAt, locale)
+                            : t.common.neverConnected}
+                        </TableCell>
+                        <TableCell align="right">
+                          <RowActionMenu items={rowActions} />
+                        </TableCell>
+                      </TableRow>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
+                </TableBody>
+              </Table>
+            </TableScroll>
+          </TableSurface>
 
+          {pageData && pageData.totalPages > 1 && (
             <PaginationBar
-              page={page}
-              totalPages={totalPages}
-              totalElements={totalElements}
+              page={pageData.page}
+              totalPages={pageData.totalPages}
+              totalElements={pageData.totalElements}
               onPageChange={setPage}
             />
-          </>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
-      {/* Modal Đăng ký thủ công */}
       <ModalDialog
         open={registerOpen}
-        title="Đăng ký Thiết bị Cảm biến Mới"
-        description="Khởi tạo định danh thiết bị và sinh khóa xác thực API Key một lần."
         onClose={() => setRegisterOpen(false)}
+        title={t.deviceAdmin.createModalTitle}
+        size="lg"
       >
-        <form
-          onSubmit={(e) => void handleManualRegister(e)}
-          className="space-y-3.5"
-        >
+        <form onSubmit={handleRegisterSubmit} className="space-y-4">
           {registerError && <ErrorBanner message={registerError} />}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="reg-hw-id" className="label">
-                Mã phần cứng (Hardware ID) *
-              </label>
-              <input
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <FormField
+              label={t.deviceAdmin.fieldHardwareId}
+              htmlFor="reg-hw-id"
+              required
+            >
+              <Input
                 id="reg-hw-id"
-                type="text"
                 required
+                placeholder={t.deviceAdmin.fieldHardwareIdPlaceholder}
                 value={registerForm.hardwareId}
                 onChange={(e) =>
-                  setRegisterForm((p) => ({ ...p, hardwareId: e.target.value }))
+                  setRegisterForm((p) => ({
+                    ...p,
+                    hardwareId: e.target.value,
+                  }))
                 }
-                placeholder="VD: ESP32-A1B2C3"
-                className="input font-mono text-xs"
               />
-            </div>
+            </FormField>
 
-            <div>
-              <label htmlFor="reg-name" className="label">
-                Tên hiển thị thiết bị *
-              </label>
-              <input
+            <FormField
+              label={t.deviceAdmin.fieldDeviceName}
+              htmlFor="reg-name"
+              required
+            >
+              <Input
                 id="reg-name"
-                type="text"
                 required
+                placeholder={t.deviceAdmin.fieldDeviceNamePlaceholder}
                 value={registerForm.name}
                 onChange={(e) =>
                   setRegisterForm((p) => ({ ...p, name: e.target.value }))
                 }
-                placeholder="VD: Trạm bàn đọc A1 - Tầng 3"
-                className="input text-xs"
               />
-            </div>
-          </div>
+            </FormField>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="reg-zone" className="label">
-                Mã phân vùng (Zone ID) *
-              </label>
-              <input
-                id="reg-zone"
-                type="text"
-                required
-                value={registerForm.zoneId}
-                onChange={(e) =>
-                  setRegisterForm((p) => ({ ...p, zoneId: e.target.value }))
-                }
-                className="input font-mono text-xs"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="reg-room" className="label">
-                Phòng đọc gắn kèm
-              </label>
-              <select
-                id="reg-room"
-                value={registerForm.roomId}
-                onChange={(e) => {
-                  const nextRoomId = e.target.value;
-                  const targetRoom =
-                    rooms.find((r) => r.id === nextRoomId) ?? null;
-                  const defaultPos = getDefaultDevicePositionForRoom(targetRoom);
-                  setRegisterForm((p) => ({
-                    ...p,
-                    roomId: nextRoomId,
-                    posX: String(defaultPos.x),
-                    posY: String(defaultPos.y),
-                  }));
-                }}
-                className="select text-xs"
-              >
-                <option value="">-- Chưa chọn phòng --</option>
-                {rooms.map((room) => (
-                  <option key={room.id} value={room.id}>
-                    [{room.code}] {room.name} (Tầng {room.floor})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="reg-type" className="label">
-                Loại thiết bị *
-              </label>
-              <input
+            <FormField label={t.deviceAdmin.fieldDeviceType} htmlFor="reg-type">
+              <Select
                 id="reg-type"
-                type="text"
-                required
                 value={registerForm.deviceType}
                 onChange={(e) =>
                   setRegisterForm((p) => ({ ...p, deviceType: e.target.value }))
                 }
-                className="input text-xs"
-              />
-            </div>
+              >
+                <option value="ESP32_MULTI_SENSOR">
+                  {t.deviceAdmin.types.ESP32_ENV_NODE}
+                </option>
+                <option value="GATEWAY">{t.deviceAdmin.types.GATEWAY}</option>
+                <option value="OTHER">{t.deviceAdmin.types.OTHER}</option>
+              </Select>
+            </FormField>
 
-            <div>
-              <label htmlFor="reg-location" className="label">
-                Vị trí lắp đặt chi tiết
-              </label>
-              <input
-                id="reg-location"
-                type="text"
-                value={registerForm.location}
-                onChange={(e) =>
-                  setRegisterForm((p) => ({ ...p, location: e.target.value }))
-                }
-                placeholder="VD: Bàn đọc số 4 gần cửa sổ"
-                className="input text-xs"
-              />
-            </div>
+            <FormField label={t.deviceAdmin.fieldRoom} htmlFor="reg-room">
+              <Select
+                id="reg-room"
+                value={registerForm.roomId}
+                onChange={(e) => handleRoomSelectionInForm(e.target.value)}
+              >
+                <option value="">{t.deviceAdmin.unassignedRoom}</option>
+                {rooms.map((r) => {
+                  const parsed = parseRoomDisplay(r);
+                  return (
+                    <option key={r.id} value={r.id}>
+                      {parsed.code} — {parsed.shortName}
+                    </option>
+                  );
+                })}
+              </Select>
+            </FormField>
           </div>
 
           <RoomSensorPositionPicker
             idPrefix="reg-pos"
-            room={rooms.find((r) => r.id === registerForm.roomId) ?? null}
+            room={
+              registerForm.roomId ? roomMap.get(registerForm.roomId) ?? null : null
+            }
+            siblingDevices={rawDevices}
             value={{
               x: Number.isFinite(parseFloat(registerForm.posX))
                 ? parseFloat(registerForm.posX)
@@ -620,26 +621,26 @@ function AdminDevicesPageContent() {
                 posY: String(next.y),
               }))
             }
-            siblingDevices={devices}
           />
 
-          <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
-            <button
-              type="button"
+          <div className="flex justify-end gap-2 border-t border-border-base pt-4">
+            <Button
+              variant="secondary"
+              size="md"
               onClick={() => setRegisterOpen(false)}
-              className="btn-secondary btn-sm"
             >
-              Hủy
-            </button>
-            <button
+              {t.common.cancel}
+            </Button>
+            <Button
               type="submit"
+              variant="primary"
+              size="md"
               disabled={registerMutation.isPending}
-              className="btn-primary btn-sm"
             >
               {registerMutation.isPending
-                ? 'Đang cấp phát...'
-                : 'Đăng ký & Nhận khóa'}
-            </button>
+                ? t.common.saving
+                : t.deviceAdmin.createSubmit}
+            </Button>
           </div>
         </form>
       </ModalDialog>
@@ -667,14 +668,8 @@ function AdminDevicesPageContent() {
 
 export default function AdminDevicesPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="page">
-          <Skeleton className="h-32 w-full" />
-        </div>
-      }
-    >
-      <AdminDevicesPageContent />
+    <Suspense fallback={<Skeleton className="h-64 w-full rounded-surface" />}>
+      <DevicesPageContent />
     </Suspense>
   );
 }

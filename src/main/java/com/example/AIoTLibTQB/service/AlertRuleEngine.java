@@ -330,11 +330,6 @@ public class AlertRuleEngine {
         return type.name();
     }
 
-    /**
-     * Idempotent startup migration (M3 & M7): Chỉ truy vấn các bản ghi cũ còn thiếu trường dữ liệu
-     * (severity, severityRank, metricType) thay vì tải toàn bộ bảng alerts lên RAM;
-     * fallback về alertRepository.findAll() khi chạy unit test không có MongoTemplate.
-     */
     public int migrateLegacyAlertsSeverity() {
         try {
             List<Alert> candidates;
@@ -439,7 +434,6 @@ public class AlertRuleEngine {
         boolean tier1NoiseRoom = supportsLocalLedForAlert(roomType, AlertType.NOISE_EXCEEDED);
         Duration noisePendingWindow = tier1NoiseRoom ? NOISE_TIER1_LED_WINDOW : PENDING_WINDOW;
 
-        // 1. noiseAvg > noiseAvgMax (with deadband; 60s Tier-1 LED window in STUDY_ROOM / CIRCULATION_HALL)
         if (data.getAcoustics() != null && data.getAcoustics().getNoiseAvg() != null) {
             double noiseAvg = data.getAcoustics().getNoiseAvg();
             boolean isBreached = noiseAvg > noiseAvgMax;
@@ -452,11 +446,6 @@ public class AlertRuleEngine {
             resolveStaleMetricIfAbsent(targetId, "NOISE_AVG", now);
         }
 
-        // 2. noisePeak dual-threshold:
-        //    - >= noisePeakImmediate (85 dBA): fire immediately (CRITICAL) + CRITICAL_BLINK LED
-        //    - >= noisePeakMax (75/80 dBA) with >= 3 pulses in 60s:
-        //      * STUDY_ROOM / CIRCULATION_HALL: Tier-1 60s LED warning first; cancel if quiet >= 20s; fire HIGH if sustained >= 60s
-        //      * BOOK_STORAGE: fire immediately (HIGH), no LED
         if (data.getAcoustics() != null && data.getAcoustics().getNoisePeak() != null) {
             Double noisePeak = data.getAcoustics().getNoisePeak();
             String pulseKey = targetId + ":NOISE_PEAK_PULSES";
@@ -521,7 +510,6 @@ public class AlertRuleEngine {
             resolveStaleMetricIfAbsent(targetId, "NOISE_PEAK", now);
         }
 
-        // 3. temp > tempMax (30s pending, no student LED)
         if (data.getEnvironment() != null && data.getEnvironment().getTemperature() != null) {
             double temp = data.getEnvironment().getTemperature();
             boolean isBreached = temp > tempMax;
@@ -534,7 +522,6 @@ public class AlertRuleEngine {
             resolveStaleMetricIfAbsent(targetId, "TEMPERATURE", now);
         }
 
-        // 4. BOOK_STORAGE humidity rules (min / max with deadband, 30s pending, no LED)
         if (roomType == RoomType.BOOK_STORAGE) {
             if (data.getEnvironment() != null && data.getEnvironment().getHumidity() != null) {
                 double rh = data.getEnvironment().getHumidity();
@@ -563,7 +550,6 @@ public class AlertRuleEngine {
             resolveMetricByKey(targetId, "HUMIDITY_LOW", now, "Room type is no longer BOOK_STORAGE");
         }
 
-        // 5. pm2.5 > pm25Max (30s pending, no LED)
         if (data.getAirQuality() != null && data.getAirQuality().getPm2_5() != null) {
             double pm25 = data.getAirQuality().getPm2_5();
             boolean isBreached = pm25 > pm25Max;
@@ -747,37 +733,29 @@ public class AlertRuleEngine {
                 return null;
             }
 
-            // Existing state is PENDING
             if (state.getStatus() == AlertStatus.PENDING) {
                 if (isBreached) {
-                    state.setLastValue(currentValue);
                     state.setLastEvaluatedAt(now);
-                    state.setMessage(message);
                     if (zoneId != null) {
                         state.setZoneId(zoneId);
                     }
-                    if (AlertSeverity.rankOf(severity) > AlertSeverity.rankOf(state.getSeverity())) {
+                    int newRank = AlertSeverity.rankOf(severity);
+                    int oldRank = AlertSeverity.rankOf(state.getSeverity());
+                    if (newRank >= oldRank) {
                         state.setSeverity(severity);
+                        state.setLastValue(currentValue);
                         state.setThreshold(threshold);
+                        state.setMessage(message);
                     }
                     long pendingSeconds = Duration.between(state.getPendingSince(), now).getSeconds();
                     if (immediateFire || pendingSeconds >= pendingWindow.getSeconds()) {
-                        AlertSeverity effectiveSeverity =
-                                AlertSeverity.rankOf(severity) >= AlertSeverity.rankOf(state.getSeverity())
-                                        ? severity
-                                        : state.getSeverity();
-                        double effectiveThreshold = effectiveSeverity == severity ? threshold : state.getThreshold();
-
                         state.setStatus(AlertStatus.FIRING);
                         state.setFiringSince(now);
                         state.setRecoverySince(null);
-                        state.setSeverity(effectiveSeverity);
-                        state.setThreshold(effectiveThreshold);
                         transitionedToFiring[0] = true;
                     }
                     return state;
                 } else if (!isRecovered) {
-                    state.setLastValue(currentValue);
                     state.setLastEvaluatedAt(now);
                     return state;
                 } else {
@@ -789,18 +767,21 @@ public class AlertRuleEngine {
                 }
             }
 
-            // Existing state is FIRING or ACKNOWLEDGED
             if (state.getStatus() == AlertStatus.FIRING || state.getStatus() == AlertStatus.ACKNOWLEDGED) {
                 state.setLastEvaluatedAt(now);
                 if (isBreached) {
-                    state.setLastValue(currentValue);
-                    state.setMessage(message);
                     int newRank = AlertSeverity.rankOf(severity);
                     int oldRank = AlertSeverity.rankOf(state.getSeverity());
                     if (newRank > oldRank) {
                         state.setSeverity(severity);
+                        state.setLastValue(currentValue);
                         state.setThreshold(threshold);
+                        state.setMessage(message);
                         valueOrSeverityChangedInFiring[0] = true;
+                    } else if (newRank == oldRank) {
+                        state.setLastValue(currentValue);
+                        state.setThreshold(threshold);
+                        state.setMessage(message);
                     }
                     if (state.getRecoverySince() != null) {
                         state.setRecoverySince(null);
@@ -808,7 +789,6 @@ public class AlertRuleEngine {
                     }
                     return state;
                 } else if (!isRecovered) {
-                    state.setLastValue(currentValue);
                     if (state.getRecoverySince() != null) {
                         long recoverySeconds = Duration.between(state.getRecoverySince(), now).getSeconds();
                         if (recoverySeconds >= HYSTERESIS_WINDOW.getSeconds()) {
@@ -838,7 +818,6 @@ public class AlertRuleEngine {
             return state;
         });
 
-        // Side-effects outside ConcurrentHashMap.compute lock
         if (enteredPendingWithLed[0] && hardwareId != null) {
             deviceCommandPublisher.publishLedState(
                     hardwareId,
@@ -1132,7 +1111,7 @@ public class AlertRuleEngine {
             if (snapshots != null) {
                 alert.setAffectedNodes(snapshots);
             }
-            // Nếu sự cố phòng trước đó đã êm tạm thời nhưng nay bùng phát lại trước khi đóng -> gỡ cờ sensorRecovered
+
             if (Boolean.TRUE.equals(alert.getSensorRecovered())) {
                 alert.setSensorRecovered(false);
                 alert.setSensorRecoveredAt(null);
@@ -1258,10 +1237,6 @@ public class AlertRuleEngine {
         }
     }
 
-    /**
-     * Quét định kỳ mỗi phút: các sự cố đã có thủ thư bấm "Nhận xử lý" và cảm biến đã êm >= 15 phút
-     * nhưng thủ thư bận chưa bấm Chạm 2 ("Đã nhắc xong") sẽ được tự động chốt ca kèm tên người nhận.
-     */
     @Scheduled(fixedRate = 60000)
     public int sweepRecoveredUnconfirmedAlerts() {
         Instant now = clock.instant();

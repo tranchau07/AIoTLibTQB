@@ -50,9 +50,6 @@ export function useDiscoveredDevicesQuery(enabled = true) {
   });
 }
 
-/**
- * FE-SEC-02: Never persist rawApiKey in React Query cache (gcTime: 0).
- */
 export function useRegisterDeviceMutation() {
   const qc = useQueryClient();
   return useMutation({

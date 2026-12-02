@@ -62,10 +62,6 @@ function highestSeverityOf(
   return bestSeverity;
 }
 
-/**
- * Gom cụm không gian cho các node cảm biến đứng gần nhau (< clusterRadiusPx)
- * khi zoom thấp (< maxClusterScale), và tách hoàn toàn thành từng node khi phóng to vào.
- */
 export function clusterDeviceNodes<
   T extends Pick<
     DeviceResponse,
@@ -105,7 +101,6 @@ export function clusterDeviceNodes<
     )
   );
 
-  // Từ ngưỡng phóng đại >= maxClusterScale (1.55x): tách rời thành các node đơn lẻ
   if (safeScale >= maxClusterScale || normalizedInputs.length <= 1) {
     return normalizedInputs.map((item) => {
       const nx = typeof item.device.posX === 'number' ? item.device.posX : 0.5;
@@ -129,7 +124,6 @@ export function clusterDeviceNodes<
     });
   }
 
-  // Ưu tiên node có cảnh báo cao làm hạt nhân gom cụm trước (nhất quán & bảo toàn mức cảnh báo)
   const ordered = [...normalizedInputs].sort((a, b) => {
     const wa = getAlertSeverityWeight(a.severity, Boolean(a.isAlerting));
     const wb = getAlertSeverityWeight(b.severity, Boolean(b.isAlerting));
@@ -157,7 +151,6 @@ export function clusterDeviceNodes<
         candidate.screenPx.y - seed.screenPx.y
       );
 
-      // Gom các node cùng phòng hoặc kề sát nhau trong bán kính va chạm nút 44px
       if (dist < clusterRadiusPx && (sameOrUnboundRoom || dist < clusterRadiusPx * 0.75)) {
         assigned.add(candidate.device.id);
         group.push(candidate);

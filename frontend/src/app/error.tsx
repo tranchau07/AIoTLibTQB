@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import Link from 'next/link';
-import { AlertTriangle, RotateCcw, Home } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
+import { Button, ButtonLink } from '@/components/ui/primitives';
+import { useI18n } from '@/i18n';
 
 export default function GlobalErrorPage({
   error,
@@ -11,41 +12,34 @@ export default function GlobalErrorPage({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const { t } = useI18n();
+
   useEffect(() => {
-    console.error('[GlobalErrorBoundary]', error);
+    console.error(error);
   }, [error]);
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-slate-50 p-6">
-      <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 text-rose-600">
-          <AlertTriangle className="h-6 w-6" />
-        </div>
-        <h1 className="mt-4 text-lg font-semibold text-slate-900">
-          Đã xảy ra lỗi không mong muốn
+    <div className="flex min-h-screen items-center justify-center bg-page p-6 text-ink">
+      <div className="w-full max-w-md rounded-surface border border-border-base bg-surface p-6 text-center">
+        <AlertTriangle
+          size={24}
+          strokeWidth={1.5}
+          className="mx-auto text-status-danger"
+          aria-hidden="true"
+        />
+        <h1 className="mt-3 text-page-title font-semibold text-ink">
+          {t.system.errorTitle}
         </h1>
-        <p className="mt-2 text-xs leading-relaxed text-slate-500">
-          {error.message ||
-            'Ứng dụng gặp sự cố trong quá trình hiển thị dữ liệu. Bạn có thể thử tải lại trang hoặc quay về trang tổng quan.'}
-        </p>
-        <div className="mt-6 flex items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={() => reset()}
-            className="btn-primary inline-flex items-center gap-1.5"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Thử lại</span>
-          </button>
-          <Link
-            href="/dashboard"
-            className="btn-secondary inline-flex items-center gap-1.5"
-          >
-            <Home className="h-3.5 w-3.5" />
-            <span>Về tổng quan</span>
-          </Link>
+        <p className="mt-2 text-body text-ink-muted">{t.system.errorDesc}</p>
+        <div className="mt-6 flex items-center justify-center gap-2">
+          <Button variant="primary" size="md" onClick={reset}>
+            {t.common.retry}
+          </Button>
+          <ButtonLink href="/dashboard" variant="secondary" size="md">
+            {t.system.backDashboard}
+          </ButtonLink>
         </div>
       </div>
-    </main>
+    </div>
   );
 }

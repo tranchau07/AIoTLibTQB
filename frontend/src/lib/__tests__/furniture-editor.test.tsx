@@ -414,7 +414,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
 
     fireEvent.click(smartLockerBtn);
 
-    // Xuất hiện ngay trong danh sách đối tượng & inspector, xoay +45° và lưu được ngay
     fireEvent.click(screen.getByTestId('furniture-rotate-45-btn'));
     expect(screen.getByTestId('furniture-input-rotation')).toHaveValue(45);
     expect(
@@ -476,7 +475,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
     };
     expect(doFurnitureItemsOverlap(itemA, itemBClear)).toBe(false);
 
-    // IOT_NODE has blocksWalkway = false -> never collides physically with desk
     const sensorItem: FurnitureItem = {
       id: 'node-1',
       typeId: 'IOT_NODE',
@@ -494,7 +492,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
     const p201 = TQB_ROOM_PRESETS.find((p) => p.code === 'TQB_201')!;
     expect(p201.boundaryPolygon.length).toBe(8);
 
-    // Bàn hợp lệ trong lòng Phòng 201
     const validDesk: FurnitureItem = {
       id: 'd-ok',
       typeId: 'DESK',
@@ -507,7 +504,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
     };
     expect(isFurnitureInsideRoom(validDesk, p201.boundaryPolygon)).toBe(true);
 
-    // Bàn bị kéo vào vùng lõm thang máy (x=0.32, y=0.25) -> nằm ngoài đa giác 8 đỉnh
     const inCutoutCore: FurnitureItem = {
       ...validDesk,
       id: 'd-cutout',
@@ -516,7 +512,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
     };
     expect(isFurnitureInsideRoom(inCutoutCore, p201.boundaryPolygon)).toBe(false);
 
-    // Bàn cắt vắt ngang mép tường lõi thang máy (0.346, 0.25)
     const crossingWall: FurnitureItem = {
       ...validDesk,
       id: 'd-wall',
@@ -582,7 +577,7 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
 
     const xInput = screen.getByTestId('furniture-input-xm');
     fireEvent.change(xInput, { target: { value: '38.13' } });
-    // Snap 0.25m clamps/snaps 38.13 -> 38.25 -> normalized x = 38.25/76.0 = 0.5033 -> displays 38.25
+
     expect(Number((xInput as HTMLInputElement).value)).toBeCloseTo(38.25, 2);
   });
 
@@ -637,7 +632,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
       true
     );
 
-    // Kiểm tra bấm nút "Căn thẳng hàng ngang" trong UI
     const room301 = makeRoomFromPreset('TQB_301', 'ROOM_301');
     const onCommit = vi.fn();
     render(
@@ -741,39 +735,33 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
 
     render(<FullEditHarness />);
 
-    // 1. Thêm bàn
     fireEvent.click(screen.getByTestId('furniture-catalog-add-DESK'));
     const xInput = screen.getByTestId('furniture-input-xm') as HTMLInputElement;
     const initialXm = Number(xInput.value);
 
-    // 2. Di chuyển tọa độ X +1.0m
     fireEvent.change(xInput, { target: { value: String(initialXm + 1.0) } });
-    // 3. Xoay +90°
+
     fireEvent.click(screen.getByTestId('furniture-rotate-90-btn'));
     expect(screen.getByTestId('furniture-input-rotation')).toHaveValue(90);
 
-    // Undo lần 1 -> về 0° (nhưng vẫn giữ X mới)
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
     expect(screen.getByTestId('furniture-input-rotation')).toHaveValue(0);
-    // Undo lần 2 -> về X cũ
+
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
     expect(
       Number((screen.getByTestId('furniture-input-xm') as HTMLInputElement).value)
     ).toBeCloseTo(initialXm, 1);
 
-    // Redo 1 lần -> khôi phục X mới
     fireEvent.keyDown(window, { key: 'y', ctrlKey: true });
     expect(
       Number((screen.getByTestId('furniture-input-xm') as HTMLInputElement).value)
     ).toBeCloseTo(initialXm + 1.0, 1);
 
-    // Khóa đối tượng
     fireEvent.click(screen.getByTestId('furniture-lock-btn'));
     expect(screen.getByTestId('furniture-locked-hint')).toBeInTheDocument();
     expect(screen.getByTestId('furniture-delete-btn')).toBeDisabled();
     expect(screen.getByTestId('furniture-input-xm')).toBeDisabled();
 
-    // Thử kéo gizmo trên Canvas khi locked = true -> vị trí giữ nguyên
     const gizmo = document.querySelector(
       '[data-testid^="furniture-gizmo-furn_"]'
     ) as HTMLElement;
@@ -785,7 +773,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
     fireEvent.pointerUp(overlay);
     expect(gizmo.getAttribute('data-x')).toBe(beforeX);
 
-    // Nhân bản -> tạo bản sao không bị khóa -> Xóa được bản sao, giữ bản khóa
     fireEvent.click(screen.getByTestId('furniture-duplicate-btn'));
     expect(
       document.querySelectorAll('[data-testid^="furniture-list-item-"]').length
@@ -874,7 +861,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
       />
     );
 
-    // Chờ Layer 2 (rAF) vẽ hoàn tất & camera zoom vào ROOM_301 ổn định
     await waitFor(() => {
       const dyn = statsByCanvas.get('dynamic-heatmap-canvas');
       const off = statsByCanvas.get('offscreen-canvas');
@@ -901,7 +887,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
     );
     expect(rbfPixelsBefore.length).toBeGreaterThan(0);
 
-    // Bật showFurnitureLayer = true và đổi opacity -> CHỈ StaticBaseCanvas vẽ lại nội thất, DynamicHeatmapCanvas giữ nguyên 0 vẽ lại!
     rerender(
       <FloorplanCanvas
         rooms={rooms}
@@ -937,7 +922,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
     expect(dynDrawAfter).toBe(dynDrawBefore);
     expect(dynTextsAfter).toEqual(dynTextsBefore);
 
-    // Kích hoạt lại một khung vẽ Layer 2 (đổi selectedRoomId) khi lớp nội thất đang bật -> Mảng pixel nhiệt RBF vẫn khớp 100% từng byte!
     rerender(
       <FloorplanCanvas
         rooms={rooms}
@@ -1062,7 +1046,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
       auditHistory: [],
     });
 
-    // 1. USER -> không có nút chỉnh sửa nội thất, không vẽ chữ đè lên bàn, hover bàn hiện 'Bàn 1' và IOT_NODE bị lọc hoàn toàn
     setupAuthRole('USER', 'ROLE_USER');
     renderWithProviders(<FloorplanPage />);
     const wrapper = await screen.findByTestId('floorplan-canvas-wrapper');
@@ -1077,7 +1060,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
       expect(staticTexts).not.toContain('ESP32_RAW_SECRET');
     });
 
-    // Rê chuột lên vị trí bàn (0.45, 0.14) -> hiện furniture-hover-tooltip có 'Bàn 1'
     fireEvent.mouseMove(dynCanvas, {
       clientX: Math.round(0.45 * cw),
       clientY: Math.round(0.14 * ch),
@@ -1086,7 +1068,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
       'Bàn 1'
     );
 
-    // Rê chuột qua vị trí IOT_NODE (0.55, 0.14) -> tuyệt đối không lộ node cảm biến nhạy cảm
     fireEvent.mouseMove(dynCanvas, {
       clientX: Math.round(0.55 * cw),
       clientY: Math.round(0.14 * ch),
@@ -1100,7 +1081,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
 
     cleanup();
 
-    // 2. ZONE_MANAGER (không có MANAGE_ZONES) -> chỉ xem, không có nút sửa nội thất
     setupAuthRole(
       'ZONE_MANAGER',
       'ROLE_ZONE_MANAGER VIEW_ALERTS VIEW_DEVICE_STATUS READ_SENSOR_DATA'
@@ -1113,7 +1093,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
 
     cleanup();
 
-    // 3. Kiosk public -> ẩn nút sửa, ẩn auditHistory, ẩn IOT_NODE
     useAuthStore.setState({
       accessToken: null,
       refreshToken: null,
@@ -1133,7 +1112,6 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
 
     cleanup();
 
-    // 4. MAINTENANCE -> mở được trình chỉnh sửa, thấy IOT_NODE, lưu thành công & xử lý 409 Conflict
     setupAuthRole(
       'MAINTENANCE',
       'ROLE_MAINTENANCE VIEW_ALERTS VIEW_DEVICE_STATUS READ_SENSOR_DETAIL'
@@ -1177,12 +1155,10 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
       screen.getByTestId('furniture-catalog-add-COUNTER')
     ).toBeInTheDocument();
 
-    // Bấm lưu lần 1 -> dính 409 Conflict -> hiện banner & nút tải lại
     fireEvent.click(screen.getByTestId('furniture-save-btn'));
     await screen.findByTestId('furniture-conflict-banner');
     expect(updateSpy).toHaveBeenCalledTimes(1);
 
-    // Bấm Tải lại bản mới nhất -> banner xung đột biến mất -> Lưu lại thành công
     fireEvent.click(screen.getByTestId('furniture-reload-btn'));
     await waitFor(() => {
       expect(
@@ -1514,12 +1490,10 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
     const overlay = screen.getByTestId('furniture-edit-overlay');
     expect(wrapper).toHaveAttribute('data-scale', '1');
 
-    // Lăn chuột lên overlay -> phóng to vượt 1.0x
     fireEvent.wheel(overlay, { deltaY: -120, clientX: 480, clientY: 360 });
     const afterZoomScale = Number(wrapper.getAttribute('data-scale'));
     expect(afterZoomScale).toBeGreaterThan(1.1);
 
-    // Kéo vùng trống trên overlay -> pan thay đổi tx/ty
     const beforeTx = Number(wrapper.getAttribute('data-tx'));
     fireEvent.pointerDown(overlay, { clientX: 400, clientY: 300, pointerId: 1 });
     fireEvent.pointerMove(overlay, { clientX: 340, clientY: 260, pointerId: 1 });

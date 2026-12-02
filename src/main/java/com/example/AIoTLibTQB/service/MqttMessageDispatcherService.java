@@ -205,7 +205,6 @@ public class MqttMessageDispatcherService {
                 return;
             }
 
-            // Hook Ingestion: Phục hồi ONLINE nhanh không truy vấn DB nếu thiết bị thuộc tập OFFLINE in-memory
             boolean restoredOnline = false;
             if (deviceWatchdogService != null) {
                 restoredOnline = deviceWatchdogService.handleIncomingTelemetry(hardwareId);
@@ -214,7 +213,7 @@ public class MqttMessageDispatcherService {
             if (restoredOnline) {
                 lastSeenThrottleCache.put(hardwareId, Instant.now());
             } else {
-                // Cập nhật nguyên tử lastSeenAt có throttling (30s) để giảm Write Amplification
+
                 Instant lastSeenUpdate = lastSeenThrottleCache.getIfPresent(hardwareId);
                 if (lastSeenUpdate == null) {
                     Update update = new Update().set("lastSeenAt", Instant.now());
@@ -230,12 +229,9 @@ public class MqttMessageDispatcherService {
                 }
             }
 
-
-            // Lọc và làm sạch dữ liệu cảm biến
             TelemetrySanitizerService.SanitizedMetrics sanitized =
                     telemetrySanitizerService.sanitize(device.getId(), telemetryPayload.getData());
 
-            // Chuẩn hóa thời gian đo (hỗ trợ cả millis/seconds, bảo toàn lịch sử buffered, kẹp lệch tương lai/pre-2020)
             Instant now = Instant.now();
             Instant timestamp = parseAndNormalizeTimestamp(telemetryPayload.getTimestamp(), now, hardwareId);
             boolean isStalePacket = Duration.between(timestamp, now).compareTo(STALE_ALERT_EVALUATION_THRESHOLD) > 0;
@@ -244,8 +240,6 @@ public class MqttMessageDispatcherService {
             boolean hasOutOfBoundsSensor = sanitized != null && sanitized.isHasOutOfBoundsSensor();
             boolean allValidReadings = sanitized != null && sanitized.isAllValidReadings();
 
-            // Đánh giá sức khỏe phần cứng cảm biến trước khi bỏ qua bản tin rỗng,
-            // đảm bảo cảm biến hỏng hoàn toàn (> 30s) vẫn kích hoạt SENSOR_MALFUNCTION.
             if (alertService != null && !isStalePacket && (!emptyCleanMetrics || hasOutOfBoundsSensor)) {
                 alertService.evaluateSensorHealth(
                         device.getId(),
@@ -258,14 +252,11 @@ public class MqttMessageDispatcherService {
                 );
             }
 
-            // R3: Bỏ qua bản tin telemetry không chứa bất kỳ số liệu cảm biến hợp lệ nào (empty record)
             if (emptyCleanMetrics) {
                 log.debug("Discarded empty telemetry record with no valid metrics: hardwareId={}", hardwareId);
                 return;
             }
 
-            // Đánh giá cảnh báo FSM theo thời gian thực (in-memory, không query DB) với dữ liệu đã lọc sạch
-            // Bỏ qua các bản tin cũ gửi bù sau khi mất mạng (trễ > 60 giây) để tránh báo động giả
             if (alertService != null && !isStalePacket) {
                 TelemetryPayload.TelemetryData cleanData = toTelemetryData(sanitized);
                 alertService.evaluateTelemetry(device.getId(), device.getHardwareId(), device.getRoomId(), device.getZoneId(), cleanData);
@@ -290,7 +281,6 @@ public class MqttMessageDispatcherService {
                     .wifiRssi(telemetryPayload.getWifiRssi())
                     .build();
 
-            // Bảo vệ tải ghi đồng thời vào MongoDB bằng Semaphore
             boolean acquired = false;
             try {
                 acquired = mongoWriteSemaphore.tryAcquire(MONGO_ACQUIRE_TIMEOUT_MS, TimeUnit.MILLISECONDS);

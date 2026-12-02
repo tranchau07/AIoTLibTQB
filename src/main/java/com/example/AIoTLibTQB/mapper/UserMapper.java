@@ -17,6 +17,7 @@ public interface UserMapper {
     @Mapping(target = "credentialsUpdatedAt", ignore = true)
     User toUser(UserCreationRequest request);
 
+    @Mapping(source = "active", target = "isActive")
     UserResponse toUserResponse(User user);
 
     List<UserResponse> toUserResponses(List<User> users);

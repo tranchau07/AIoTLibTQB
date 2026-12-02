@@ -595,7 +595,6 @@ describe('Giai đoạn 5: Semantic Zoom 3 Cấp, Chống Đè Nhãn Ưu Tiên C�
       viewport.height - 8
     );
 
-    // Kiểm chứng DOM attribute data-placement & data-align khi focus node sát mép Bắc-Tây
     installCanvas2DMock();
     const room = makeRoom('TQB_302');
     const edgeDevice = makeDevice('edge-nw', room.id, 0.02, 0.02);
@@ -697,7 +696,6 @@ describe('Giai đoạn 5: Semantic Zoom 3 Cấp, Chống Đè Nhãn Ưu Tiên C�
     const dynCanvas = screen.getByTestId('dynamic-heatmap-canvas');
     const getContextCallsBefore = getContextSpy.mock.calls.length;
 
-    // Tâm (0.2, 0.5) trên canvas mặc định 960x722 => (192, 361)
     fireEvent.mouseMove(dynCanvas, { clientX: 192, clientY: 361 });
     const furnTooltip = screen.getByTestId('furniture-hover-tooltip');
     expect(furnTooltip).toHaveTextContent('Bàn dài số 1');

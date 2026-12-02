@@ -53,14 +53,13 @@ class TelemetryOverviewTest {
         assertThat(summary.getBestRoom()).isNull();
         assertThat(summary.getAttentionRoom()).isNull();
 
-        // Verify strictly zero DB interactions (no N+1 queries)
         verifyNoInteractions(telemetryService);
     }
 
     @Test
     @DisplayName("GET /overview/summary computes bestRoom and attentionRoom accurately from in-memory cache without N+1 queries")
     void getOverviewSummary_multipleRooms_computesBestAndAttentionRoom() {
-        // Room 1: High comfort (score 92.5, Platinum)
+
         TelemetryResponse room1 = TelemetryResponse.builder()
                 .id("t-r1")
                 .timestamp(Instant.parse("2026-10-22T14:00:00Z"))
@@ -70,7 +69,6 @@ class TelemetryOverviewTest {
                 .comfortScore(ComfortScoreRecord.builder().overall(92.5).grade("Platinum").build())
                 .build();
 
-        // Room 2: Moderate comfort (score 78.0, Gold)
         TelemetryResponse room2 = TelemetryResponse.builder()
                 .id("t-r2")
                 .timestamp(Instant.parse("2026-10-22T14:00:00Z"))
@@ -80,7 +78,6 @@ class TelemetryOverviewTest {
                 .comfortScore(ComfortScoreRecord.builder().overall(78.0).grade("Gold").build())
                 .build();
 
-        // Room 3: Poor comfort (score 52.0, Bronze, noisy)
         TelemetryResponse room3 = TelemetryResponse.builder()
                 .id("t-r3")
                 .timestamp(Instant.parse("2026-10-22T14:00:00Z"))
@@ -101,19 +98,16 @@ class TelemetryOverviewTest {
         assertThat(summary).isNotNull();
 
         assertThat(summary.getTotalRooms()).isEqualTo(3);
-        assertThat(summary.getOptimalRoomsCount()).isEqualTo(2); // room1 (92.5) and room2 (78.0) >= 75.0
+        assertThat(summary.getOptimalRoomsCount()).isEqualTo(2);
 
-        // Average: (92.5 + 78.0 + 52.0) / 3 = 222.5 / 3 = 74.17
         assertThat(summary.getAverageComfortScore()).isEqualTo(74.17);
-        assertThat(summary.getOverallGrade()).isEqualTo("Silver"); // 74.17 is between 60.0 and 75.0
+        assertThat(summary.getOverallGrade()).isEqualTo("Silver");
 
-        // Best room is room-101
         assertThat(summary.getBestRoom()).isNotNull();
         assertThat(summary.getBestRoom().getRoomId()).isEqualTo("room-101");
         assertThat(summary.getBestRoom().getComfortScore()).isEqualTo(92.5);
         assertThat(summary.getBestRoom().getGrade()).isEqualTo("Platinum");
 
-        // Attention room (worst room) is room-103
         assertThat(summary.getAttentionRoom()).isNotNull();
         assertThat(summary.getAttentionRoom().getRoomId()).isEqualTo("room-103");
         assertThat(summary.getAttentionRoom().getComfortScore()).isEqualTo(52.0);
@@ -122,7 +116,6 @@ class TelemetryOverviewTest {
         assertThat(summary.getWorstRoom()).isNotNull();
         assertThat(summary.getWorstRoom().getRoomId()).isEqualTo("room-103");
 
-        // Pure in-memory calculation: zero DB / repository calls
         verifyNoInteractions(telemetryService);
     }
 }

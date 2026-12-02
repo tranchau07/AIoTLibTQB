@@ -1,32 +1,50 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { LogOut } from 'lucide-react';
 import {
-  User,
-  Shield,
-  Key,
-  Mail,
-  Phone,
-  LogOut,
-  MapPin,
-  CheckCircle2,
-  AlertCircle,
-  Hash,
-  Lock,
-} from 'lucide-react';
-import { useMyInfoQuery, useLogoutMutation } from '@/features/auth/queries';
+  Button,
+  ErrorBanner,
+  FormField,
+  Input,
+  PageHeader,
+  Skeleton,
+  StatusIndicator,
+  useToast,
+} from '@/components/ui/primitives';
+import { useLogoutMutation, useMyInfoQuery } from '@/features/auth/queries';
 import { useAuthStore } from '@/features/auth/store';
 import {
   useChangePasswordMutation,
   useUpdateUserMutation,
 } from '@/features/iam/queries';
+import { useI18n } from '@/i18n';
 import { ApiError } from '@/lib/http/error-mapper';
-import { ERROR_MESSAGES_VI } from '@/messages/vi';
-import { ErrorBanner, Skeleton, useToast } from '@/components/ui/primitives';
+
+const MONITORING_PERMS = new Set([
+  'READ_SENSOR_DATA',
+  'READ_SENSOR_DETAIL',
+  'VIEW_ZONE_SUMMARY',
+  'VIEW_ANALYTICS',
+]);
+const ALERTS_PERMS = new Set([
+  'VIEW_ALERTS',
+  'ACKNOWLEDGE_ALERT',
+  'MANAGE_ALERT_CONFIG',
+]);
+const OPERATIONS_PERMS = new Set([
+  'MANAGE_ZONES',
+  'MANAGE_DEVICES',
+  'VIEW_DEVICE_STATUS',
+  'WRITE_SENSOR_DATA',
+  'GENERATE_REPORT',
+]);
+const ADMIN_PERMS = new Set(['MANAGE_USERS', 'MANAGE_ROLES']);
 
 export default function ProfilePage() {
   const router = useRouter();
+  const { t } = useI18n();
   const { pushToast } = useToast();
 
   const accessToken = useAuthStore((s) => s.accessToken);
@@ -42,12 +60,10 @@ export default function ProfilePage() {
 
   const profile = myInfoQuery.data ?? storeUser;
 
-  // Contact update state
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [contactError, setContactError] = useState<string | null>(null);
 
-  // Dedicated Password Change state
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -59,6 +75,42 @@ export default function ProfilePage() {
       setEmail(profile.email ?? '');
     }
   }, [profile]);
+
+  const uniquePermissions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (profile?.roles ?? []).flatMap((r) =>
+            (r.permissions ?? []).map((p) => p.name)
+          )
+        )
+      ),
+    [profile]
+  );
+
+  const groupedPermissions = useMemo(() => {
+    const groups: {
+      key: 'monitoring' | 'alerts' | 'operations' | 'admin' | 'other';
+      label: string;
+      items: string[];
+    }[] = [
+      { key: 'monitoring', label: t.profile.permissionGroups.monitoring, items: [] },
+      { key: 'alerts', label: t.profile.permissionGroups.alerts, items: [] },
+      { key: 'operations', label: t.profile.permissionGroups.operations, items: [] },
+      { key: 'admin', label: t.profile.permissionGroups.admin, items: [] },
+      { key: 'other', label: t.profile.permissionGroups.other, items: [] },
+    ];
+
+    for (const perm of uniquePermissions) {
+      if (MONITORING_PERMS.has(perm)) groups[0].items.push(perm);
+      else if (ALERTS_PERMS.has(perm)) groups[1].items.push(perm);
+      else if (OPERATIONS_PERMS.has(perm)) groups[2].items.push(perm);
+      else if (ADMIN_PERMS.has(perm)) groups[3].items.push(perm);
+      else groups[4].items.push(perm);
+    }
+
+    return groups.filter((g) => g.items.length > 0);
+  }, [uniquePermissions, t]);
 
   const handleUpdateContact = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -78,15 +130,13 @@ export default function ProfilePage() {
           setUser(updated);
           void myInfoQuery.refetch();
           pushToast({
-            title: 'Đã cập nhật thông tin',
-            message: 'Thông tin liên hệ của bạn đã được lưu thành công.',
+            title: t.profile.contactSavedToast,
+            message: '',
             variant: 'success',
           });
         },
         onError: (err) => {
-          const msg =
-            err instanceof ApiError ? err.message : ERROR_MESSAGES_VI[9999];
-          setContactError(msg);
+          setContactError(err instanceof ApiError ? err.message : t.errors[9999]);
         },
       }
     );
@@ -97,40 +147,35 @@ export default function ProfilePage() {
     setPasswordError(null);
 
     if (!oldPassword) {
-      setPasswordError('Vui lòng nhập mật khẩu hiện tại.');
+      setPasswordError(t.profile.currentPasswordRequired);
       return;
     }
     if (!newPassword) {
-      setPasswordError(ERROR_MESSAGES_VI[1010]);
+      setPasswordError(t.errors[1010]);
       return;
     }
     if (newPassword.length < 8) {
-      setPasswordError(ERROR_MESSAGES_VI[1003]);
+      setPasswordError(t.errors[1003]);
       return;
     }
     if (newPassword !== confirmPassword) {
-      setPasswordError('Xác nhận mật khẩu mới không khớp.');
+      setPasswordError(t.profile.confirmPasswordMismatch);
       return;
     }
     if (oldPassword === newPassword) {
-      setPasswordError(ERROR_MESSAGES_VI[1012]);
+      setPasswordError(t.errors[1012]);
       return;
     }
 
     changePasswordMutation.mutate(
-      {
-        oldPassword,
-        newPassword,
-      },
+      { oldPassword, newPassword },
       {
         onSuccess: () => {
           pushToast({
-            title: 'Đổi mật khẩu thành công',
-            message: 'Vui lòng đăng nhập lại bằng mật khẩu mới của bạn.',
+            title: t.profile.passwordChangedToast,
+            message: '',
             variant: 'success',
           });
-
-          // Invalidate tokens and redirect to login
           logoutMutation.mutate(
             {
               token: accessToken ?? undefined,
@@ -145,15 +190,15 @@ export default function ProfilePage() {
           );
         },
         onError: (err) => {
-          const msg =
-            err instanceof ApiError ? err.message : ERROR_MESSAGES_VI[9999];
-          setPasswordError(msg);
+          setPasswordError(
+            err instanceof ApiError ? err.message : t.errors[9999]
+          );
         },
       }
     );
   };
 
-  const handleSafeLogout = () => {
+  const handleSignOut = () => {
     logoutMutation.mutate(
       {
         token: accessToken ?? undefined,
@@ -170,7 +215,7 @@ export default function ProfilePage() {
 
   if (myInfoQuery.isLoading && !profile) {
     return (
-      <div className="page max-w-4xl space-y-4">
+      <div className="mx-auto w-full max-w-[720px] space-y-4">
         <Skeleton className="h-10 w-64" />
         <Skeleton className="h-64 w-full" />
       </div>
@@ -181,9 +226,9 @@ export default function ProfilePage() {
     const errMsg =
       myInfoQuery.error instanceof ApiError
         ? myInfoQuery.error.message
-        : ERROR_MESSAGES_VI[9999];
+        : t.errors[9999];
     return (
-      <div className="page max-w-4xl">
+      <div className="mx-auto w-full max-w-[720px] space-y-4">
         <ErrorBanner
           message={errMsg}
           onRetry={() => void myInfoQuery.refetch()}
@@ -194,319 +239,243 @@ export default function ProfilePage() {
 
   if (!profile) return null;
 
-  const uniquePermissions = Array.from(
-    new Set(
-      (profile.roles ?? []).flatMap((r) =>
-        (r.permissions ?? []).map((p) => p.name)
-      )
-    )
+  const isPasswordEditing = Boolean(
+    oldPassword || newPassword || confirmPassword
   );
 
   return (
-    <div className="page max-w-4xl space-y-6">
-      {/* Page Header */}
-      <div className="page-header flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-            <span>M15</span>
-            <span>·</span>
-            <span>Quản trị tài khoản &amp; Phiên làm việc</span>
-          </div>
-          <h1 className="page-title mt-1 flex items-center gap-2">
-            <User className="h-5 w-5 text-brand-600" />
-            <span>Hồ sơ cá nhân</span>
-            <span className="text-base font-normal text-slate-400">
-              ({profile.username})
+    <div className="mx-auto w-full max-w-[720px] space-y-4">
+
+      <PageHeader
+        title={t.profile.title}
+        subtitle={profile.username}
+        actions={
+          <Button
+            variant="danger"
+            size="md"
+            onClick={handleSignOut}
+            disabled={logoutMutation.isPending}
+          >
+            <LogOut size={16} strokeWidth={1.5} aria-hidden="true" />
+            <span>
+              {logoutMutation.isPending
+                ? t.profile.signingOut
+                : t.profile.signOut}
             </span>
-          </h1>
-        </div>
+          </Button>
+        }
+      />
 
-        <button
-          type="button"
-          onClick={handleSafeLogout}
-          disabled={logoutMutation.isPending}
-          className="btn-secondary text-red-600 hover:border-red-200 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-950/40"
-        >
-          <LogOut className="h-4 w-4" />
-          <span>
-            {logoutMutation.isPending ? 'Đang thu hồi phiên...' : 'Đăng xuất an toàn'}
-          </span>
-        </button>
-      </div>
+      <section className="rounded-surface border border-border-base bg-surface p-6 space-y-4">
+        <h2 className="section-title">{t.profile.infoSection}</h2>
 
-      <div className="grid gap-6 md:grid-cols-2">
-        {/* Info Column */}
-        <section className="card p-5 md:p-6">
-          <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
-            <Shield className="h-4 w-4 text-brand-600" />
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Thông tin định danh &amp; Phân quyền
-            </h2>
+        <dl className="divide-y divide-border-base text-body">
+          <div className="flex items-center justify-between gap-4 py-3">
+            <dt className="text-ink-muted">{t.profile.username}</dt>
+            <dd className="font-medium text-ink">{profile.username}</dd>
           </div>
 
-          <dl className="mt-4 space-y-3.5 text-xs">
-            <div className="flex items-center justify-between border-b border-border-subtle pb-2.5">
-              <dt className="flex items-center gap-1.5 text-slate-500">
-                <Hash className="h-3.5 w-3.5 text-slate-400" />
-                Mã định danh (ID)
-              </dt>
-              <dd className="font-mono text-2xs text-slate-600 dark:text-slate-400">
-                {profile.id}
-              </dd>
-            </div>
+          <div className="flex items-center justify-between gap-4 py-3">
+            <dt className="text-ink-muted">{t.profile.userId}</dt>
+            <dd className="font-mono text-caption text-ink-muted">
+              {profile.id}
+            </dd>
+          </div>
 
-            <div className="flex items-center justify-between border-b border-border-subtle pb-2.5">
-              <dt className="text-slate-500">Tên đăng nhập</dt>
-              <dd className="font-medium text-slate-900 dark:text-slate-100">
-                {profile.username}
-              </dd>
-            </div>
+          <div className="flex items-center justify-between gap-4 py-3">
+            <dt className="text-ink-muted">{t.profile.accountStatus}</dt>
+            <dd>
+              <StatusIndicator
+                tone={profile.active ? 'ok' : 'danger'}
+                label={
+                  profile.active
+                    ? t.status.account.active
+                    : t.status.account.locked
+                }
+              />
+            </dd>
+          </div>
 
-            <div className="flex items-center justify-between border-b border-border-subtle pb-2.5">
-              <dt className="text-slate-500">Trạng thái tài khoản</dt>
-              <dd>
-                <span
-                  className={
-                    profile.active ? 'badge-success' : 'badge-danger'
-                  }
-                >
+          <div className="flex flex-wrap items-center justify-between gap-4 py-3">
+            <dt className="text-ink-muted">{t.profile.roles}</dt>
+            <dd className="flex flex-wrap justify-end gap-1.5">
+              {profile.roles && profile.roles.length > 0 ? (
+                profile.roles.map((r) => (
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      profile.active ? 'bg-emerald-500' : 'bg-red-500'
-                    }`}
-                  />
-                  {profile.active ? 'Đang hoạt động' : 'Đã vô hiệu hóa'}
-                </span>
-              </dd>
-            </div>
-
-            <div className="border-b border-border-subtle pb-2.5">
-              <dt className="text-slate-500">Vai trò (Roles)</dt>
-              <dd className="mt-1.5 flex flex-wrap gap-1.5">
-                {profile.roles && profile.roles.length > 0 ? (
-                  profile.roles.map((r) => (
-                    <span key={r.name} className="badge-info font-mono text-2xs">
-                      {r.name}
-                    </span>
-                  ))
-                ) : (
-                  <span className="text-2xs text-slate-400">Chưa gán vai trò</span>
-                )}
-              </dd>
-            </div>
-
-            <div className="border-b border-border-subtle pb-2.5">
-              <dt className="flex items-center gap-1.5 text-slate-500">
-                <MapPin className="h-3.5 w-3.5 text-slate-400" />
-                Phân vùng phụ trách (assignedZones)
-              </dt>
-              <dd className="mt-1.5 flex flex-wrap gap-1.5">
-                {profile.assignedZones && profile.assignedZones.length > 0 ? (
-                  profile.assignedZones.map((zone) => (
-                    <span key={zone} className="badge-neutral font-mono text-2xs">
-                      {zone}
-                    </span>
-                  ))
-                ) : (
-                  <span className="text-2xs text-slate-400">
-                    Toàn thư viện / Không giới hạn phân vùng riêng
+                    key={r.name}
+                    className="rounded-badge border border-border-base bg-page px-2 py-0.5 font-mono text-caption text-ink"
+                  >
+                    {r.name}
                   </span>
-                )}
-              </dd>
-            </div>
+                ))
+              ) : (
+                <span className="text-caption text-ink-muted">
+                  {t.profile.noRoles}
+                </span>
+              )}
+            </dd>
+          </div>
 
-            <div>
-              <dt className="text-slate-500">Quyền hạn chi tiết (Permissions)</dt>
-              <dd className="mt-1.5 flex flex-wrap gap-1">
-                {uniquePermissions.length > 0 ? (
-                  uniquePermissions.map((perm) => (
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-3">
+            <dt className="text-ink-muted">{t.profile.zones}</dt>
+            <dd className="flex flex-wrap justify-end gap-1.5">
+              {profile.assignedZones && profile.assignedZones.length > 0 ? (
+                profile.assignedZones.map((zone) => (
+                  <span
+                    key={zone}
+                    className="rounded-badge border border-border-base bg-page px-2 py-0.5 font-mono text-caption text-ink"
+                  >
+                    {zone}
+                  </span>
+                ))
+              ) : (
+                <span className="text-caption text-ink-muted">
+                  {t.profile.allZones}
+                </span>
+              )}
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <section className="rounded-surface border border-border-base bg-surface p-6 space-y-4">
+        <h2 className="section-title">{t.profile.permissionsSection}</h2>
+
+        {groupedPermissions.length === 0 ? (
+          <p className="text-body text-ink-muted">
+            {t.profile.defaultPermissions}
+          </p>
+        ) : (
+          <div className="space-y-4">
+            {groupedPermissions.map((group) => (
+              <div key={group.key} className="space-y-2">
+                <h3 className="text-caption font-medium text-ink-muted">
+                  {group.label}
+                </h3>
+                <div className="flex flex-wrap gap-1.5">
+                  {group.items.map((perm) => (
                     <span
                       key={perm}
-                      className="badge-neutral font-mono text-2xs"
+                      className="rounded-badge border border-border-base bg-page px-2 py-0.5 font-mono text-caption text-ink"
                     >
                       {perm}
                     </span>
-                  ))
-                ) : (
-                  <span className="text-2xs text-slate-400">
-                    Mặc định theo vai trò
-                  </span>
-                )}
-              </dd>
-            </div>
-          </dl>
-        </section>
-
-        {/* Action Column: Two clean cards */}
-        <div className="space-y-6">
-          {/* Card A: Contact Info */}
-          <section className="card p-5 md:p-6">
-            <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
-              <Mail className="h-4 w-4 text-brand-600" />
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Thông tin liên hệ
-              </h2>
-            </div>
-
-            {contactError && (
-              <div
-                role="alert"
-                className="mt-3 flex items-center gap-2 rounded-md border border-red-200 bg-red-50 p-2.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
-                <span>{contactError}</span>
+                  ))}
+                </div>
               </div>
-            )}
+            ))}
+          </div>
+        )}
+      </section>
 
-            <form onSubmit={handleUpdateContact} className="mt-4 space-y-3.5">
-              <div>
-                <label
-                  htmlFor="profile-email"
-                  className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300"
-                >
-                  <Mail className="h-3.5 w-3.5 text-slate-400" />
-                  Địa chỉ Email
-                </label>
-                <input
-                  id="profile-email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="user@library.edu.vn"
-                  className="input mt-1 text-xs"
-                />
-              </div>
+      <section className="rounded-surface border border-border-base bg-surface p-6 space-y-4">
+        <h2 className="section-title">{t.profile.contactSection}</h2>
 
-              <div>
-                <label
-                  htmlFor="profile-phone"
-                  className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300"
-                >
-                  <Phone className="h-3.5 w-3.5 text-slate-400" />
-                  Số điện thoại
-                </label>
-                <input
-                  id="profile-phone"
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="0912345678"
-                  className="input mt-1 text-xs"
-                />
-              </div>
+        {contactError && <ErrorBanner message={contactError} />}
 
-              <div className="pt-1">
-                <button
-                  type="submit"
-                  disabled={updateUserMutation.isPending}
-                  className="btn-primary w-full justify-center"
-                >
-                  <CheckCircle2 className="h-4 w-4" />
-                  <span>
-                    {updateUserMutation.isPending
-                      ? 'Đang lưu thay đổi...'
-                      : 'Lưu thông tin liên hệ'}
-                  </span>
-                </button>
-              </div>
-            </form>
-          </section>
+        <form onSubmit={handleUpdateContact} className="space-y-4">
+          <FormField label={t.profile.email} htmlFor="profile-email">
+            <Input
+              id="profile-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="user@library.edu.vn"
+            />
+          </FormField>
 
-          {/* Card B: Dedicated Password Change */}
-          <section className="card p-5 md:p-6">
-            <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
-              <Key className="h-4 w-4 text-brand-600" />
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Đổi mật khẩu an toàn
-              </h2>
-            </div>
+          <FormField label={t.profile.phone} htmlFor="profile-phone">
+            <Input
+              id="profile-phone"
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="0912345678"
+            />
+          </FormField>
 
-            {passwordError && (
-              <div
-                role="alert"
-                className="mt-3 flex items-center gap-2 rounded-md border border-red-200 bg-red-50 p-2.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
-                <span>{passwordError}</span>
-              </div>
-            )}
+          <div className="flex justify-end">
+            <Button
+              type="submit"
+              variant={isPasswordEditing ? 'secondary' : 'primary'}
+              size="md"
+              disabled={updateUserMutation.isPending}
+            >
+              {updateUserMutation.isPending
+                ? t.common.saving
+                : t.profile.saveContact}
+            </Button>
+          </div>
+        </form>
+      </section>
 
-            <form onSubmit={handleChangePassword} className="mt-4 space-y-3.5">
-              <div>
-                <label
-                  htmlFor="profile-old-password"
-                  className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300"
-                >
-                  <Lock className="h-3.5 w-3.5 text-slate-400" />
-                  Mật khẩu hiện tại *
-                </label>
-                <input
-                  id="profile-old-password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={oldPassword}
-                  onChange={(e) => setOldPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="input mt-1 text-xs"
-                />
-              </div>
+      <section className="rounded-surface border border-border-base bg-surface p-6 space-y-4">
+        <h2 className="section-title">{t.profile.passwordSection}</h2>
 
-              <div>
-                <label
-                  htmlFor="profile-new-password"
-                  className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300"
-                >
-                  <Key className="h-3.5 w-3.5 text-slate-400" />
-                  Mật khẩu mới (tối thiểu 8 ký tự) *
-                </label>
-                <input
-                  id="profile-new-password"
-                  type="password"
-                  autoComplete="new-password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="input mt-1 text-xs"
-                />
-              </div>
+        {passwordError && <ErrorBanner message={passwordError} />}
 
-              <div>
-                <label
-                  htmlFor="profile-confirm-password"
-                  className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5 text-slate-400" />
-                  Xác nhận mật khẩu mới *
-                </label>
-                <input
-                  id="profile-confirm-password"
-                  type="password"
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="input mt-1 text-xs"
-                />
-              </div>
+        <form onSubmit={handleChangePassword} className="space-y-4">
+          <FormField
+            label={t.profile.currentPassword}
+            htmlFor="profile-old-password"
+            required
+          >
+            <Input
+              id="profile-old-password"
+              type="password"
+              autoComplete="current-password"
+              value={oldPassword}
+              onChange={(e) => setOldPassword(e.target.value)}
+              placeholder="••••••••"
+            />
+          </FormField>
 
-              <div className="pt-1">
-                <button
-                  type="submit"
-                  disabled={changePasswordMutation.isPending || logoutMutation.isPending}
-                  className="btn-primary w-full justify-center"
-                >
-                  <Lock className="h-4 w-4" />
-                  <span>
-                    {changePasswordMutation.isPending || logoutMutation.isPending
-                      ? 'Đang đổi mật khẩu...'
-                      : 'Đổi mật khẩu & Đăng nhập lại'}
-                  </span>
-                </button>
-              </div>
-            </form>
-          </section>
-        </div>
-      </div>
+          <FormField
+            label={t.profile.newPassword}
+            htmlFor="profile-new-password"
+            required
+          >
+            <Input
+              id="profile-new-password"
+              type="password"
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="••••••••"
+            />
+          </FormField>
+
+          <FormField
+            label={t.profile.confirmPassword}
+            htmlFor="profile-confirm-password"
+            required
+          >
+            <Input
+              id="profile-confirm-password"
+              type="password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="••••••••"
+            />
+          </FormField>
+
+          <div className="flex justify-end">
+            <Button
+              type="submit"
+              variant={isPasswordEditing ? 'primary' : 'secondary'}
+              size="md"
+              disabled={
+                changePasswordMutation.isPending || logoutMutation.isPending
+              }
+            >
+              {changePasswordMutation.isPending || logoutMutation.isPending
+                ? t.profile.changingPassword
+                : t.profile.changePassword}
+            </Button>
+          </div>
+        </form>
+      </section>
     </div>
   );
 }

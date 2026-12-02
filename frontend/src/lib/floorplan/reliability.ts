@@ -50,12 +50,6 @@ export interface RoomReliabilitySummary {
   readonly isReferencePreset: boolean;
 }
 
-/**
- * Phân loại độ tin cậy cho từng điểm lưới không gian theo mức độ phủ cảm biến (`fieldPresence`):
- * - `>= 0.55`: Đo trực tiếp (`MEASURED`)
- * - `0.25 .. < 0.55`: Ước lượng từ cảm biến lân cận (`INTERPOLATED`)
- * - `< 0.25`: Vùng mù chưa có cảm biến (`BLINDSPOT`)
- */
 export function classifyPixelReliability(
   fieldPresence: number,
   isStale: boolean,
@@ -67,10 +61,6 @@ export function classifyPixelReliability(
   return 'MEASURED';
 }
 
-/**
- * Đánh giá độ tin cậy dữ liệu cấp phòng bằng ngôn ngữ nghiệp vụ cho Quản lý thư viện
- * (không sử dụng thuật ngữ kỹ thuật như Gaussian RBF / IDW / isSynthetic).
- */
 export function evaluateRoomReliability({
   room,
   telemetry,
@@ -87,7 +77,6 @@ export function evaluateRoomReliability({
   const isReferencePreset =
     room.id.startsWith('PRESET_') || Boolean(telemetry?.isSynthetic);
 
-  // 1. Phòng mẫu kiến trúc (Preset) chưa lắp cảm biến vật lý
   if (isReferencePreset && totalDeviceCount === 0) {
     const ratio =
       typeof blindspotRatio === 'number'
@@ -110,7 +99,6 @@ export function evaluateRoomReliability({
     };
   }
 
-  // 2. Phòng có gắn thiết bị nhưng toàn bộ đều OFFLINE
   if (totalDeviceCount > 0 && onlineDeviceCount === 0) {
     return {
       state: 'BLINDSPOT',
@@ -134,7 +122,6 @@ export function evaluateRoomReliability({
     };
   }
 
-  // 3. Không có cả bản tin telemetry lẫn trạm online
   if (!telemetry && onlineDeviceCount === 0) {
     return {
       state: 'BLINDSPOT',
@@ -169,7 +156,6 @@ export function evaluateRoomReliability({
         ? 0
         : 0.45;
 
-  // 4. Dữ liệu cũ vượt quá ngưỡng thời gian cấu hình
   const stale = Boolean(
     telemetry?.timestamp &&
       isTelemetryStale(telemetry.timestamp, nowMs, false, staleMs)
@@ -196,7 +182,6 @@ export function evaluateRoomReliability({
     };
   }
 
-  // 5. Vùng mù lớn (>= 65% không gian phòng không có độ phủ trực tiếp)
   if (ratio >= 0.65) {
     return {
       state: 'BLINDSPOT',
@@ -215,7 +200,6 @@ export function evaluateRoomReliability({
     };
   }
 
-  // 6. Đo trực tiếp (>= 1 trạm ONLINE, bản tin mới, vùng phủ tốt)
   if (onlineDeviceCount > 0 && ratio < 0.35) {
     return {
       state: 'MEASURED',
@@ -234,7 +218,6 @@ export function evaluateRoomReliability({
     };
   }
 
-  // 7. Ước lượng từ cảm biến lân cận hoặc chỉ có số liệu tổng hợp phòng
   return {
     state: 'INTERPOLATED',
     subKind: 'INTERPOLATED',

@@ -415,7 +415,6 @@ export function buildEventPlaybackFrames(
       }
     }
 
-    // Break same-frame ties by severity (CRITICAL > WARNING), then higher deviation
     newlyExceedingInFrame.sort((a, b) => {
       const aSev = a.evaluation.level === 'CRITICAL' ? 2 : 1;
       const bSev = b.evaluation.level === 'CRITICAL' ? 2 : 1;
@@ -517,12 +516,10 @@ export function computeTypicalDayFloorSnapshot(
   const hour = clampTypicalHour(selectedHour);
   const hourLabel = formatHourLabel(hour);
 
-  // Morning occupancy bump (09-11h) & afternoon rush (14-16:30h)
   const morningRush = Math.exp(-Math.pow(hour - 10.0, 2) / (2 * 1.45 * 1.45));
   const afternoonRush = Math.exp(-Math.pow(hour - 15.0, 2) / (2 * 1.65 * 1.65));
   const crowdFactor = Math.max(0.12, Math.min(1.0, 0.2 + 0.65 * morningRush + 0.78 * afternoonRush));
 
-  // Afternoon solar gain on West-facing curtain walls (peaking 14:30-16:30)
   const afternoonSolarCurve = Math.exp(-Math.pow(hour - 15.2, 2) / (2 * 2.1 * 2.1));
   const middayWarmth = Math.max(0, Math.sin(((hour - 7) / 14) * Math.PI)) * 0.9;
 
@@ -557,7 +554,6 @@ export function computeTypicalDayFloorSnapshot(
     const baseLux = baseTel.environment?.lux ?? 400;
     const basePm = baseTel.airQuality?.pm2_5 ?? 12.5;
 
-    // Architectural diurnal model
     const modelTemp =
       roomType === 'BOOK_STORAGE'
         ? baseTemp + middayWarmth * 0.4 + afternoonSolarCurve * westExposure * 0.8
@@ -578,7 +574,6 @@ export function computeTypicalDayFloorSnapshot(
         ? Math.max(42, Math.min(62, baseHum - afternoonSolarCurve * 1.5))
         : Math.max(38, Math.min(72, baseHum - afternoonSolarCurve * westExposure * 3.5));
 
-    // Blend with observed historical buckets matching `hour` when provided
     const matchingBuckets = (roomBucketsByRoomId?.[room.id] ?? []).filter((dp) => {
       const d = new Date(dp.bucketTime);
       return !Number.isNaN(d.getTime()) && d.getHours() === hour;

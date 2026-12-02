@@ -234,7 +234,6 @@ class AlertEmailNotificationServiceTest {
         assertThat(sent1.getSubject()).contains("CRITICAL").contains("P201 - Phòng đọc yên tĩnh 201");
         assertThat(sent1.getText()).contains("88.0 dBA").contains("85.0 dBA").doesNotContain("SOP");
 
-        // 5 phút sau, phòng room-1 phát sinh cảnh báo CRITICAL thứ 2 -> Bị khóa cooldown 30p chặn
         clock.advance(Duration.ofMinutes(5));
         Alert secondCriticalSameRoom = Alert.builder()
                 .id("alert-crit-2")
@@ -254,7 +253,6 @@ class AlertEmailNotificationServiceTest {
         verify(mailSender, times(1)).send(any(SimpleMailMessage.class));
         assertThat(service.getEmailedAlertIds()).containsExactly("alert-crit-1");
 
-        // Cùng lúc đó ở phòng khác (room-2, ZONE_B) -> Vẫn gửi ngay bình thường
         Alert criticalOtherRoom = Alert.builder()
                 .id("alert-crit-r2")
                 .roomId("room-2")
@@ -275,7 +273,6 @@ class AlertEmailNotificationServiceTest {
         assertThat(secondCaptor.getValue().getTo())
                 .containsExactlyInAnyOrder("admin@lib.edu.vn", "lib-b@lib.edu.vn");
 
-        // Quá 30 phút (tổng 31p kể từ alert-crit-1) -> room-1 được mở khóa cho cảnh báo mới
         clock.advance(Duration.ofMinutes(26));
         Alert thirdCriticalSameRoom = Alert.builder()
                 .id("alert-crit-3")
@@ -316,17 +313,14 @@ class AlertEmailNotificationServiceTest {
                 .startedAt(startTime)
                 .build();
 
-        // Mới phát sinh HIGH: chưa gửi mail ngay
         service.onAlertFiredOrEscalated(highHumidity);
         verify(mailSender, never()).send(any(SimpleMailMessage.class));
 
-        // Phút thứ 9: chưa quá 10 phút -> quét không gửi
         clock.advance(Duration.ofMinutes(9));
         when(alertRepository.findByStatus(AlertStatus.FIRING)).thenReturn(List.of(highHumidity));
         service.scanUnacknowledgedHighAlerts();
         verify(mailSender, never()).send(any(SimpleMailMessage.class));
 
-        // Nếu đã chuyển ACKNOWLEDGED ở phút 9 rồi quét ở phút 11 -> findByStatus(FIRING) không trả hoặc filter loại bỏ -> không gửi
         Alert ackedCopy = Alert.builder()
                 .id("alert-high-acked")
                 .roomId("room-kho-2")
@@ -336,7 +330,6 @@ class AlertEmailNotificationServiceTest {
                 .startedAt(startTime)
                 .build();
 
-        // Phút thứ 11: highHumidity vẫn FIRING -> Gửi 1 mail leo thang HIGH
         clock.advance(Duration.ofMinutes(2));
         when(alertRepository.findByStatus(AlertStatus.FIRING)).thenReturn(List.of(highHumidity, ackedCopy));
         service.scanUnacknowledgedHighAlerts();
@@ -347,12 +340,10 @@ class AlertEmailNotificationServiceTest {
         assertThat(mailCaptor.getValue().getText()).contains("78.0 %RH").contains("10 phút");
         assertThat(service.getEmailedAlertIds()).contains("alert-high-1");
 
-        // Chạy quét lại ở phút 12 -> Không gửi trùng cho alert-high-1
         clock.advance(Duration.ofMinutes(1));
         service.scanUnacknowledgedHighAlerts();
         verify(mailSender, times(1)).send(any(SimpleMailMessage.class));
 
-        // Phút 13 (vẫn trong 30p cooldown mở sự cố): sự cố chuyển RESOLVED -> Phải gửi ngay 1 mail Đã khắc phục (không bị cooldown chặn)
         clock.advance(Duration.ofMinutes(1));
         highHumidity.setStatus(AlertStatus.RESOLVED);
         highHumidity.setResolvedAt(clock.instant());
@@ -366,7 +357,6 @@ class AlertEmailNotificationServiceTest {
         assertThat(resolvedMail.getText()).contains("SYSTEM");
         assertThat(service.getEmailedAlertIds()).doesNotContain("alert-high-1");
 
-        // Idempotent nếu gọi resolved thêm lần nữa
         service.onAlertResolved(highHumidity);
         verify(mailSender, times(2)).send(any(SimpleMailMessage.class));
     }
@@ -392,16 +382,13 @@ class AlertEmailNotificationServiceTest {
                 .startedAt(clock.instant())
                 .build();
 
-        // Lần 1 SMTP lỗi -> rollback claim
         service.onAlertFiredOrEscalated(critical);
         assertThat(service.getEmailedAlertIds()).isEmpty();
         assertThat(service.getRoomCooldownCache().getIfPresent("room:room-err")).isNull();
 
-        // Lần 2 không bị cooldown oan và gửi thành công
         service.onAlertFiredOrEscalated(critical);
         assertThat(service.getEmailedAlertIds()).containsExactly("alert-crit-err");
 
-        // Disabled flag & null mailSender
         AlertEmailNotificationService disabledService = new AlertEmailNotificationService(
                 mailSender, userRepository, alertRepository, clock, roomRepository,
                 false, "noreply@aiotlibtqb.edu.vn", 30, 10);

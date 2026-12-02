@@ -37,8 +37,8 @@ export class IoTCircuitSimulator {
 
     this.isRunning = false;
     this.devices = [];
-    this.clients = new Map(); // hardwareId -> mqtt client
-    this.deviceLedStates = new Map(); // hardwareId -> current LED state (NORMAL, WARN_PULSE, CRITICAL_BLINK, STAFF_DISPATCHED)
+    this.clients = new Map();
+    this.deviceLedStates = new Map();
     this.timer = null;
     this.durationTimer = null;
     this.startTime = 0;
@@ -59,7 +59,6 @@ export class IoTCircuitSimulator {
       }
     }
 
-    // Select configured devices
     let targetDevices = [...roomsConfig.devices];
     if (this.deviceCountLimit && this.deviceCountLimit > 0) {
       targetDevices = targetDevices.slice(0, this.deviceCountLimit);
@@ -85,7 +84,6 @@ export class IoTCircuitSimulator {
     this.startTime = Date.now();
     this.virtualSimTime = Date.now();
 
-    // Schedule duration timer for ALL scenarios if specified (SIM-04)
     if (this.durationSec > 0) {
       this.durationTimer = setTimeout(async () => {
         console.log(`[SIM] Duration of ${this.durationSec}s reached. Gracefully stopping simulator...`);
@@ -93,12 +91,10 @@ export class IoTCircuitSimulator {
       }, this.durationSec * 1000);
     }
 
-    // Connect MQTT client for each device
     for (const dev of this.devices) {
       await this.connectDevice(dev);
     }
 
-    // Handle special scenarios
     if (this.scenario === SCENARIOS.LWT) {
       await this.runLwtScenario();
       return;
@@ -114,12 +110,10 @@ export class IoTCircuitSimulator {
       return;
     }
 
-    // Standard interval telemetry loop
     this.timer = setInterval(() => {
       this.tick();
     }, this.intervalMs);
 
-    // Initial immediate tick
     this.tick();
   }
 
@@ -146,7 +140,6 @@ export class IoTCircuitSimulator {
       const commandTopic = `devices/${device.hardwareId}/command`;
       this.deviceLedStates.set(device.hardwareId, 'NORMAL');
 
-      // Resolve per-device MQTT credentials so Mosquitto %u ACL isolates each device (MQTT-01)
       const mqttUsername = this.perDeviceAuth
         ? (device.mqttUsername || device.hardwareId)
         : this.username;
@@ -154,7 +147,6 @@ export class IoTCircuitSimulator {
         ? (device.mqttPassword || this.devicePassword || this.password)
         : this.password;
 
-      // Configure Last Will and Testament (LWT)
       const willPayload = JSON.stringify({
         hardware_id: device.hardwareId,
         status: 'offline',
@@ -194,7 +186,6 @@ export class IoTCircuitSimulator {
         }
         console.log(`[MQTT] [CONNECTED] Device [${device.hardwareId}] connected as "${mqttUsername || 'anonymous'}" (clientId: ${clientId})`);
 
-        // Subscribe to Tier-1 local LED warning / staff dispatch commands
         if (typeof client.subscribe === 'function') {
           client.subscribe(commandTopic, { qos: 1 }, (err) => {
             if (err) {
@@ -203,7 +194,6 @@ export class IoTCircuitSimulator {
           });
         }
 
-        // Send initial online status
         const onlinePayload = buildStatusPayload(device.hardwareId, 'online', 'power_on', 0, device.firmwareVersion);
         client.publish(statusTopic, JSON.stringify(onlinePayload), { qos: 1 }, (err) => {
           if (err) console.error(`[MQTT] Failed to publish online status for ${device.hardwareId}:`, err);
@@ -238,24 +228,21 @@ export class IoTCircuitSimulator {
     this.stepCount++;
     const elapsedSec = Math.floor((Date.now() - this.startTime) / 1000);
 
-    // Advance virtual simulation time by interval * speed
     this.virtualSimTime += Math.round(this.intervalMs * this.speed);
 
     for (const dev of this.devices) {
       const client = this.clients.get(dev.hardwareId);
       if (!client || !client.connected) continue;
 
-      // Handle device-dropout scenario
       if (this.scenario === SCENARIOS.DEVICE_DROPOUT && this.stepCount > 2) {
         if (dev.hardwareId === this.devices[0].hardwareId) {
           if (this.stepCount === 3) {
             console.warn(`[SIM] [SCENARIO: device-dropout] Device [${dev.hardwareId}] ceasing transmission. Watchdog should mark OFFLINE after 2 minutes.`);
           }
-          continue; // Dropout: stop sending telemetry
+          continue;
         }
       }
 
-      // Handle bad-payload scenario
       if (this.scenario === SCENARIOS.BAD_PAYLOAD) {
         const badPayload = generateBadPayloadSample(dev, this.stepCount);
         const topic = `devices/${dev.hardwareId}/telemetry`;
@@ -265,7 +252,6 @@ export class IoTCircuitSimulator {
         continue;
       }
 
-      // Find room configuration
       const room = roomsConfig.rooms.find(r => r.code === dev.roomCode);
       const roomType = room?.type || 'STUDY_ROOM';
 
@@ -302,14 +288,13 @@ export class IoTCircuitSimulator {
 
     await new Promise(r => setTimeout(r, 1000));
 
-    // Send one normal telemetry packet
     const t = generateDeviceTelemetry(dev, 'STUDY_ROOM', Date.now());
     client.publish(`devices/${dev.hardwareId}/telemetry`, JSON.stringify(t), { qos: 1 });
     this.metricsCount++;
     console.log(`[SIM] Sent pre-dropout telemetry for [${dev.hardwareId}]. Now forcefully destroying socket without MQTT DISCONNECT...`);
 
     setTimeout(() => {
-      // Disable auto-reconnect before destroying socket so client doesn't immediately reconnect and overwrite LWT with power_on (SIM-04)
+
       if (client.options) {
         client.options.reconnectPeriod = 0;
       }
@@ -397,7 +382,7 @@ export class IoTCircuitSimulator {
             try {
               client.end(true);
             } catch {
-              // ignore
+
             }
             resolve();
           }, 1500);
@@ -407,7 +392,7 @@ export class IoTCircuitSimulator {
             try {
               client.end(true);
             } catch {
-              // ignore
+
             }
             resolve();
             return;
@@ -437,9 +422,6 @@ export class IoTCircuitSimulator {
   }
 }
 
-/**
- * Parses CLI arguments while preserving environment variable defaults when flags are omitted (SIM-02).
- */
 export function parseCliArgs(argv = process.argv.slice(2), baseEnv = env) {
   const args = {
     scenario: baseEnv.defaultScenario || 'normal',
@@ -495,7 +477,6 @@ export function parseCliArgs(argv = process.argv.slice(2), baseEnv = env) {
   return args;
 }
 
-// Direct execution helper
 export function runCli(argv = process.argv.slice(2)) {
   let args;
   try {
@@ -546,7 +527,6 @@ Options:
   return sim;
 }
 
-// Only auto-execute when src/index.js is invoked directly (NOT when imported by bin/cli.js - SIM-01)
 if (process.argv[1] && process.argv[1].endsWith('index.js')) {
   runCli();
 }

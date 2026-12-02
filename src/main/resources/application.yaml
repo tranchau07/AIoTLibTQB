@@ -21,7 +21,6 @@ management:
       show-details: when_authorized
 
 jwt:
-  # Bắt buộc cấu hình biến môi trường JWT_SECRET (tối thiểu 64 ký tự cho HMAC-SHA512)
   secret-key: ${JWT_SECRET}
   expiration-hours: ${JWT_EXPIRATION_HOURS:1}
   refreshable-hours: ${JWT_REFRESHABLE_HOURS:24}

@@ -22,7 +22,6 @@ import {
   resolveResolutionTagLabelVi,
 } from '@/features/alerts/quickTags';
 import {
-  ALERT_SEVERITY_LABEL_VI,
   WORKFLOW_STEPS,
   WORKFLOW_STEP_INDEX,
   formatAlertAgeVi,
@@ -30,7 +29,7 @@ import {
   sortAlertsByOperationalPriority,
   summarizeAlertForManagerVi,
 } from '@/lib/floorplan/alertWorkflow';
-import { FLOORPLAN_I18N_VI } from '@/messages/vi';
+import { useFloorplanI18n } from '@/i18n';
 import type {
   AlertResponse,
   AlertSeverity,
@@ -42,15 +41,13 @@ import type {
 function severityBadgeClass(sev: AlertSeverity | undefined): string {
   switch (sev) {
     case 'CRITICAL':
-      return 'border-red-300 bg-red-700 text-white';
     case 'HIGH':
-      return 'border-orange-300 bg-orange-600 text-white';
+      return 'border-status-danger-border bg-status-danger-bg text-status-danger';
     case 'MEDIUM':
-      return 'border-amber-300 bg-amber-100 text-amber-950';
+      return 'border-status-warn-border bg-status-warn-bg text-status-warn';
     case 'LOW':
-      return 'border-slate-300 bg-slate-100 text-slate-800';
     default:
-      return 'border-slate-300 bg-slate-100 text-slate-800';
+      return 'border-border-base bg-page text-ink-muted';
   }
 }
 
@@ -81,7 +78,9 @@ export function AlertWorkflowCard({
   onUpdateWorkflow,
   onFlyToAlert,
 }: AlertWorkflowCardProps) {
-  const txt = FLOORPLAN_I18N_VI.alerts;
+  const { fp } = useFloorplanI18n();
+  const txt = fp.alerts;
+  const sevLabels = fp.summary.severityLabels;
   const effectiveStatus = resolveEffectiveWorkflowStatus(alert);
   const currentStepIdx = WORKFLOW_STEP_INDEX[effectiveStatus];
   const age = formatAlertAgeVi(alert.startedAt, nowMs);
@@ -160,98 +159,93 @@ export function AlertWorkflowCard({
   return (
     <article
       data-testid={`alert-workflow-card-${alert.id}`}
-      className={`rounded-lg border p-2.5 text-xs shadow-2xs transition-colors ${
+      className={`rounded-surface border p-3 text-caption transition-colors ${
         alert.sensorRecovered && !isClosed
-          ? 'border-emerald-300 bg-emerald-50/50'
+          ? 'border-status-good-border bg-status-good-bg/40'
           : overdue
-            ? 'border-red-400 bg-red-50/70 ring-1 ring-red-300'
-            : 'border-rose-200 bg-white'
+            ? 'border-status-danger-border bg-status-danger-bg/40'
+            : 'border-border-base bg-surface'
       }`}
     >
-      {/* Top Meta Row: Severity + Status + Sensor Recovered + Overdue + Age */}
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <span
-            className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${severityBadgeClass(
+            className={`rounded border px-1.5 py-0.5 text-caption font-semibold ${severityBadgeClass(
               alert.severity
             )}`}
           >
-            {ALERT_SEVERITY_LABEL_VI[alert.severity ?? 'MEDIUM']}
+            {sevLabels[alert.severity ?? 'MEDIUM']}
           </span>
           <span
             data-testid={`alert-status-pill-${alert.id}`}
-            className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-800"
+            className="rounded border border-border-base bg-page px-1.5 py-0.5 text-caption font-medium text-ink"
           >
             {txt.workflowLabels[effectiveStatus]}
           </span>
           {alert.sensorRecovered && !isClosed && (
             <span
               data-testid={`alert-recovered-pill-${alert.id}`}
-              className="rounded border border-emerald-400 bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white"
+              className="rounded border border-status-good-border bg-status-good-bg px-1.5 py-0.5 text-caption font-medium text-status-good"
             >
-              Đã êm — Chờ xác nhận
+              {txt.recoveredPending}
             </span>
           )}
           {overdue && (
             <span
               data-testid={`alert-overdue-badge-${alert.id}`}
-              className="inline-flex items-center gap-1 rounded border border-red-700 bg-red-700 px-1.5 py-0.5 text-[10px] font-bold text-white motion-safe:animate-pulse"
+              className="inline-flex items-center gap-1 rounded border border-status-danger-border bg-status-danger px-1.5 py-0.5 text-caption font-semibold text-surface"
             >
-              <Clock className="h-3 w-3" aria-hidden="true" />
+              <Clock className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
               <span>{txt.overdueBadge(age.minutes)}</span>
             </span>
           )}
         </div>
         <span
           data-testid={`alert-age-${alert.id}`}
-          className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-slate-600"
-          title="Thời gian tồn tại từ lúc cảnh báo phát sinh"
+          className="inline-flex items-center gap-1 font-mono text-caption text-ink-muted tabular-nums"
         >
-          <Clock className="h-3 w-3 text-slate-400" aria-hidden="true" />
-          <span>Tồn tại: {age.durationText}</span>
+          <Clock className="h-3.5 w-3.5 text-ink-muted" strokeWidth={1.5} aria-hidden="true" />
+          <span>{age.durationText}</span>
         </span>
       </div>
 
-      {/* Plain-Vietnamese Summary */}
-      <p className="mt-1.5 font-semibold leading-snug text-slate-900">
+      <p className="mt-2 font-semibold leading-snug text-ink">
         {summary.headlineVi}
       </p>
       {(alert.hardwareId || spreadNodes.length > 0) && (
-        <p className="mt-0.5 font-mono text-[10px] text-slate-600">
-          {alert.hardwareId ? `Tâm điểm: ${alert.hardwareId}` : ''}
+        <p className="mt-0.5 font-mono text-caption text-ink-muted">
+          {alert.hardwareId ? alert.hardwareId : ''}
           {spreadNodes.length > 0
-            ? ` · Lan sang ${spreadNodes.length} trạm khác (${spreadNodes
-                .map((n) => n.hardwareId)
-                .join(', ')})`
+            ? ` · ${spreadNodes.map((n) => n.hardwareId).join(', ')}`
             : ''}
         </p>
       )}
 
-      {/* Current Assignee & Resolution Tag Display */}
       {(alert.assignedTo || tagLabel) && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {alert.assignedTo && (
             <span
               data-testid={`alert-assignee-badge-${alert.id}`}
-              className="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-900"
+              className="inline-flex items-center gap-1 rounded border border-border-base bg-primary-soft px-2 py-0.5 text-caption font-medium text-primary"
             >
-              <UserCheck className="h-3 w-3 text-sky-700" aria-hidden="true" />
-              <span>Phụ trách: {alert.assignedTo}</span>
+              <UserCheck className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              <span>
+                {txt.assigneePrefix}: {alert.assignedTo}
+              </span>
             </span>
           )}
           {tagLabel && (
             <span
               data-testid={`alert-resolution-tag-badge-${alert.id}`}
-              className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-900"
+              className="inline-flex items-center gap-1 rounded border border-status-good-border bg-status-good-bg px-2 py-0.5 text-caption font-medium text-status-good"
             >
-              <Tag className="h-3 w-3 text-emerald-700" aria-hidden="true" />
+              <Tag className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
               <span>{tagLabel}</span>
             </span>
           )}
         </div>
       )}
 
-      {/* 2-Tap Primary Action Row */}
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
         {effectiveStatus === 'NEW' && canAcknowledge && (
           <button
@@ -265,10 +259,10 @@ export function AlertWorkflowCard({
                 handlingNote: noteInput.trim() || undefined,
               });
             }}
-            className="inline-flex items-center gap-1 rounded bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            className="inline-flex h-8 items-center gap-1.5 rounded-control bg-primary px-2.5 text-caption font-medium text-surface transition-colors hover:bg-primary/90 disabled:opacity-50"
           >
-            <UserCheck className="h-3 w-3" aria-hidden="true" />
-            <span>Nhận xử lý ({txt.acknowledge})</span>
+            <UserCheck className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            <span>{txt.acknowledge}</span>
           </button>
         )}
 
@@ -278,14 +272,14 @@ export function AlertWorkflowCard({
             disabled={isSubmitting}
             data-testid={`alert-resolve-btn-${alert.id}`}
             onClick={() => setShowQuickTagDrawer((prev) => !prev)}
-            className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50 ${
+            className={`inline-flex h-8 items-center gap-1.5 rounded-control border px-2.5 text-caption font-medium disabled:opacity-50 ${
               isClosed
-                ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                : 'border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800'
+                ? 'border-border-base bg-surface text-ink hover:bg-page'
+                : 'border-status-good bg-status-good text-surface hover:bg-status-good/90'
             }`}
           >
-            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-            <span>{isClosed ? 'Sửa Tag ca trực' : `Đã nhắc xong · ${txt.resolve}`}</span>
+            <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            <span>{txt.resolve}</span>
           </button>
         )}
 
@@ -293,21 +287,20 @@ export function AlertWorkflowCard({
           type="button"
           data-testid={`alert-fly-to-btn-${alert.id}`}
           onClick={() => onFlyToAlert(alert)}
-          className="inline-flex items-center gap-1 rounded border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-900 hover:bg-rose-100"
+          className="inline-flex h-8 items-center gap-1 rounded-control border border-border-base bg-page px-2.5 text-caption font-medium text-ink hover:bg-border-subtle"
         >
-          <MapPin className="h-3 w-3" aria-hidden="true" />
+          <MapPin className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
           <span>{txt.flyTo}</span>
         </button>
       </div>
 
-      {/* CHẠM 2: 1-Click Quick-Tag Preset Chips */}
       {showQuickTags && (
         <div
           data-testid={`alert-quick-tags-${alert.id}`}
-          className="mt-2 space-y-1.5 rounded-lg border border-emerald-300 bg-emerald-50/80 p-2"
+          className="mt-2.5 space-y-1.5 rounded-control border border-status-good-border bg-status-good-bg/60 p-2.5"
         >
-          <p className="text-[10px] font-bold text-emerald-950">
-            Chạm chọn kết quả để lưu nhật ký ca trực (0 gõ phím):
+          <p className="text-caption font-medium text-status-good">
+            {txt.quickResolutionTitle}:
           </p>
           <div className="flex flex-wrap gap-1.5">
             {quickTags.map((tag) => (
@@ -317,7 +310,7 @@ export function AlertWorkflowCard({
                 disabled={isSubmitting}
                 data-testid={`alert-quick-tag-${alert.id}-${tag.code}`}
                 onClick={() => handleSelectQuickTag(tag)}
-                className="rounded-full border border-emerald-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-950 shadow-2xs transition-colors hover:bg-emerald-700 hover:text-white disabled:opacity-50"
+                className="rounded-full border border-status-good-border bg-surface px-2.5 py-1 text-caption font-medium text-status-good transition-colors hover:bg-status-good hover:text-surface disabled:opacity-50"
               >
                 {tag.labelVi}
               </button>
@@ -326,27 +319,26 @@ export function AlertWorkflowCard({
         </div>
       )}
 
-      {/* Optional Detail Form (Assignee / Custom Note / Stepper) */}
       {canOperate && !isClosed && (
-        <div className="mt-2.5 space-y-2 border-t border-slate-100 pt-2">
-          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+        <div className="mt-2.5 space-y-2 border-t border-border-subtle pt-2.5">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div>
               <label
                 htmlFor={`wf-status-${alert.id}`}
-                className="mb-0.5 block text-[10px] font-semibold text-slate-700"
+                className="mb-1 block text-caption font-medium text-ink-muted"
               >
-                Trạng thái xử lý
+                {txt.saveWorkflow}
               </label>
               <select
                 id={`wf-status-${alert.id}`}
-                aria-label="Chọn trạng thái xử lý"
+                aria-label={txt.saveWorkflow}
                 data-testid={`alert-workflow-select-${alert.id}`}
                 value={draftStatus}
                 onChange={(e) =>
                   setDraftStatus(e.target.value as AlertWorkflowStatus)
                 }
                 disabled={isSubmitting}
-                className="select h-7 w-full py-0 text-[11px] font-medium"
+                className="h-9 w-full rounded-control border border-border-strong bg-surface px-2.5 text-caption font-medium text-ink"
               >
                 {WORKFLOW_STEPS.map((step) => {
                   const idx = WORKFLOW_STEP_INDEX[step.status];
@@ -359,7 +351,7 @@ export function AlertWorkflowCard({
                       value={step.status}
                       disabled={disabled}
                     >
-                      {step.labelVi}
+                      {txt.workflowLabels[step.status]}
                     </option>
                   );
                 })}
@@ -368,7 +360,7 @@ export function AlertWorkflowCard({
             <div>
               <label
                 htmlFor={`wf-assignee-${alert.id}`}
-                className="mb-0.5 block text-[10px] font-semibold text-slate-700"
+                className="mb-1 block text-caption font-medium text-ink-muted"
               >
                 Giao việc · {txt.assignLabel}
               </label>
@@ -381,7 +373,7 @@ export function AlertWorkflowCard({
                 value={assigneeInput}
                 onChange={(e) => setAssigneeInput(e.target.value)}
                 disabled={isSubmitting}
-                className="input h-7 w-full px-2 text-[11px]"
+                className="h-9 w-full rounded-control border border-border-strong bg-surface px-2.5 text-caption text-ink"
               />
             </div>
           </div>
@@ -389,7 +381,7 @@ export function AlertWorkflowCard({
           <div>
             <label
               htmlFor={`wf-note-${alert.id}`}
-              className="mb-0.5 block text-[10px] font-semibold text-slate-700"
+              className="mb-1 block text-caption font-medium text-ink-muted"
             >
               {txt.noteLabel}
             </label>
@@ -402,7 +394,7 @@ export function AlertWorkflowCard({
               value={noteInput}
               onChange={(e) => setNoteInput(e.target.value)}
               disabled={isSubmitting}
-              className="input min-h-[40px] w-full px-2 py-1 text-[11px]"
+              className="min-h-[44px] w-full rounded-control border border-border-strong bg-surface px-2.5 py-1.5 text-caption text-ink"
             />
           </div>
 
@@ -412,7 +404,7 @@ export function AlertWorkflowCard({
               disabled={isSubmitting}
               data-testid={`alert-save-workflow-btn-${alert.id}`}
               onClick={handleSaveWorkflow}
-              className="rounded border border-sky-700 bg-sky-700 px-2 py-1 text-[11px] font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
+              className="h-8 rounded-control border border-border-strong bg-surface px-3 text-caption font-medium text-ink hover:bg-page disabled:opacity-50"
             >
               {txt.saveWorkflow}
             </button>
@@ -448,7 +440,8 @@ export function AlertInspectorDrawer({
   onAcknowledgeRoomAlerts,
   onFlyToAlert,
 }: AlertInspectorDrawerProps) {
-  const txt = FLOORPLAN_I18N_VI.alerts;
+  const { fp } = useFloorplanI18n();
+  const txt = fp.alerts;
   const sortedAlerts = useMemo(
     () => sortAlertsByOperationalPriority(alerts, nowMs, overdueAlertMs),
     [alerts, nowMs, overdueAlertMs]
@@ -465,11 +458,11 @@ export function AlertInspectorDrawer({
     <section
       data-testid="alert-inspector-drawer"
       aria-label={txt.panelTitle}
-      className="space-y-2 rounded-lg border border-rose-300 bg-rose-50/60 p-2.5"
+      className="space-y-2.5 rounded-surface border border-status-danger-border bg-status-danger-bg/40 p-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-bold text-rose-950">
-          <ShieldAlert className="h-4 w-4 text-rose-700" aria-hidden="true" />
+        <div className="flex items-center gap-1.5 text-caption font-semibold text-status-danger">
+          <ShieldAlert className="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
           <span>
             {txt.panelTitle} ({sortedAlerts.length})
           </span>
@@ -491,7 +484,7 @@ export function AlertInspectorDrawer({
                 }
               }
             }}
-            className="rounded border border-slate-800 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            className="h-8 rounded-control bg-primary px-2.5 text-caption font-medium text-surface hover:bg-primary/90 disabled:opacity-50"
           >
             {txt.acknowledgeAllRoom}
           </button>
@@ -539,7 +532,9 @@ export function MapAlertQueuePanel({
   onFlyToAlert,
   onAcknowledgeRoomAlerts,
 }: MapAlertQueuePanelProps) {
-  const txt = FLOORPLAN_I18N_VI.alerts;
+  const { fp } = useFloorplanI18n();
+  const txt = fp.alerts;
+  const sevLabels = fp.summary.severityLabels;
   const groups = useMemo(
     () => groupAlertsByRoom(alerts, rooms, nowMs, overdueAlertMs),
     [alerts, rooms, nowMs, overdueAlertMs]
@@ -558,8 +553,8 @@ export function MapAlertQueuePanel({
   return (
     <section
       data-testid="map-alert-queue-panel"
-      aria-label="Hàng đợi cảnh báo gom theo phòng trên bản đồ"
-      className="rounded-xl border border-rose-200 bg-white px-3 py-2 shadow-xs"
+      aria-label={txt.panelTitle}
+      className="rounded-surface border border-border-base bg-surface px-3 py-2"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
@@ -567,31 +562,25 @@ export function MapAlertQueuePanel({
           aria-expanded={isPanelOpen}
           data-testid="toggle-map-alert-queue-btn"
           onClick={() => setIsPanelOpen((v) => !v)}
-          className="flex items-center gap-2 text-left text-xs font-bold text-rose-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 rounded"
+          className="flex items-center gap-2 rounded text-left text-caption font-semibold text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           {isPanelOpen ? (
-            <ChevronDown className="h-4 w-4 text-rose-700" aria-hidden="true" />
+            <ChevronDown className="h-4 w-4 text-ink-muted" strokeWidth={1.5} aria-hidden="true" />
           ) : (
-            <ChevronRight
-              className="h-4 w-4 text-rose-700"
-              aria-hidden="true"
-            />
+            <ChevronRight className="h-4 w-4 text-ink-muted" strokeWidth={1.5} aria-hidden="true" />
           )}
-          <ShieldAlert className="h-4 w-4 text-rose-700" aria-hidden="true" />
-          <span>
-            Cảnh báo đang mở theo phòng: {groups.length} khu vực ({totalAlerts}{' '}
-            sự cố)
-          </span>
+          <ShieldAlert className="h-4 w-4 text-status-danger" strokeWidth={1.5} aria-hidden="true" />
+          <span>{txt.queuePanelTitle(groups.length, totalAlerts)}</span>
           {overdueGroups > 0 && (
-            <span className="rounded bg-red-700 px-1.5 py-0.5 text-[10px] font-bold text-white">
-              {overdueGroups} khu vực tồn đọng lâu
+            <span className="rounded bg-status-danger px-1.5 py-0.5 text-caption font-semibold text-surface">
+              {txt.overdueGroupsBadge(overdueGroups)}
             </span>
           )}
         </button>
       </div>
 
       {isPanelOpen && (
-        <div className="mt-2 max-h-48 space-y-1.5 overflow-y-auto pr-1">
+        <div className="mt-2 max-h-52 space-y-2 overflow-y-auto pr-1">
           {groups.map((group) => {
             const isExpanded = Boolean(expandedGroups[group.groupKey]);
             const topAlert = group.alerts[0];
@@ -603,34 +592,36 @@ export function MapAlertQueuePanel({
               <div
                 key={group.groupKey}
                 data-testid={`alert-group-${group.groupKey}`}
-                className={`rounded-lg border px-2.5 py-1.5 text-xs ${
+                className={`rounded-control border px-3 py-2 text-caption ${
                   group.hasOverdue
-                    ? 'border-red-400 bg-red-50/70'
-                    : 'border-slate-200 bg-slate-50/60'
+                    ? 'border-status-danger-border bg-status-danger-bg/40'
+                    : 'border-border-base bg-page'
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     <span
-                      className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${severityBadgeClass(
+                      className={`rounded border px-1.5 py-0.5 text-caption font-semibold ${severityBadgeClass(
                         group.highestSeverity
                       )}`}
                     >
-                      {ALERT_SEVERITY_LABEL_VI[group.highestSeverity]}
+                      {sevLabels[group.highestSeverity]}
                     </span>
-                    <span className="font-mono font-bold text-slate-900">
+                    <span className="font-mono font-semibold text-ink">
                       {group.shortRoomCode} ({txt.groupCount(group.alerts.length)})
                     </span>
-                    <span className="truncate font-medium text-slate-700">
+                    <span className="truncate font-medium text-ink-muted">
                       {group.roomName}
-                      {group.floor ? ` · Tầng ${group.floor}` : ''}
+                      {group.floor !== null && group.floor !== undefined
+                        ? ` · ${fp.floorOption(group.floor)}`
+                        : ''}
                     </span>
                     {group.hasOverdue && (
                       <span
                         data-testid={`group-overdue-badge-${group.groupKey}`}
-                        className="inline-flex items-center gap-1 rounded bg-red-700 px-1.5 py-0.5 text-[10px] font-bold text-white motion-safe:animate-pulse"
+                        className="inline-flex items-center gap-1 rounded bg-status-danger px-1.5 py-0.5 text-caption font-semibold text-surface"
                       >
-                        <Clock className="h-3 w-3" aria-hidden="true" />
+                        <Clock className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
                         <span>{txt.overdueBadge(group.maxOverdueMinutes)}</span>
                       </span>
                     )}
@@ -648,11 +639,9 @@ export function MapAlertQueuePanel({
                             [group.groupKey]: !prev[group.groupKey],
                           }))
                         }
-                        className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                        className="h-7 rounded-control border border-border-base bg-surface px-2 text-caption font-medium text-ink hover:bg-page"
                       >
-                        {isExpanded
-                          ? 'Thu gọn'
-                          : `Mở rộng (${group.alerts.length})`}
+                        {isExpanded ? '−' : `+ (${group.alerts.length})`}
                       </button>
                     )}
 
@@ -663,7 +652,7 @@ export function MapAlertQueuePanel({
                           type="button"
                           disabled={isSubmitting}
                           onClick={() => void onAcknowledgeRoomAlerts(unackList)}
-                          className="rounded bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                          className="h-7 rounded-control bg-primary px-2 text-caption font-medium text-surface hover:bg-primary/90 disabled:opacity-50"
                         >
                           {txt.acknowledgeAllRoom}
                         </button>
@@ -674,18 +663,17 @@ export function MapAlertQueuePanel({
                         type="button"
                         data-testid={`queue-fly-to-${topAlert.id}`}
                         onClick={() => onFlyToAlert(topAlert)}
-                        className="inline-flex items-center gap-1 rounded border border-sky-700 bg-sky-700 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-sky-800"
+                        className="inline-flex h-7 items-center gap-1 rounded-control border border-border-base bg-surface px-2 text-caption font-medium text-ink hover:bg-page"
                       >
-                        <MapPin className="h-3 w-3" aria-hidden="true" />
+                        <MapPin className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
                         <span>{txt.flyTo}</span>
                       </button>
                     )}
                   </div>
                 </div>
 
-                {/* Single alert inline preview OR Expanded Multi-Alert Children */}
                 {(isExpanded || group.alerts.length === 1) && (
-                  <div className="mt-1.5 space-y-1 border-t border-slate-200/70 pt-1.5">
+                  <div className="mt-2 space-y-1.5 border-t border-border-subtle pt-2">
                     {group.alerts.map((alert) => {
                       const summary = summarizeAlertForManagerVi(
                         alert,
@@ -702,39 +690,39 @@ export function MapAlertQueuePanel({
                         <div
                           key={alert.id}
                           data-testid={`queue-alert-item-${alert.id}`}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2 py-1 text-[11px]"
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border-base bg-surface px-2.5 py-1.5 text-caption"
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span
-                                className={`rounded px-1 py-0.5 text-[10px] font-bold ${severityBadgeClass(
+                                className={`rounded border px-1.5 py-0.5 text-caption font-semibold ${severityBadgeClass(
                                   alert.severity
                                 )}`}
                               >
-                                {ALERT_SEVERITY_LABEL_VI[alert.severity ?? 'MEDIUM']}
+                                {sevLabels[alert.severity ?? 'MEDIUM']}
                               </span>
-                              <span className="rounded bg-slate-100 px-1 py-0.5 text-[10px] font-semibold text-slate-800">
+                              <span className="rounded border border-border-base bg-page px-1.5 py-0.5 text-caption font-medium text-ink-muted">
                                 {txt.workflowLabels[wf]}
                               </span>
                               {alert.sensorRecovered && (
-                                <span className="rounded bg-emerald-600 px-1 py-0.5 text-[10px] font-bold text-white">
-                                  Đã êm — Chờ xác nhận
+                                <span className="rounded border border-status-good-border bg-status-good-bg px-1.5 py-0.5 text-caption font-medium text-status-good">
+                                  {txt.recoveredPending}
                                 </span>
                               )}
                               {isItemOverdue && (
                                 <span
                                   data-testid={`queue-item-overdue-${alert.id}`}
-                                  className="rounded bg-red-700 px-1 py-0.5 text-[10px] font-bold text-white"
+                                  className="rounded bg-status-danger px-1.5 py-0.5 text-caption font-semibold text-surface"
                                 >
                                   {txt.overdueBadge(age.minutes)}
                                 </span>
                               )}
                               {alert.assignedTo && (
-                                <span className="text-[10px] font-semibold text-sky-800">
-                                  Phụ trách: {alert.assignedTo}
+                                <span className="text-caption font-medium text-primary">
+                                  {txt.assigneePrefix}: {alert.assignedTo}
                                 </span>
                               )}
-                              <span className="truncate font-medium text-slate-900">
+                              <span className="truncate font-medium text-ink">
                                 {summary.headlineVi}
                               </span>
                             </div>
@@ -744,9 +732,9 @@ export function MapAlertQueuePanel({
                               type="button"
                               data-testid={`queue-fly-to-child-${alert.id}`}
                               onClick={() => onFlyToAlert(alert)}
-                              className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-800 hover:bg-slate-100"
+                              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-control border border-border-base bg-page px-2 text-caption font-medium text-ink hover:bg-border-subtle"
                             >
-                              <MapPin className="h-3 w-3" aria-hidden="true" />
+                              <MapPin className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
                               <span>{txt.flyTo}</span>
                             </button>
                           )}

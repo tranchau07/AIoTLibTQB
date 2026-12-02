@@ -1,11 +1,6 @@
 import type { HeatmapLayerMetric } from '@/config/thresholds';
 import type { AlertResponse, RoomResponse, TelemetryResponse } from '@/types/api';
 
-/**
- * Cấu hình trung tâm cho Giao diện Giám sát Bản đồ Nhiệt HMI (Quản lý Thư viện TQB).
- * Mọi ngưỡng thời gian, thông số zoom/pan, chuyển màu và phân loại sức khỏe phòng đọc
- * được quản lý tập trung tại đây để tránh hard-code rải rác trong UI component.
- */
 export const ZOOM_CONFIG = {
   minScale: 1.0,
   maxScale: 8.0,
@@ -13,7 +8,7 @@ export const ZOOM_CONFIG = {
   buttonStep: 0.35,
   minimapShowThreshold: 1.15,
   roomFitPaddingRatio: 1.14,
-  /** Trần mật độ pixel/mét khi auto-fit phòng nhỏ để tránh phóng đại quá cỡ */
+
   maxAutoFitPxPerMeter: 48,
   clusterExpandScale: 2.0,
   clusterScaleStep: 0.65,
@@ -22,18 +17,18 @@ export const ZOOM_CONFIG = {
 } as const;
 
 export const TIMING_CONFIG = {
-  /** Thời gian chuyển màu mượt (ms), nằm trong chuẩn 300–600ms */
+
   transitionDurationMs: 450,
-  /** Ngưỡng dữ liệu cũ (mặc định 5 phút = 300_000ms) */
+
   staleTelemetryMs: 5 * 60 * 1000,
-  /** Ngưỡng cảnh báo tồn đọng lâu chưa xử lý (mặc định 15 phút = 900_000ms) */
+
   overdueAlertMs: 15 * 60 * 1000,
-  /** Chu kỳ polling dự phòng khi mất kết nối STOMP (ms) */
+
   fallbackPollingMs: 15_000,
-  /** Ngưỡng khung hình chậm (32ms ≈ <31 FPS) */
+
   lowFpsThresholdMs: 32,
   lowFpsConsecutiveFrames: 5,
-  /** Chu kỳ nhịp sáng nhẹ cho vùng cảnh báo (ms) */
+
   alertPulsePeriodMs: 1800,
 } as const;
 
@@ -101,7 +96,7 @@ export function isAlertOverdue(
 ): boolean {
   if (!isAlertActivelyBreaching(alert)) return false;
   const wf = resolveEffectiveWorkflowStatus(alert);
-  // Tồn đọng khi đang NEW (hoặc đã xác nhận nhưng chưa có người phụ trách và chưa IN_PROGRESS)
+
   const unhandled =
     wf === 'NEW' || (wf === 'ACKNOWLEDGED' && !alert.assignedTo);
   if (!unhandled) return false;

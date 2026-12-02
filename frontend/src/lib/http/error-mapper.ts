@@ -1,4 +1,4 @@
-import { ERROR_MESSAGES_VI } from '@/messages/vi';
+import { getActiveLocale, getMessages, type Locale } from '@/i18n';
 
 export class ApiError extends Error {
   public readonly code: number;
@@ -24,13 +24,15 @@ export class ApiError extends Error {
 
 export function getFriendlyErrorMessage(
   code?: number,
-  httpStatus?: number
+  httpStatus?: number,
+  locale: Locale = getActiveLocale()
 ): string {
-  if (code !== undefined && code in ERROR_MESSAGES_VI) {
-    return ERROR_MESSAGES_VI[code];
+  const errors = getMessages(locale).errors;
+  if (code !== undefined && code in errors) {
+    return errors[code];
   }
-  if (httpStatus === 429) return ERROR_MESSAGES_VI[4029];
-  if (httpStatus === 401) return ERROR_MESSAGES_VI[1006];
-  if (httpStatus === 403) return ERROR_MESSAGES_VI[1007];
-  return ERROR_MESSAGES_VI[9999];
+  if (httpStatus === 429) return errors[4029];
+  if (httpStatus === 401) return errors[1006];
+  if (httpStatus === 403) return errors[1007];
+  return errors[9999];
 }

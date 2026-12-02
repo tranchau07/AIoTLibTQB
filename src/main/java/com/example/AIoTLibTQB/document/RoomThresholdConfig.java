@@ -4,9 +4,6 @@ import com.example.AIoTLibTQB.enums.RoomType;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
 
-/**
- * Cấu hình ngưỡng cảnh báo động theo từng phòng (hoặc preset theo RoomType).
- */
 @Data
 @Builder
 @NoArgsConstructor

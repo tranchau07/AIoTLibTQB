@@ -97,7 +97,6 @@ class RateLimitFilterTest {
     void login_differentIps_haveSeparateBuckets() throws Exception {
         FilterChain filterChain = mock(FilterChain.class);
 
-        // IP 1 gửi 10 request
         for (int i = 0; i < 10; i++) {
             MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/auth/login");
             request.setServletPath("/api/v1/auth/login");
@@ -106,7 +105,6 @@ class RateLimitFilterTest {
             rateLimitFilter.doFilterInternal(request, response, filterChain);
         }
 
-        // IP 2 gửi request lần đầu → phải thành công dù IP 1 đã hết quota
         MockHttpServletRequest requestIp2 = new MockHttpServletRequest("POST", "/api/v1/auth/login");
         requestIp2.setServletPath("/api/v1/auth/login");
         requestIp2.setRemoteAddr("192.168.1.102");
@@ -123,18 +121,16 @@ class RateLimitFilterTest {
     void login_untrustedProxy_ignoresXForwardedFor() throws Exception {
         FilterChain filterChain = mock(FilterChain.class);
 
-        // Kẻ tấn công từ public IP 203.0.113.5 cố tình giả mạo header X-Forwarded-For khác nhau
         for (int i = 0; i < 10; i++) {
             MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/auth/login");
             request.setServletPath("/api/v1/auth/login");
-            request.setRemoteAddr("203.0.113.5"); // Public IP, không phải trusted proxy
+            request.setRemoteAddr("203.0.113.5");
             request.addHeader("X-Forwarded-For", "1.2.3." + i);
             MockHttpServletResponse response = new MockHttpServletResponse();
 
             rateLimitFilter.doFilterInternal(request, response, filterChain);
         }
 
-        // Request thứ 11 với header X-Forwarded-For mới vẫn phải bị chặn vì IP thật là 203.0.113.5
         MockHttpServletRequest request11 = new MockHttpServletRequest("POST", "/api/v1/auth/login");
         request11.setServletPath("/api/v1/auth/login");
         request11.setRemoteAddr("203.0.113.5");

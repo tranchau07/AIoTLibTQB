@@ -1,18 +1,33 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Key, ShieldPlus } from 'lucide-react';
 import {
-  ShieldCheck,
-  ShieldPlus,
-  Key,
-  Plus,
-  Trash2,
-  Check,
-  Save,
-  AlertCircle,
-} from 'lucide-react';
+  Button,
+  EmptyState,
+  ErrorBanner,
+  FormField,
+  Input,
+  ModalDialog,
+  PageHeader,
+  RowActionMenu,
+  Skeleton,
+  StatusIndicator,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeaderCell,
+  TableRow,
+  TableScroll,
+  TableSurface,
+  useToast,
+} from '@/components/ui/primitives';
 import { useAuthStore } from '@/features/auth/store';
+import { iamApi } from '@/features/iam/api';
 import {
+  iamKeys,
   useCreatePermissionMutation,
   useDeletePermissionMutation,
   useDeleteRoleMutation,
@@ -20,19 +35,23 @@ import {
   useRolesQuery,
   useSaveRoleMutation,
 } from '@/features/iam/queries';
+import { useI18n } from '@/i18n';
 import { ApiError } from '@/lib/http/error-mapper';
-import { ERROR_MESSAGES_VI } from '@/messages/vi';
-import {
-  EmptyState,
-  ErrorBanner,
-  ModalDialog,
-  Skeleton,
-  useToast,
-} from '@/components/ui/primitives';
-import type { RoleResponse } from '@/types/api';
+
+function samePermissionSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const setA = new Set(a);
+  if (setA.size !== b.length) return false;
+  for (const item of b) {
+    if (!setA.has(item)) return false;
+  }
+  return true;
+}
 
 export default function AdminRolesPage() {
   const capabilities = useAuthStore((s) => s.capabilities);
+  const queryClient = useQueryClient();
+  const { t } = useI18n();
   const { pushToast } = useToast();
 
   const rolesQuery = useRolesQuery(capabilities.canManageRoles);
@@ -43,21 +62,19 @@ export default function AdminRolesPage() {
   const createPermissionMutation = useCreatePermissionMutation();
   const deletePermissionMutation = useDeletePermissionMutation();
 
-  // Local editable matrix: roleName -> Set of permission names
   const [matrix, setMatrix] = useState<Record<string, string[]>>({});
-  const [savingRoleName, setSavingRoleName] = useState<string | null>(null);
+  const [isSavingBatch, setIsSavingBatch] = useState(false);
 
-  // Create Role modal
   const [createRoleOpen, setCreateRoleOpen] = useState(false);
   const [newRoleName, setNewRoleName] = useState('');
   const [newRoleDesc, setNewRoleDesc] = useState('');
+  const [createRoleError, setCreateRoleError] = useState<string | null>(null);
 
-  // Create Permission modal
   const [createPermOpen, setCreatePermOpen] = useState(false);
   const [newPermName, setNewPermName] = useState('');
   const [newPermDesc, setNewPermDesc] = useState('');
+  const [createPermError, setCreatePermError] = useState<string | null>(null);
 
-  // Confirm delete Role / Permission
   const [deletingRoleName, setDeletingRoleName] = useState<string | null>(null);
   const [deletingPermName, setDeletingPermName] = useState<string | null>(null);
 
@@ -71,16 +88,28 @@ export default function AdminRolesPage() {
     }
   }, [rolesQuery.data]);
 
+  const roles = rolesQuery.data ?? [];
+  const permissions = permissionsQuery.data ?? [];
+
+  const dirtyRoleNames = useMemo(() => {
+    const dirty: string[] = [];
+    for (const role of roles) {
+      const baseline = (role.permissions ?? []).map((p) => p.name);
+      const current = matrix[role.name] ?? baseline;
+      if (!samePermissionSet(baseline, current)) {
+        dirty.push(role.name);
+      }
+    }
+    return dirty;
+  }, [roles, matrix]);
+
   if (!capabilities.canManageRoles) {
     return (
-      <div className="page max-w-5xl">
-        <ErrorBanner message={ERROR_MESSAGES_VI[1007]} />
+      <div className="page">
+        <ErrorBanner message={t.errors[1007]} />
       </div>
     );
   }
-
-  const roles = rolesQuery.data ?? [];
-  const permissions = permissionsQuery.data ?? [];
 
   const handleToggleCell = (roleName: string, permName: string) => {
     setMatrix((prev) => {
@@ -92,44 +121,62 @@ export default function AdminRolesPage() {
     });
   };
 
-  const handleSaveRoleColumn = (role: RoleResponse) => {
-    const selectedPermissions = matrix[role.name] ?? [];
-    setSavingRoleName(role.name);
-    saveRoleMutation.mutate(
-      {
-        isNew: false,
-        body: {
-          name: role.name,
-          description: role.description,
-          permissions: selectedPermissions,
-        },
-      },
-      {
-        onSuccess: () => {
-          setSavingRoleName(null);
-          pushToast({
-            title: 'Đã lưu ma trận quyền',
-            message: `Vai trò "${role.name}" đã được cập nhật quyền hạn.`,
-            variant: 'success',
+  const handleDiscardChanges = () => {
+    const reset: Record<string, string[]> = {};
+    for (const r of roles) {
+      reset[r.name] = (r.permissions ?? []).map((p) => p.name);
+    }
+    setMatrix(reset);
+  };
+
+  const handleSaveAllChanges = async () => {
+    if (dirtyRoleNames.length === 0) return;
+    setIsSavingBatch(true);
+    try {
+      const results = await Promise.allSettled(
+        dirtyRoleNames.map(async (roleName) => {
+          const roleObj = roles.find((r) => r.name === roleName);
+          return iamApi.updateRole(roleName, {
+            name: roleName,
+            description: roleObj?.description ?? '',
+            permissions: matrix[roleName] ?? [],
           });
-        },
-        onError: (err) => {
-          setSavingRoleName(null);
-          pushToast({
-            title: 'Lỗi lưu vai trò',
-            message:
-              err instanceof ApiError ? err.message : ERROR_MESSAGES_VI[9999],
-            variant: 'danger',
-          });
-        },
+        })
+      );
+
+      await queryClient.invalidateQueries({ queryKey: iamKeys.roles });
+
+      const succeededCount = results.filter(
+        (res) => res.status === 'fulfilled'
+      ).length;
+      const failedCount = results.length - succeededCount;
+
+      if (failedCount === 0) {
+        pushToast({
+          title: t.roles.savedToast(succeededCount),
+          message: '',
+          variant: 'success',
+        });
+      } else {
+        pushToast({
+          title: t.roles.partialErrorToast,
+          message: `${succeededCount}/${results.length}`,
+          variant: 'warning',
+        });
       }
-    );
+    } finally {
+      setIsSavingBatch(false);
+    }
   };
 
   const handleCreateRole = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setCreateRoleError(null);
     const trimmed = newRoleName.trim().toUpperCase();
-    if (!trimmed) return;
+    if (!trimmed) {
+      setCreateRoleError(t.errors[2007]);
+      return;
+    }
 
     saveRoleMutation.mutate(
       {
@@ -146,18 +193,15 @@ export default function AdminRolesPage() {
           setNewRoleName('');
           setNewRoleDesc('');
           pushToast({
-            title: 'Đã tạo vai trò mới',
-            message: `Vai trò "${trimmed}" đã được thêm vào hệ thống.`,
+            title: t.roles.createdRoleToast(trimmed),
+            message: '',
             variant: 'success',
           });
         },
         onError: (err) => {
-          pushToast({
-            title: 'Lỗi tạo vai trò',
-            message:
-              err instanceof ApiError ? err.message : ERROR_MESSAGES_VI[9999],
-            variant: 'danger',
-          });
+          setCreateRoleError(
+            err instanceof ApiError ? err.message : t.errors[9999]
+          );
         },
       }
     );
@@ -165,8 +209,12 @@ export default function AdminRolesPage() {
 
   const handleCreatePermission = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setCreatePermError(null);
     const trimmed = newPermName.trim().toUpperCase();
-    if (!trimmed) return;
+    if (!trimmed) {
+      setCreatePermError(t.errors[2008]);
+      return;
+    }
 
     createPermissionMutation.mutate(
       {
@@ -179,18 +227,15 @@ export default function AdminRolesPage() {
           setNewPermName('');
           setNewPermDesc('');
           pushToast({
-            title: 'Đã tạo quyền hạn mới',
-            message: `Quyền "${trimmed}" đã được kích hoạt.`,
+            title: t.roles.createdPermToast(trimmed),
+            message: '',
             variant: 'success',
           });
         },
         onError: (err) => {
-          pushToast({
-            title: 'Lỗi tạo quyền hạn',
-            message:
-              err instanceof ApiError ? err.message : ERROR_MESSAGES_VI[9999],
-            variant: 'danger',
-          });
+          setCreatePermError(
+            err instanceof ApiError ? err.message : t.errors[9999]
+          );
         },
       }
     );
@@ -203,17 +248,16 @@ export default function AdminRolesPage() {
       onSuccess: () => {
         setDeletingRoleName(null);
         pushToast({
-          title: 'Đã xóa vai trò',
-          message: `Vai trò "${target}" đã được gỡ khỏi hệ thống.`,
+          title: t.roles.deletedRoleToast(target),
+          message: '',
           variant: 'info',
         });
       },
       onError: (err) => {
         setDeletingRoleName(null);
         pushToast({
-          title: 'Không thể xóa vai trò',
-          message:
-            err instanceof ApiError ? err.message : ERROR_MESSAGES_VI[9999],
+          title: t.alerts.actionFailedTitle,
+          message: err instanceof ApiError ? err.message : t.errors[9999],
           variant: 'danger',
         });
       },
@@ -227,22 +271,16 @@ export default function AdminRolesPage() {
       onSuccess: () => {
         setDeletingPermName(null);
         pushToast({
-          title: 'Đã xóa quyền hạn',
-          message: `Quyền "${target}" đã được xóa khỏi hệ thống.`,
+          title: t.roles.deletedPermToast(target),
+          message: '',
           variant: 'info',
         });
       },
       onError: (err) => {
         setDeletingPermName(null);
-        const msg =
-          err instanceof ApiError
-            ? err.code === 2005
-              ? ERROR_MESSAGES_VI[2005]
-              : err.message
-            : ERROR_MESSAGES_VI[9999];
         pushToast({
-          title: 'Không thể xóa quyền hạn',
-          message: msg,
+          title: t.alerts.actionFailedTitle,
+          message: err instanceof ApiError ? err.message : t.errors[9999],
           variant: 'danger',
         });
       },
@@ -251,51 +289,49 @@ export default function AdminRolesPage() {
 
   const isLoading = rolesQuery.isLoading || permissionsQuery.isLoading;
   const isError = rolesQuery.isError || permissionsQuery.isError;
+  const hasDirty = dirtyRoleNames.length > 0;
 
   return (
-    <div className="page space-y-6">
-      {/* Header */}
-      <div className="page-header flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-            <span>M14</span>
-            <span>·</span>
-            <span>Quản trị Ma trận Phân quyền (RBAC Matrix)</span>
-          </div>
-          <h1 className="page-title mt-1 flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-brand-600" />
-            <span>Ma trận Vai trò &amp; Quyền hạn RBAC</span>
-          </h1>
-        </div>
+    <div className="page">
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setCreatePermOpen(true)}
-            className="btn-secondary"
-          >
-            <Key className="h-4 w-4" />
-            <span>Thêm Quyền hạn</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setCreateRoleOpen(true)}
-            className="btn-primary"
-          >
-            <ShieldPlus className="h-4 w-4" />
-            <span>Thêm Vai trò</span>
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title={t.roles.title}
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => {
+                setCreatePermError(null);
+                setCreatePermOpen(true);
+              }}
+            >
+              <Key size={16} strokeWidth={1.5} aria-hidden="true" />
+              <span>{t.roles.addPermission}</span>
+            </Button>
+            <Button
+              variant={hasDirty ? 'secondary' : 'primary'}
+              size="md"
+              onClick={() => {
+                setCreateRoleError(null);
+                setCreateRoleOpen(true);
+              }}
+            >
+              <ShieldPlus size={16} strokeWidth={1.5} aria-hidden="true" />
+              <span>{t.roles.addRole}</span>
+            </Button>
+          </>
+        }
+      />
 
       {isLoading ? (
-        <div className="space-y-3">
-          <Skeleton className="h-10 w-full" />
+        <div className="space-y-3 rounded-surface border border-border-base bg-surface p-4">
+          <Skeleton className="h-9 w-full" />
           <Skeleton className="h-64 w-full" />
         </div>
       ) : isError ? (
         <ErrorBanner
-          message={ERROR_MESSAGES_VI[9999]}
+          message={t.errors[9999]}
           onRetry={() => {
             void rolesQuery.refetch();
             void permissionsQuery.refetch();
@@ -303,281 +339,317 @@ export default function AdminRolesPage() {
         />
       ) : roles.length === 0 || permissions.length === 0 ? (
         <EmptyState
-          title="Chưa đủ dữ liệu Ma trận RBAC"
-          description="Hãy khởi tạo ít nhất một Vai trò (Role) và một Quyền hạn (Permission) để cấu hình ma trận."
-          actionLabel="Thêm Vai trò mới"
+          title={t.roles.emptyTitle}
+          description={t.roles.emptyDesc}
+          actionLabel={t.roles.addRole}
           onAction={() => setCreateRoleOpen(true)}
         />
       ) : (
-        <div className="card overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th className="min-w-64 bg-canvas-subtle/80">
-                    Quyền hạn (Permissions) \ Vai trò (Roles)
-                  </th>
-                  {roles.map((role) => (
-                    <th
-                      key={role.name}
-                      className="min-w-36 text-center align-top"
-                    >
-                      <div className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100">
-                        {role.name}
-                      </div>
-                      <div className="mt-0.5 line-clamp-2 text-2xs font-normal text-slate-500">
-                        {role.description || 'Chưa có mô tả'}
-                      </div>
-                      <div className="mt-2.5 flex items-center justify-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleSaveRoleColumn(role)}
-                          disabled={
-                            saveRoleMutation.isPending &&
-                            savingRoleName === role.name
-                          }
-                          className="btn-primary btn-sm"
-                          title={`Lưu quyền cho vai trò ${role.name}`}
-                        >
-                          <Save className="h-3 w-3" />
-                          <span>
-                            {saveRoleMutation.isPending &&
-                            savingRoleName === role.name
-                              ? 'Đang lưu...'
-                              : 'Lưu'}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingRoleName(role.name)}
-                          aria-label={`Xóa vai trò ${role.name}`}
-                          className="btn-sm rounded-md border border-red-200 bg-white px-2 py-1 text-red-600 hover:bg-red-50 dark:border-red-900/60 dark:bg-slate-900 dark:text-red-400 dark:hover:bg-red-950/40"
-                          title="Xóa vai trò"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
+        <TableSurface>
+          <TableScroll>
+            <Table>
+              <TableHead>
+                <TableRow className="hover:bg-surface">
+                  <TableHeaderCell className="sticky left-0 z-10 min-w-[260px] border-r border-border-base bg-surface">
+                    {t.roles.matrixHeader}
+                  </TableHeaderCell>
+                  {roles.map((role) => {
+                    const isDirty = dirtyRoleNames.includes(role.name);
+                    return (
+                      <TableHeaderCell
+                        key={role.name}
+                        align="center"
+                        className="w-[176px] min-w-[176px] max-w-[176px] align-top py-3"
+                      >
+                        <div className="flex items-start justify-between gap-1">
+                          <div className="min-w-0 flex-1 text-left">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate font-mono text-caption font-semibold text-ink">
+                                {role.name}
+                              </span>
+                              {isDirty && (
+                                <span
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-status-warn"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </div>
+                            <p
+                              title={role.description || t.roles.noDescription}
+                              className="mt-0.5 truncate text-caption font-normal text-ink-muted"
+                            >
+                              {role.description || t.roles.noDescription}
+                            </p>
+                          </div>
+                          <RowActionMenu
+                            testId={`role-menu-${role.name}`}
+                            items={[
+                              {
+                                key: 'delete',
+                                label: t.roles.deleteRoleAction,
+                                danger: true,
+                                onClick: () => setDeletingRoleName(role.name),
+                              },
+                            ]}
+                          />
+                        </div>
+                      </TableHeaderCell>
+                    );
+                  })}
+                </TableRow>
+              </TableHead>
+              <TableBody>
                 {permissions.map((perm) => (
-                  <tr key={perm.name}>
-                    <td className="bg-canvas-subtle/30">
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <div className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  <TableRow key={perm.name}>
+                    <TableCell className="sticky left-0 z-10 min-w-[260px] border-r border-border-base bg-surface">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate font-mono text-body font-medium text-ink">
                             {perm.name}
                           </div>
-                          <div className="text-2xs text-slate-400">
-                            {perm.description || 'Không có mô tả chi tiết'}
+                          <div
+                            title={perm.description || t.roles.noDescription}
+                            className="truncate text-caption text-ink-muted"
+                          >
+                            {perm.description || t.roles.noDescription}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingPermName(perm.name)}
-                          aria-label={`Xóa quyền ${perm.name}`}
-                          className="shrink-0 rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400"
-                          title="Xóa quyền"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        <RowActionMenu
+                          testId={`perm-menu-${perm.name}`}
+                          items={[
+                            {
+                              key: 'delete',
+                              label: t.roles.deletePermAction,
+                              danger: true,
+                              onClick: () => setDeletingPermName(perm.name),
+                            },
+                          ]}
+                        />
                       </div>
-                    </td>
+                    </TableCell>
+
                     {roles.map((role) => {
                       const checked = (matrix[role.name] ?? []).includes(
                         perm.name
                       );
                       return (
-                        <td key={role.name} className="text-center">
+                        <TableCell
+                          key={role.name}
+                          align="center"
+                          className="w-[176px] min-w-[176px] max-w-[176px]"
+                        >
                           <input
                             type="checkbox"
-                            aria-label={`Gán quyền ${perm.name} cho vai trò ${role.name}`}
+                            aria-label={t.roles.toggleCellAria(
+                              perm.name,
+                              role.name
+                            )}
                             checked={checked}
                             onChange={() =>
                               handleToggleCell(role.name, perm.name)
                             }
-                            className="checkbox"
+                            className="h-4 w-4 cursor-pointer rounded-badge border-border-input accent-primary"
                           />
-                        </td>
+                        </TableCell>
                       );
                     })}
-                  </tr>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
+          </TableScroll>
+        </TableSurface>
+      )}
+
+      {hasDirty && (
+        <div
+          data-testid="roles-save-bar"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-surface border border-border-base bg-surface px-4 py-3"
+        >
+          <StatusIndicator
+            tone="warn"
+            label={t.roles.unsavedChanges(dirtyRoleNames.length)}
+          />
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="md"
+              disabled={isSavingBatch}
+              onClick={handleDiscardChanges}
+            >
+              {t.roles.discardChanges}
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
+              disabled={isSavingBatch}
+              onClick={() => void handleSaveAllChanges()}
+            >
+              {isSavingBatch ? t.common.saving : t.roles.saveChanges}
+            </Button>
           </div>
         </div>
       )}
 
-      {/* Modal tạo Role mới */}
       <ModalDialog
         open={createRoleOpen}
-        title="Tạo Vai trò (Role) mới"
-        description="Tên vai trò sẽ tự động chuẩn hóa chữ in hoa."
+        title={t.roles.createRoleTitle}
         onClose={() => setCreateRoleOpen(false)}
       >
-        <form onSubmit={handleCreateRole} className="space-y-3.5">
-          <div>
-            <label
-              htmlFor="new-role-name"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-            >
-              Mã Vai trò (VD: AUDITOR) *
-            </label>
-            <input
+        <form onSubmit={handleCreateRole} className="space-y-4">
+          {createRoleError && <ErrorBanner message={createRoleError} />}
+
+          <FormField
+            label={t.roles.roleCode}
+            htmlFor="new-role-name"
+            required
+          >
+            <Input
               id="new-role-name"
               type="text"
               value={newRoleName}
               onChange={(e) => setNewRoleName(e.target.value)}
-              placeholder="VD: AUDITOR"
-              className="input mt-1 font-mono uppercase"
+              placeholder="AUDITOR"
+              className="font-mono uppercase"
             />
-          </div>
-          <div>
-            <label
-              htmlFor="new-role-desc"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-            >
-              Mô tả chức năng
-            </label>
-            <input
+          </FormField>
+
+          <FormField label={t.roles.description} htmlFor="new-role-desc">
+            <Input
               id="new-role-desc"
               type="text"
               value={newRoleDesc}
               onChange={(e) => setNewRoleDesc(e.target.value)}
-              placeholder="VD: Kiểm toán viên tra cứu nhật ký"
-              className="input mt-1"
             />
-          </div>
-          <div className="flex justify-end gap-2 pt-3">
-            <button
-              type="button"
+          </FormField>
+
+          <div className="flex items-center justify-end gap-2 border-t border-border-base pt-4">
+            <Button
+              variant="secondary"
+              size="md"
               onClick={() => setCreateRoleOpen(false)}
-              className="btn-secondary"
             >
-              Hủy
-            </button>
-            <button
+              {t.common.cancel}
+            </Button>
+            <Button
               type="submit"
+              variant="primary"
+              size="md"
               disabled={saveRoleMutation.isPending}
-              className="btn-primary"
             >
-              {saveRoleMutation.isPending ? 'Đang tạo...' : 'Tạo Vai trò'}
-            </button>
+              {saveRoleMutation.isPending
+                ? t.common.saving
+                : t.roles.createRoleSubmit}
+            </Button>
           </div>
         </form>
       </ModalDialog>
 
-      {/* Modal tạo Permission mới */}
       <ModalDialog
         open={createPermOpen}
-        title="Tạo Quyền hạn (Permission) mới"
-        description="Thêm quyền hạn hạt mịn vào danh mục hệ thống."
+        title={t.roles.createPermTitle}
         onClose={() => setCreatePermOpen(false)}
       >
-        <form onSubmit={handleCreatePermission} className="space-y-3.5">
-          <div>
-            <label
-              htmlFor="new-perm-name"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-            >
-              Mã Quyền hạn (VD: EXPORT_AUDIT_LOG) *
-            </label>
-            <input
+        <form onSubmit={handleCreatePermission} className="space-y-4">
+          {createPermError && <ErrorBanner message={createPermError} />}
+
+          <FormField
+            label={t.roles.permCode}
+            htmlFor="new-perm-name"
+            required
+          >
+            <Input
               id="new-perm-name"
               type="text"
               value={newPermName}
               onChange={(e) => setNewPermName(e.target.value)}
-              placeholder="VD: EXPORT_AUDIT_LOG"
-              className="input mt-1 font-mono uppercase"
+              placeholder="EXPORT_AUDIT_LOG"
+              className="font-mono uppercase"
             />
-          </div>
-          <div>
-            <label
-              htmlFor="new-perm-desc"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-            >
-              Mô tả quyền hạn
-            </label>
-            <input
+          </FormField>
+
+          <FormField label={t.roles.description} htmlFor="new-perm-desc">
+            <Input
               id="new-perm-desc"
               type="text"
               value={newPermDesc}
               onChange={(e) => setNewPermDesc(e.target.value)}
-              placeholder="VD: Cho phép xuất báo cáo kiểm toán ra file"
-              className="input mt-1"
             />
-          </div>
-          <div className="flex justify-end gap-2 pt-3">
-            <button
-              type="button"
+          </FormField>
+
+          <div className="flex items-center justify-end gap-2 border-t border-border-base pt-4">
+            <Button
+              variant="secondary"
+              size="md"
               onClick={() => setCreatePermOpen(false)}
-              className="btn-secondary"
             >
-              Hủy
-            </button>
-            <button
+              {t.common.cancel}
+            </Button>
+            <Button
               type="submit"
+              variant="primary"
+              size="md"
               disabled={createPermissionMutation.isPending}
-              className="btn-primary"
             >
-              {createPermissionMutation.isPending ? 'Đang tạo...' : 'Tạo Quyền hạn'}
-            </button>
+              {createPermissionMutation.isPending
+                ? t.common.saving
+                : t.roles.createPermSubmit}
+            </Button>
           </div>
         </form>
       </ModalDialog>
 
-      {/* Xác nhận xóa Role */}
       <ModalDialog
         open={Boolean(deletingRoleName)}
-        title="Xác nhận xóa Vai trò"
-        description={`Bạn có chắc chắn muốn xóa vai trò "${deletingRoleName ?? ''}"?`}
+        title={t.roles.deleteRoleTitle(deletingRoleName ?? '')}
+        description={t.roles.deleteRoleConfirm(deletingRoleName ?? '')}
         onClose={() => setDeletingRoleName(null)}
       >
-        <div className="flex justify-end gap-2 pt-3">
-          <button
-            type="button"
+        <div className="flex items-center justify-end gap-2 border-t border-border-base pt-4">
+          <Button
+            variant="secondary"
+            size="md"
             onClick={() => setDeletingRoleName(null)}
-            className="btn-secondary"
           >
-            Hủy
-          </button>
-          <button
-            type="button"
+            {t.common.cancel}
+          </Button>
+          <Button
+            variant="dangerSolid"
+            size="md"
             onClick={handleConfirmDeleteRole}
             disabled={deleteRoleMutation.isPending}
-            className="btn-sm rounded-md bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
           >
-            {deleteRoleMutation.isPending ? 'Đang xóa...' : 'Xác nhận xóa'}
-          </button>
+            {deleteRoleMutation.isPending
+              ? t.common.deleting
+              : t.common.confirmDelete}
+          </Button>
         </div>
       </ModalDialog>
 
-      {/* Xác nhận xóa Permission */}
       <ModalDialog
         open={Boolean(deletingPermName)}
-        title="Xác nhận xóa Quyền hạn"
-        description={`Bạn có chắc chắn muốn xóa quyền hạn "${deletingPermName ?? ''}"? Lưu ý: Hệ thống sẽ từ chối (mã 2005) nếu quyền này đang được gán cho bất kỳ vai trò nào.`}
+        title={t.roles.deletePermTitle(deletingPermName ?? '')}
+        description={t.roles.deletePermConfirm(deletingPermName ?? '')}
         onClose={() => setDeletingPermName(null)}
       >
-        <div className="flex justify-end gap-2 pt-3">
-          <button
-            type="button"
+        <div className="flex items-center justify-end gap-2 border-t border-border-base pt-4">
+          <Button
+            variant="secondary"
+            size="md"
             onClick={() => setDeletingPermName(null)}
-            className="btn-secondary"
           >
-            Hủy
-          </button>
-          <button
-            type="button"
+            {t.common.cancel}
+          </Button>
+          <Button
+            variant="dangerSolid"
+            size="md"
             onClick={handleConfirmDeletePermission}
             disabled={deletePermissionMutation.isPending}
-            className="btn-sm rounded-md bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
           >
-            {deletePermissionMutation.isPending ? 'Đang xóa...' : 'Xác nhận xóa'}
-          </button>
+            {deletePermissionMutation.isPending
+              ? t.common.deleting
+              : t.common.confirmDelete}
+          </Button>
         </div>
       </ModalDialog>
     </div>

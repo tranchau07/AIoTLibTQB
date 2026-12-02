@@ -2,10 +2,6 @@ import type { AuthenticationResponse } from '@/types/api';
 
 export type RefreshHandler = () => Promise<AuthenticationResponse>;
 
-/**
- * Single-flight Refresh Queue (FE-AUTH-03).
- * Guarantees that concurrent 401 responses trigger at most ONE refresh call.
- */
 export class SingleFlightRefreshCoordinator {
   private inFlightPromise: Promise<AuthenticationResponse> | null = null;
 

@@ -18,7 +18,7 @@ import type {
   EventPlaybackFrame,
   FloorplanTimeMode,
 } from '@/lib/floorplan/timeAnalysis';
-import { FLOORPLAN_I18N_VI } from '@/messages/vi';
+import { useFloorplanI18n } from '@/i18n';
 
 export interface TimeComparisonBarProps {
   timeMode: FloorplanTimeMode;
@@ -38,34 +38,11 @@ export interface TimeComparisonBarProps {
   className?: string;
 }
 
-const TIME_MODES: ReadonlyArray<{
-  key: FloorplanTimeMode;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { key: 'live', label: FLOORPLAN_I18N_VI.timeAnalysis.modes.live, icon: Clock },
-  {
-    key: 'compare_1h',
-    label: FLOORPLAN_I18N_VI.timeAnalysis.modes.compare_1h,
-    icon: History,
-  },
-  {
-    key: 'playback',
-    label: FLOORPLAN_I18N_VI.timeAnalysis.modes.playback,
-    icon: Play,
-  },
-  {
-    key: 'typical_day',
-    label: FLOORPLAN_I18N_VI.timeAnalysis.modes.typical_day,
-    icon: Sun,
-  },
-];
-
-function formatClockHhMm(iso: string | null | undefined): string {
+function formatClockHhMm(iso: string | null | undefined, locale: 'vi' | 'en'): string {
   if (!iso) return '--:--';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '--:--';
-  return new Intl.DateTimeFormat('vi-VN', {
+  return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'vi-VN', {
     timeZone: 'Asia/Ho_Chi_Minh',
     hour: '2-digit',
     minute: '2-digit',
@@ -90,25 +67,36 @@ export function TimeComparisonBar({
   onExportPdf,
   className = '',
 }: TimeComparisonBarProps) {
+  const { fp, locale } = useFloorplanI18n();
   const safeFrameIdx =
     frames.length > 0 ? Math.max(0, Math.min(frames.length - 1, playbackIndex)) : 0;
   const activeFrame = frames[safeFrameIdx] ?? null;
   const clampedHour = Math.max(7, Math.min(21, Math.round(typicalHour)));
 
+  const timeModes: ReadonlyArray<{
+    key: FloorplanTimeMode;
+    label: string;
+    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  }> = [
+    { key: 'live', label: fp.timeAnalysis.modes.live, icon: Clock },
+    { key: 'compare_1h', label: fp.timeAnalysis.modes.compare_1h, icon: History },
+    { key: 'playback', label: fp.timeAnalysis.modes.playback, icon: Play },
+    { key: 'typical_day', label: fp.timeAnalysis.modes.typical_day, icon: Sun },
+  ];
+
   return (
     <section
       data-testid="time-comparison-bar"
-      aria-label={FLOORPLAN_I18N_VI.timeAnalysis.groupAriaLabel}
-      className={`rounded-xl border border-slate-200/85 bg-white px-3 py-1.5 shadow-2xs ${className}`}
+      aria-label={fp.timeAnalysis.groupAriaLabel}
+      className={`rounded-surface border border-border-base bg-surface px-3 py-2 ${className}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {/* Time Mode Selector */}
         <div
           role="group"
-          aria-label="Chế độ chiều thời gian"
+          aria-label={fp.timeAnalysis.modesGroupAriaLabel}
           className="flex flex-wrap items-center gap-1"
         >
-          {TIME_MODES.map(({ key, label, icon: Icon }) => {
+          {timeModes.map(({ key, label, icon: Icon }) => {
             const active = timeMode === key;
             return (
               <button
@@ -117,42 +105,40 @@ export function TimeComparisonBar({
                 data-testid={`time-mode-${key}`}
                 aria-pressed={active}
                 onClick={() => onTimeModeChange(key)}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition-colors ${
+                className={`inline-flex h-8 items-center gap-1.5 rounded-control border px-2.5 text-caption font-medium transition-colors ${
                   active
-                    ? 'bg-sky-700 text-white shadow-2xs'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    ? 'border-primary bg-primary-soft text-primary'
+                    : 'border-transparent bg-page text-ink-muted hover:border-border-base hover:text-ink'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
                 <span>{label}</span>
               </button>
             );
           })}
         </div>
 
-        {/* Share & Report Exports */}
         <div className="flex flex-wrap items-center gap-1.5">
           {onCopyDeepLink && (
             <button
               type="button"
               data-testid="copy-deeplink-btn"
               onClick={onCopyDeepLink}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-semibold transition-colors ${
+              className={`inline-flex h-8 items-center gap-1.5 rounded-control border px-2.5 text-caption font-medium transition-colors ${
                 deepLinkCopied
-                  ? 'border-emerald-700 bg-emerald-50 text-emerald-900'
-                  : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                  ? 'border-status-good-border bg-status-good-bg text-status-good'
+                  : 'border-border-strong bg-surface text-ink hover:bg-page'
               }`}
-              title="Sao chép liên kết giữ nguyên tầng, phòng, chỉ số, zoom và mốc thời gian"
             >
               {deepLinkCopied ? (
-                <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                <Check className="h-4 w-4 text-status-good" strokeWidth={1.5} aria-hidden="true" />
               ) : (
-                <Link2 className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
+                <Link2 className="h-4 w-4 text-ink-muted" strokeWidth={1.5} aria-hidden="true" />
               )}
               <span>
                 {deepLinkCopied
-                  ? FLOORPLAN_I18N_VI.controls.deepLinkCopied
-                  : FLOORPLAN_I18N_VI.controls.copyDeepLink}
+                  ? fp.controls.deepLinkCopied
+                  : fp.controls.copyDeepLink}
               </span>
             </button>
           )}
@@ -162,11 +148,10 @@ export function TimeComparisonBar({
               type="button"
               data-testid="export-png-btn"
               onClick={onExportPng}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50"
-              title="Tải ảnh PNG chuẩn trình chiếu (bản đồ + chú giải + tóm tắt cảnh báo)"
+              className="inline-flex h-8 items-center gap-1.5 rounded-control border border-border-strong bg-surface px-2.5 text-caption font-medium text-ink transition-colors hover:bg-page"
             >
-              <Download className="h-3.5 w-3.5 text-sky-700" aria-hidden="true" />
-              <span>{FLOORPLAN_I18N_VI.controls.exportPng}</span>
+              <Download className="h-4 w-4 text-primary" strokeWidth={1.5} aria-hidden="true" />
+              <span>{fp.controls.exportPng}</span>
             </button>
           )}
 
@@ -175,32 +160,30 @@ export function TimeComparisonBar({
               type="button"
               data-testid="export-pdf-btn"
               onClick={onExportPdf}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50"
-              title="Xuất báo cáo in / PDF khổ A4 ngang dùng ngay cho cuộc họp"
+              className="inline-flex h-8 items-center gap-1.5 rounded-control border border-border-strong bg-surface px-2.5 text-caption font-medium text-ink transition-colors hover:bg-page"
             >
-              <FileText className="h-3.5 w-3.5 text-rose-700" aria-hidden="true" />
-              <span>{FLOORPLAN_I18N_VI.controls.exportPdf}</span>
+              <FileText className="h-4 w-4 text-status-danger" strokeWidth={1.5} aria-hidden="true" />
+              <span>{fp.controls.exportPdf}</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Sub-bar 1: Event Playback Scrubber & Incident Propagation Readout */}
       {timeMode === 'playback' && (
         <div
           data-testid="playback-subbar"
-          className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-1.5 text-xs"
+          className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2 text-caption"
         >
-          <div className="flex flex-1 flex-wrap items-center gap-2 min-w-[260px]">
+          <div className="flex min-w-[260px] flex-1 flex-wrap items-center gap-2">
             <button
               type="button"
               data-testid="playback-prev-btn"
               disabled={safeFrameIdx <= 0}
               onClick={() => onPlaybackIndexChange?.(Math.max(0, safeFrameIdx - 1))}
-              aria-label={FLOORPLAN_I18N_VI.timeAnalysis.playbackStepPrev}
-              className="flex h-7 w-7 items-center justify-center rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              aria-label={fp.timeAnalysis.playbackStepPrev}
+              className="flex h-8 w-8 items-center justify-center rounded-control border border-border-strong bg-surface text-ink hover:bg-page disabled:opacity-40"
             >
-              <SkipBack className="h-3.5 w-3.5" aria-hidden="true" />
+              <SkipBack className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
             </button>
 
             <button
@@ -208,17 +191,17 @@ export function TimeComparisonBar({
               data-testid="playback-toggle-btn"
               disabled={frames.length < 2}
               onClick={() => onTogglePlay?.()}
-              className="inline-flex h-7 items-center gap-1 rounded border border-sky-700 bg-sky-700 px-2.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-40"
+              className="inline-flex h-8 items-center gap-1.5 rounded-control border border-primary bg-primary px-3 text-caption font-medium text-surface hover:bg-primary/90 disabled:opacity-40"
             >
               {isPlaying ? (
                 <>
-                  <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{FLOORPLAN_I18N_VI.timeAnalysis.playbackPause}</span>
+                  <Pause className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                  <span>{fp.timeAnalysis.playbackPause}</span>
                 </>
               ) : (
                 <>
-                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{FLOORPLAN_I18N_VI.timeAnalysis.playbackPlay}</span>
+                  <Play className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                  <span>{fp.timeAnalysis.playbackPlay}</span>
                 </>
               )}
             </button>
@@ -232,16 +215,16 @@ export function TimeComparisonBar({
                   Math.min(frames.length - 1, safeFrameIdx + 1)
                 )
               }
-              aria-label={FLOORPLAN_I18N_VI.timeAnalysis.playbackStepNext}
-              className="flex h-7 w-7 items-center justify-center rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              aria-label={fp.timeAnalysis.playbackStepNext}
+              className="flex h-8 w-8 items-center justify-center rounded-control border border-border-strong bg-surface text-ink hover:bg-page disabled:opacity-40"
             >
-              <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+              <SkipForward className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
             </button>
 
             <input
               type="range"
               data-testid="playback-slider"
-              aria-label="Thanh tua mốc phát lại sự kiện"
+              aria-label={fp.timeAnalysis.playbackSliderAria}
               min={0}
               max={Math.max(0, frames.length - 1)}
               step={1}
@@ -250,59 +233,58 @@ export function TimeComparisonBar({
               onChange={(e) =>
                 onPlaybackIndexChange?.(Number(e.target.value) || 0)
               }
-              className="h-1.5 min-w-[140px] flex-1 accent-sky-700"
+              className="h-1.5 min-w-[140px] flex-1 accent-primary"
             />
 
             <span
               data-testid="playback-timestamp"
-              className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-800 tabular-nums"
+              className="rounded border border-border-base bg-page px-2 py-0.5 font-mono text-caption font-medium text-ink tabular-nums"
             >
               {activeFrame
-                ? `${formatClockHhMm(activeFrame.timestamp)} (${safeFrameIdx + 1}/${frames.length})`
-                : 'Chưa có mốc lịch sử'}
+                ? `${formatClockHhMm(activeFrame.timestamp, locale)} (${safeFrameIdx + 1}/${frames.length})`
+                : fp.timeAnalysis.playbackNoHistory}
             </span>
           </div>
 
           <div
             data-testid="playback-propagation-summary"
-            className="flex flex-wrap items-center gap-1.5 text-[11px]"
+            className="flex flex-wrap items-center gap-1.5 text-caption"
           >
             {activeFrame && activeFrame.exceedingRooms.length > 0 ? (
               activeFrame.exceedingRooms.slice(0, 4).map((rm) => (
                 <span
                   key={rm.roomId}
-                  className={`rounded border px-2 py-0.5 font-semibold ${
+                  className={`rounded border px-2 py-0.5 font-medium ${
                     rm.propagationRole === 'ORIGIN'
-                      ? 'border-red-400 bg-red-50 text-red-900'
-                      : 'border-amber-400 bg-amber-50 text-amber-950'
+                      ? 'border-status-danger-border bg-status-danger-bg text-status-danger'
+                      : 'border-status-warn-border bg-status-warn-bg text-status-warn'
                   }`}
                 >
                   {rm.shortCode}: {rm.propagationLabelVi}
                 </span>
               ))
             ) : (
-              <span className="text-slate-600">
-                {FLOORPLAN_I18N_VI.timeAnalysis.playbackNoEvents}
+              <span className="text-ink-muted">
+                {fp.timeAnalysis.playbackNoEvents}
               </span>
             )}
           </div>
         </div>
       )}
 
-      {/* Sub-bar 2: Typical Day Hourly Profile Slider (07:00 - 21:00) */}
       {timeMode === 'typical_day' && (
         <div
           data-testid="typical-day-subbar"
-          className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-1.5 text-xs"
+          className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2 text-caption"
         >
-          <div className="flex flex-1 flex-wrap items-center gap-2.5 min-w-[260px]">
-            <span className="font-semibold text-slate-700">
-              Khung giờ ({FLOORPLAN_I18N_VI.timeAnalysis.typicalDayHourRange}):
+          <div className="flex min-w-[260px] flex-1 flex-wrap items-center gap-2.5">
+            <span className="font-medium text-ink">
+              {fp.timeAnalysis.typicalDayHourLabel} ({fp.timeAnalysis.typicalDayHourRange}):
             </span>
             <input
               type="range"
               data-testid="typical-hour-slider"
-              aria-label="Chọn giờ trong ngày điển hình từ 7 giờ đến 21 giờ"
+              aria-label={fp.timeAnalysis.typicalDaySliderAria}
               min={7}
               max={21}
               step={1}
@@ -310,11 +292,11 @@ export function TimeComparisonBar({
               onChange={(e) =>
                 onTypicalHourChange?.(Number(e.target.value) || 15)
               }
-              className="h-1.5 min-w-[160px] flex-1 accent-sky-700"
+              className="h-1.5 min-w-[160px] flex-1 accent-primary"
             />
             <span
               data-testid="typical-hour-label"
-              className="rounded bg-sky-900 px-2 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums"
+              className="rounded border border-primary bg-primary-soft px-2 py-0.5 font-mono text-caption font-semibold text-primary tabular-nums"
             >
               {String(clampedHour).padStart(2, '0')}:00
             </span>
@@ -322,7 +304,7 @@ export function TimeComparisonBar({
           {typicalSummaryNote && (
             <span
               data-testid="typical-day-summary"
-              className="text-[11px] font-medium text-slate-700"
+              className="text-caption font-medium text-ink-muted"
             >
               {typicalSummaryNote}
             </span>

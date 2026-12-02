@@ -71,7 +71,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           bc.close();
         }
       } catch {
-        // Ignore storage errors
+
       }
     }
 
@@ -103,7 +103,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           bc.close();
         }
       } catch {
-        // Ignore storage errors
+
       }
     }
     stompManager.deactivate();
@@ -159,7 +159,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         };
         broadcastChannelAttached = true;
       } catch {
-        // Ignore BroadcastChannel errors
+
       }
     }
 
@@ -180,7 +180,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 }));
 
-// Register HTTP client accessor and STOMP token hooks
 registerAuthTokenAccessor({
   getAccessToken: () => useAuthStore.getState().accessToken,
   getRefreshToken: () => useAuthStore.getState().refreshToken,

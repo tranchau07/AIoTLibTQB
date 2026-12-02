@@ -1,24 +1,33 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Search } from 'lucide-react';
-import { useAuthStore } from '@/features/auth/store';
-import { useRoomsQuery } from '@/features/rooms/queries';
-import { useDevicesQuery } from '@/features/devices/queries';
-import { useRawTelemetryQuery } from '@/features/telemetry/queries';
-import { escapeCsvCell, formatMetrics } from '@/lib/format/metrics';
-import { formatVietnamDateTime } from '@/lib/format/datetime';
-import { ERROR_MESSAGES_VI } from '@/messages/vi';
 import {
+  Button,
   EmptyState,
   ErrorBanner,
-  GradeBadge,
+  FormField,
+  Input,
+  PageHeader,
+  Select,
   Skeleton,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeaderCell,
+  TableRow,
+  TableScroll,
+  TableSurface,
   useToast,
 } from '@/components/ui/primitives';
-import type { TelemetryResponse } from '@/types/api';
-
-const MAX_RAW_QUERY_MS = 24 * 3600 * 1000; // 24 hours (FE-API-11)
+import { useAuthStore } from '@/features/auth/store';
+import { useDevicesQuery } from '@/features/devices/queries';
+import { useRoomsQuery } from '@/features/rooms/queries';
+import { useRawTelemetryQuery } from '@/features/telemetry/queries';
+import { useI18n } from '@/i18n';
+import { formatDateTime } from '@/lib/format/datetime';
+import { escapeCsvCell, formatNumber } from '@/lib/format/metrics';
+import { parseRoomDisplay } from '@/lib/format/roomDisplay';
 
 function toLocalDateTimeInputValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -28,432 +37,377 @@ function toLocalDateTimeInputValue(date: Date): string {
 }
 
 export default function TelemetryExplorerPage() {
-  const capabilities = useAuthStore((s) => s.capabilities);
+  const { t, locale } = useI18n();
   const { pushToast } = useToast();
+  const capabilities = useAuthStore((s) => s.capabilities);
 
   const [mode, setMode] = useState<'room' | 'device'>('room');
-  const [selectedTargetId, setSelectedTargetId] = useState<string>('');
-  const [startLocal, setStartLocal] = useState<string>(() => {
-    const d = new Date(Date.now() - 2 * 3600 * 1000); // Default last 2 hours
-    return toLocalDateTimeInputValue(d);
-  });
-  const [endLocal, setEndLocal] = useState<string>(() =>
-    toLocalDateTimeInputValue(new Date())
-  );
-
-  const [committedParams, setCommittedParams] = useState<{
+  const [targetId, setTargetId] = useState('');
+  const [startInput, setStartInput] = useState('');
+  const [endInput, setEndInput] = useState('');
+  const [submitted, setSubmitted] = useState<{
     mode: 'room' | 'device';
     targetId: string;
-    start: string;
-    end: string;
+    startIso: string;
+    endIso: string;
   } | null>(null);
-
-  const roomsQuery = useRoomsQuery({ page: 0, size: 100 });
-  const devicesQuery = useDevicesQuery(
-    { page: 0, size: 100 },
-    capabilities.canViewRawTelemetry && capabilities.canViewDevices
-  );
-
-  const rooms = useMemo(
-    () => roomsQuery.data?.content ?? [],
-    [roomsQuery.data]
-  );
-  const devices = useMemo(
-    () => devicesQuery.data?.content ?? [],
-    [devicesQuery.data]
-  );
+  const [validationError, setValidationError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (mode === 'room') {
-      if (rooms.length > 0 && !rooms.some((r) => r.id === selectedTargetId)) {
-        setSelectedTargetId(rooms[0].id);
-      }
-    } else {
-      if (
-        devices.length > 0 &&
-        !devices.some((d) => d.id === selectedTargetId)
-      ) {
-        setSelectedTargetId(devices[0].id);
-      }
+    const end = new Date();
+    const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
+    setEndInput(toLocalDateTimeInputValue(end));
+    setStartInput(toLocalDateTimeInputValue(start));
+  }, []);
+
+  const roomsQuery = useRoomsQuery({ page: 0, size: 200 });
+  const devicesQuery = useDevicesQuery(
+    { page: 0, size: 200 },
+    capabilities.canViewDevices || capabilities.canManageDevices
+  );
+
+  const rooms = roomsQuery.data?.content ?? [];
+  const devices = devicesQuery.data?.content ?? [];
+
+  const applyQuickRange = (hours: number) => {
+    const end = new Date();
+    const start = new Date(end.getTime() - hours * 60 * 60 * 1000);
+    setEndInput(toLocalDateTimeInputValue(end));
+    setStartInput(toLocalDateTimeInputValue(start));
+    setValidationError(null);
+  };
+
+  const handleModeChange = (nextMode: 'room' | 'device') => {
+    setMode(nextMode);
+    setTargetId('');
+    setValidationError(null);
+  };
+
+  const handleQuerySubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setValidationError(null);
+
+    if (!targetId) {
+      setSubmitted(null);
+      return;
     }
-  }, [mode, rooms, devices, selectedTargetId]);
 
-  const timeWindowValidation = useMemo(() => {
-    const startMs = new Date(startLocal).getTime();
-    const endMs = new Date(endLocal).getTime();
-
-    if (Number.isNaN(startMs) || Number.isNaN(endMs) || startMs >= endMs) {
-      return {
-        valid: false,
-        message: ERROR_MESSAGES_VI[7001],
-        durationHours: 0,
-      };
+    const startDate = new Date(startInput);
+    const endDate = new Date(endInput);
+    if (
+      Number.isNaN(startDate.getTime()) ||
+      Number.isNaN(endDate.getTime()) ||
+      startDate.getTime() >= endDate.getTime()
+    ) {
+      setValidationError(t.telemetryExplorer.invalidRange);
+      return;
     }
 
-    const diffMs = endMs - startMs;
-    const durationHours = diffMs / (3600 * 1000);
-
-    if (diffMs > MAX_RAW_QUERY_MS) {
-      return {
-        valid: false,
-        message: `Khoảng thời gian tra cứu dữ liệu thô vượt quá giới hạn 24 giờ (${durationHours.toFixed(
-          1
-        )} giờ). Vui lòng thu hẹp phạm vi ≤ 24 giờ để bảo vệ hiệu năng hệ thống.`,
-        durationHours,
-      };
-    }
-
-    return {
-      valid: true,
-      message: null,
-      durationHours,
-      startIso: new Date(startMs).toISOString(),
-      endIso: new Date(endMs).toISOString(),
-    };
-  }, [startLocal, endLocal]);
-
-  const rawQuery = useRawTelemetryQuery({
-    mode: committedParams?.mode ?? mode,
-    targetId: committedParams?.targetId ?? '',
-    start: committedParams?.start ?? '',
-    end: committedParams?.end ?? '',
-    enabled:
-      capabilities.canViewRawTelemetry &&
-      Boolean(committedParams?.targetId) &&
-      Boolean(committedParams?.start) &&
-      Boolean(committedParams?.end),
-  });
-
-  const handleRunQuery = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!timeWindowValidation.valid || !selectedTargetId) return;
-    setCommittedParams({
+    setSubmitted({
       mode,
-      targetId: selectedTargetId,
-      start: timeWindowValidation.startIso!,
-      end: timeWindowValidation.endIso!,
+      targetId,
+      startIso: startDate.toISOString(),
+      endIso: endDate.toISOString(),
     });
   };
 
+  const rawQuery = useRawTelemetryQuery({
+    mode: submitted?.mode ?? mode,
+    targetId: submitted?.targetId ?? '',
+    start: submitted?.startIso ?? '',
+    end: submitted?.endIso ?? '',
+    enabled: Boolean(submitted?.targetId && submitted.startIso && submitted.endIso),
+  });
+
+  const rows = useMemo(() => rawQuery.data ?? [], [rawQuery.data]);
+
   const handleExportCsv = () => {
-    const records: TelemetryResponse[] = rawQuery.data ?? [];
-    if (records.length === 0) return;
+    if (rows.length === 0) return;
 
     const headers = [
-      'timestamp',
-      'hardwareId',
-      'roomId',
-      'temperature',
-      'humidity',
-      'lux',
-      'noiseAvg',
-      'noisePeak',
-      'pm1_0',
-      'pm2_5',
-      'pm10',
-      'comfortScore',
-      'grade',
-      'wifiRssi',
+      t.telemetryExplorer.columns.time,
+      t.telemetryExplorer.columns.device,
+      t.telemetryExplorer.columns.temp,
+      t.telemetryExplorer.columns.humidity,
+      t.telemetryExplorer.columns.lux,
+      t.telemetryExplorer.columns.noiseAvg,
+      t.telemetryExplorer.columns.noisePeak,
+      t.telemetryExplorer.columns.pm25,
+      t.telemetryExplorer.columns.rssi,
     ];
 
-    const rows = records.map((row) =>
-      [
-        row.timestamp,
-        row.metadata?.hardwareId ?? '',
-        row.metadata?.roomId ?? '',
-        row.environment?.temperature ?? '',
-        row.environment?.humidity ?? '',
-        row.environment?.lux ?? '',
-        row.acoustics?.noiseAvg ?? '',
-        row.acoustics?.noisePeak ?? '',
-        row.airQuality?.pm1_0 ?? '',
-        row.airQuality?.pm2_5 ?? '',
-        row.airQuality?.pm10 ?? '',
-        row.comfortScore?.overall ?? '',
-        row.comfortScore?.grade ?? '',
-        row.wifiRssi ?? '',
-      ]
-        .map(escapeCsvCell)
-        .join(',')
-    );
+    const csvLines = [
+      headers.map(escapeCsvCell).join(','),
+      ...rows.map((row) =>
+        [
+          formatDateTime(row.timestamp, locale),
+          row.metadata?.hardwareId ?? row.metadata?.deviceId ?? '',
+          row.environment?.temperature ?? '',
+          row.environment?.humidity ?? '',
+          row.environment?.lux ?? '',
+          row.acoustics?.noiseAvg ?? '',
+          row.acoustics?.noisePeak ?? '',
+          row.airQuality?.pm2_5 ?? '',
+          row.wifiRssi ?? '',
+        ]
+          .map(escapeCsvCell)
+          .join(',')
+      ),
+    ];
 
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob([`\uFEFF${csvLines.join('\n')}`], {
+      type: 'text/csv;charset=utf-8;',
+    });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    const safeTarget = committedParams?.targetId ?? 'telemetry';
-    link.download = `aiot-raw-telemetry-${safeTarget}-${new Date()
+    link.download = `telemetry-${submitted?.mode ?? mode}-${new Date()
       .toISOString()
-      .slice(0, 19)
-      .replace(/[:T]/g, '-')}.csv`;
+      .slice(0, 10)}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
 
     pushToast({
-      title: 'Xuất CSV thành công',
-      message: `Đã kết xuất ${records.length} bản ghi dữ liệu cảm biến thô.`,
+      title: t.telemetryExplorer.exportedToast(rows.length),
+      message: '',
       variant: 'success',
     });
   };
 
-  if (!capabilities.canViewRawTelemetry) {
-    return (
-      <div className="page">
-        <ErrorBanner message={ERROR_MESSAGES_VI[1007]} />
-      </div>
-    );
-  }
-
-  const records = rawQuery.data ?? [];
-
   return (
-    <div className="page">
-      {/* Header */}
-      <div className="page-header">
-        <h1 className="page-title">Dữ liệu cảm biến</h1>
+    <div className="space-y-6">
+      <PageHeader
+        title={t.telemetry.title}
+        actions={
+          <Button
+            variant="secondary"
+            size="md"
+            onClick={handleExportCsv}
+            disabled={rows.length === 0}
+          >
+            {t.telemetry.exportCsv}
+          </Button>
+        }
+      />
 
-        <button
-          type="button"
-          disabled={records.length === 0 || rawQuery.isLoading}
-          onClick={handleExportCsv}
-          className="btn-secondary btn-sm"
-        >
-          <Download className="h-4 w-4" aria-hidden="true" />
-          <span>Xuất CSV</span>
-          {records.length > 0 && <span className="tabular">({records.length})</span>}
-        </button>
-      </div>
-
-      {/* Filter & Time Window Form */}
       <form
-        onSubmit={handleRunQuery}
-        className="card p-4 space-y-3.5"
+        onSubmit={handleQuerySubmit}
+        className="rounded-surface border border-border-base bg-surface p-4"
       >
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {/* Mode Selector */}
-          <div>
-            <span className="label">Chế độ tra cứu</span>
-            <div className="segmented w-full">
-              <button
-                type="button"
-                onClick={() => setMode('room')}
-                className={`segmented-item flex-1 text-center ${mode === 'room' ? 'segmented-item-active' : ''}`}
-              >
-                Phòng đọc
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('device')}
-                className={`segmented-item flex-1 text-center ${mode === 'device' ? 'segmented-item-active' : ''}`}
-              >
-                Thiết bị
-              </button>
-            </div>
-          </div>
-
-          {/* Target Entity Dropdown */}
-          <div>
-            <label htmlFor="explorer-target" className="label">
-              {mode === 'room' ? 'Chọn phòng đọc' : 'Chọn thiết bị cảm biến'}
-            </label>
-            <select
-              id="explorer-target"
-              value={selectedTargetId}
-              onChange={(e) => setSelectedTargetId(e.target.value)}
-              className="select text-xs"
+        <div className="flex flex-wrap items-end gap-3">
+          <FormField
+            label={t.telemetryExplorer.modeLabel}
+            htmlFor="telemetry-mode"
+            className="w-full sm:w-36"
+          >
+            <Select
+              id="telemetry-mode"
+              value={mode}
+              onChange={(e) =>
+                handleModeChange(e.target.value as 'room' | 'device')
+              }
             >
-              {mode === 'room' ? (
-                rooms.length === 0 ? (
-                  <option value="">-- Không có phòng đọc --</option>
-                ) : (
-                  rooms.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name} ({r.code} · Tầng {r.floor})
+              <option value="room">{t.telemetry.modeRoom}</option>
+              <option value="device">{t.telemetry.modeDevice}</option>
+            </Select>
+          </FormField>
+
+          <FormField
+            label={t.telemetryExplorer.targetLabel}
+            htmlFor="telemetry-target"
+            className="w-full sm:min-w-[240px] sm:flex-1"
+          >
+            <Select
+              id="telemetry-target"
+              value={targetId}
+              onChange={(e) => setTargetId(e.target.value)}
+            >
+              <option value="">{t.telemetryExplorer.selectPlaceholder}</option>
+              {mode === 'room'
+                ? rooms.map((r) => {
+                    const parsed = parseRoomDisplay(r);
+                    return (
+                      <option key={r.id} value={r.id}>
+                        {parsed.code ? `${parsed.code} — ${parsed.shortName}` : parsed.shortName}
+                      </option>
+                    );
+                  })
+                : devices.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.hardwareId})
                     </option>
-                  ))
-                )
-              ) : devices.length === 0 ? (
-                <option value="">-- Không có thiết bị --</option>
-              ) : (
-                devices.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name} ({d.hardwareId} · Zone {d.zoneId})
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
+                  ))}
+            </Select>
+          </FormField>
 
-          {/* Start Time */}
-          <div>
-            <label htmlFor="explorer-start" className="label">
-              Từ thời điểm
-            </label>
-            <input
-              id="explorer-start"
+          <FormField
+            label={t.telemetry.startTime}
+            htmlFor="telemetry-start"
+            className="w-full sm:w-[216px]"
+          >
+            <Input
+              id="telemetry-start"
               type="datetime-local"
-              value={startLocal}
-              onChange={(e) => setStartLocal(e.target.value)}
-              className="input text-xs"
+              value={startInput}
+              onChange={(e) => setStartInput(e.target.value)}
             />
-          </div>
+          </FormField>
 
-          {/* End Time */}
-          <div>
-            <label htmlFor="explorer-end" className="label">
-              Đến thời điểm
-            </label>
-            <input
-              id="explorer-end"
+          <FormField
+            label={t.telemetry.endTime}
+            htmlFor="telemetry-end"
+            className="w-full sm:w-[216px]"
+          >
+            <Input
+              id="telemetry-end"
               type="datetime-local"
-              value={endLocal}
-              onChange={(e) => setEndLocal(e.target.value)}
-              className="input text-xs"
+              value={endInput}
+              onChange={(e) => setEndInput(e.target.value)}
             />
+          </FormField>
+
+          <div className="flex w-full justify-end sm:w-auto">
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              className="w-full sm:w-auto"
+              disabled={!targetId || rawQuery.isFetching}
+            >
+              {rawQuery.isFetching
+                ? t.telemetryExplorer.queryingButton
+                : t.telemetryExplorer.queryButton}
+            </Button>
           </div>
         </div>
 
-        {/* Validation Alert */}
-        {!timeWindowValidation.valid && timeWindowValidation.message && (
-          <div
-            role="alert"
-            className="rounded-lg border border-red-200 bg-red-50/70 p-3 text-xs text-red-800"
-          >
-            {timeWindowValidation.message}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border-base pt-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => applyQuickRange(1)}
+            >
+              {t.telemetryExplorer.quickRanges.h1}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => applyQuickRange(6)}
+            >
+              {t.telemetryExplorer.quickRanges.h6}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => applyQuickRange(24)}
+            >
+              {t.telemetryExplorer.quickRanges.h24}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => applyQuickRange(24 * 7)}
+            >
+              {t.telemetryExplorer.quickRanges.d7}
+            </Button>
           </div>
+
+          {submitted && !rawQuery.isLoading && !rawQuery.isError && (
+            <span className="text-caption text-ink-muted tabular-nums">
+              {t.telemetryExplorer.totalRecords(rows.length)}
+            </span>
+          )}
+        </div>
+
+        {validationError && (
+          <p role="alert" className="mt-2 text-caption text-status-danger">
+            {validationError}
+          </p>
         )}
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-            <span>Chọn nhanh:</span>
-            {[1, 6, 12, 24].map((hrs) => (
-              <button
-                key={hrs}
-                type="button"
-                onClick={() => {
-                  const now = new Date();
-                  const start = new Date(now.getTime() - hrs * 3600 * 1000);
-                  setStartLocal(toLocalDateTimeInputValue(start));
-                  setEndLocal(toLocalDateTimeInputValue(now));
-                }}
-                className="btn-secondary btn-sm"
-              >
-                {hrs} giờ qua
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="submit"
-            disabled={
-              !timeWindowValidation.valid ||
-              !selectedTargetId ||
-              rawQuery.isFetching
-            }
-            className="btn-primary btn-sm"
-          >
-            <Search className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{rawQuery.isFetching ? 'Đang truy vấn...' : 'Truy vấn dữ liệu'}</span>
-          </button>
-        </div>
       </form>
 
-      {/* Results View */}
-      <div className="card">
-        {!committedParams ? (
-          <div className="p-6 text-center text-slate-500">
-            <p className="text-sm font-medium">Chưa thực hiện truy vấn</p>
-            <p className="mt-1 text-xs text-slate-400">
-              Hãy chọn phòng hoặc thiết bị và bấm &ldquo;Truy vấn dữ liệu&rdquo; để xem bản tin thô.
-            </p>
-          </div>
-        ) : rawQuery.isLoading ? (
-          <div className="p-5 space-y-3">
-            {Array.from({ length: 6 }).map((_, idx) => (
-              <Skeleton key={idx} className="h-10 w-full" />
-            ))}
-          </div>
-        ) : rawQuery.isError ? (
-          <div className="p-5">
-            <ErrorBanner
-              message="Không thể nạp dữ liệu cảm biến thô từ máy chủ."
-              onRetry={() => void rawQuery.refetch()}
-            />
-          </div>
-        ) : records.length === 0 ? (
-          <div className="p-5">
-            <EmptyState
-              title="Không có bản tin cảm biến trong khoảng thời gian này"
-              description="Vui lòng mở rộng khoảng thời gian hoặc kiểm tra trạng thái trạm đo."
-            />
-          </div>
-        ) : (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
+      {!submitted ? (
+        <EmptyState title={t.telemetryExplorer.emptyPrompt} />
+      ) : rawQuery.isLoading ? (
+        <Skeleton className="h-64 w-full rounded-surface" />
+      ) : rawQuery.isError ? (
+        <ErrorBanner
+          message={t.telemetryExplorer.loadError}
+          onRetry={() => void rawQuery.refetch()}
+        />
+      ) : rows.length === 0 ? (
+        <EmptyState title={t.telemetryExplorer.noResults} />
+      ) : (
+        <TableSurface>
+          <TableScroll>
+            <Table>
+              <TableHead>
                 <tr>
-                  <th>Thời gian</th>
-                  <th>Phòng</th>
-                  <th>Thiết bị</th>
-                  <th className="text-right">Tiện nghi</th>
-                  <th className="text-right">Nhiệt độ</th>
-                  <th className="text-right">Độ ẩm</th>
-                  <th className="text-right">Ánh sáng</th>
-                  <th className="text-right">Độ ồn TB</th>
-                  <th className="text-right">Đỉnh ồn</th>
-                  <th className="text-right">PM2.5</th>
-                  <th className="text-right">Sóng Wi-Fi</th>
+                  <TableHeaderCell>{t.telemetryExplorer.columns.time}</TableHeaderCell>
+                  <TableHeaderCell>{t.telemetryExplorer.columns.device}</TableHeaderCell>
+                  <TableHeaderCell align="right">
+                    {t.telemetryExplorer.columns.temp}
+                  </TableHeaderCell>
+                  <TableHeaderCell align="right">
+                    {t.telemetryExplorer.columns.humidity}
+                  </TableHeaderCell>
+                  <TableHeaderCell align="right">
+                    {t.telemetryExplorer.columns.lux}
+                  </TableHeaderCell>
+                  <TableHeaderCell align="right">
+                    {t.telemetryExplorer.columns.noiseAvg}
+                  </TableHeaderCell>
+                  <TableHeaderCell align="right">
+                    {t.telemetryExplorer.columns.noisePeak}
+                  </TableHeaderCell>
+                  <TableHeaderCell align="right">
+                    {t.telemetryExplorer.columns.pm25}
+                  </TableHeaderCell>
+                  <TableHeaderCell align="right">
+                    {t.telemetryExplorer.columns.rssi}
+                  </TableHeaderCell>
                 </tr>
-              </thead>
-              <tbody>
-                {records.map((r, idx) => (
-                  <tr key={idx}>
-                    <td className="whitespace-nowrap tabular text-slate-500 text-xs">
-                      {formatVietnamDateTime(r.timestamp)}
-                    </td>
-                    <td className="font-medium text-slate-900">
-                      {r.metadata?.roomId ?? '--'}
-                    </td>
-                    <td className="font-mono text-2xs text-slate-600">
-                      {r.metadata?.hardwareId ?? '--'}
-                    </td>
-                    <td className="text-right">
-                      <GradeBadge
-                        grade={r.comfortScore?.grade}
-                        score={r.comfortScore?.overall}
-                      />
-                    </td>
-                    <td className="text-right tabular font-medium text-slate-800">
-                      {formatMetrics.temperature(r.environment?.temperature)}
-                    </td>
-                    <td className="text-right tabular font-medium text-slate-800">
-                      {formatMetrics.humidity(r.environment?.humidity)}
-                    </td>
-                    <td className="text-right tabular font-medium text-slate-800">
-                      {formatMetrics.lux(r.environment?.lux)}
-                    </td>
-                    <td className="text-right tabular font-medium text-slate-800">
-                      {formatMetrics.noise(r.acoustics?.noiseAvg)}
-                    </td>
-                    <td className="text-right tabular text-xs text-slate-500">
-                      {formatMetrics.noise(r.acoustics?.noisePeak)}
-                    </td>
-                    <td className="text-right tabular font-medium text-slate-800">
-                      {formatMetrics.pm(r.airQuality?.pm2_5)}
-                    </td>
-                    <td className="text-right tabular text-xs text-slate-500">
-                      {formatMetrics.rssi(r.wifiRssi)}
-                    </td>
-                  </tr>
+              </TableHead>
+              <TableBody>
+                {rows.map((row) => (
+                  <TableRow key={row.id}>
+                    <TableCell className="whitespace-nowrap text-ink tabular-nums">
+                      {formatDateTime(row.timestamp, locale)}
+                    </TableCell>
+                    <TableCell className="font-mono text-caption text-ink-muted">
+                      {row.metadata?.hardwareId ?? row.metadata?.deviceId ?? '--'}
+                    </TableCell>
+                    <TableCell align="right" className="tabular-nums text-ink">
+                      {formatNumber(row.environment?.temperature, 1, undefined, locale)}
+                    </TableCell>
+                    <TableCell align="right" className="tabular-nums text-ink">
+                      {formatNumber(row.environment?.humidity, 0, undefined, locale)}
+                    </TableCell>
+                    <TableCell align="right" className="tabular-nums text-ink">
+                      {formatNumber(row.environment?.lux, 0, undefined, locale)}
+                    </TableCell>
+                    <TableCell align="right" className="tabular-nums text-ink">
+                      {formatNumber(row.acoustics?.noiseAvg, 1, undefined, locale)}
+                    </TableCell>
+                    <TableCell align="right" className="tabular-nums text-ink">
+                      {formatNumber(row.acoustics?.noisePeak, 1, undefined, locale)}
+                    </TableCell>
+                    <TableCell align="right" className="tabular-nums text-ink">
+                      {formatNumber(row.airQuality?.pm2_5, 1, undefined, locale)}
+                    </TableCell>
+                    <TableCell align="right" className="tabular-nums text-ink-muted">
+                      {formatNumber(row.wifiRssi, 0, undefined, locale)}
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+              </TableBody>
+            </Table>
+          </TableScroll>
+        </TableSurface>
+      )}
     </div>
   );
 }
