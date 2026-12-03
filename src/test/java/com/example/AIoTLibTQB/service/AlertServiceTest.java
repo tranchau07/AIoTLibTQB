@@ -1,6 +1,7 @@
 package com.example.AIoTLibTQB.service;
 import com.example.AIoTLibTQB.document.Alert;
 import com.example.AIoTLibTQB.document.Device;
+import com.example.AIoTLibTQB.document.Permission;
 import com.example.AIoTLibTQB.document.Role;
 import com.example.AIoTLibTQB.document.Room;
 import com.example.AIoTLibTQB.document.RoomThresholdConfig;
@@ -700,7 +701,7 @@ class AlertServiceTest {
                     .map(SimpleGrantedAuthority::new)
                     .toList();
             doReturn(granted).when(auth).getAuthorities();
-            if (!"ADMIN".equals(authorities[0]) && !"ROLE_ADMIN".equals(authorities[0])) {
+            if (!java.util.Arrays.asList(authorities).contains("VIEW_ALL_ZONES")) {
                 when(auth.getName()).thenReturn(username);
             }
             SecurityContext ctx = mock(SecurityContext.class);
@@ -792,7 +793,7 @@ class AlertServiceTest {
         }
 
         @Test
-        @DisplayName("Test 1 (Admin Full Access): ADMIN và ROLE_ADMIN xem toàn bộ zone, đếm toàn bộ unread và ACK/Resolve mọi zone")
+        @DisplayName("Test 1 (Full Zone Access): Tài khoản có VIEW_ALL_ZONES xem toàn bộ zone và ACK/Resolve mọi zone; role ADMIN thiếu VIEW_ALL_ZONES vẫn bị chặn")
         void admin_fullAccess_seesAllZonesAndHandlesAnyZone() {
             Alert alertA = Alert.builder().id("a-A").zoneId("ZONE_A").status(AlertStatus.FIRING).type(AlertType.NOISE_EXCEEDED).build();
             Alert alertB = Alert.builder().id("a-B").zoneId("ZONE_B").status(AlertStatus.FIRING).type(AlertType.AIR_UNHEALTHY).build();
@@ -804,8 +805,11 @@ class AlertServiceTest {
             when(alertRepository.findById("a-C")).thenReturn(Optional.of(alertC));
             when(alertRepository.save(any(Alert.class))).thenAnswer(inv -> inv.getArgument(0));
 
-            for (String adminAuthority : List.of("ADMIN", "ROLE_ADMIN")) {
-                SecurityContext ctx = buildSecurityContext("admin_user", adminAuthority);
+            for (String[] authorities : List.of(
+                    new String[]{"ADMIN", "VIEW_ALL_ZONES"},
+                    new String[]{"LIBRARIAN", "VIEW_ALL_ZONES"}
+            )) {
+                SecurityContext ctx = buildSecurityContext("global_user", authorities);
                 try (MockedStatic<SecurityContextHolder> holder = mockStatic(SecurityContextHolder.class)) {
                     holder.when(SecurityContextHolder::getContext).thenReturn(ctx);
 
@@ -817,15 +821,27 @@ class AlertServiceTest {
                     long unread = scopedAlertService.getUnreadCount();
                     assertThat(unread).isEqualTo(3L);
 
-                    AlertResponse ackB = scopedAlertService.acknowledgeAlert("a-B", "admin_user");
+                    AlertResponse ackB = scopedAlertService.acknowledgeAlert("a-B", "global_user");
                     assertThat(ackB.getStatus()).isEqualTo(AlertStatus.ACKNOWLEDGED);
 
-                    AlertResponse resC = scopedAlertService.resolveAlert("a-C", "admin_user");
+                    AlertResponse resC = scopedAlertService.resolveAlert("a-C", "global_user");
                     assertThat(resC.getStatus()).isEqualTo(AlertStatus.RESOLVED);
                 }
 
                 alertB.setStatus(AlertStatus.FIRING);
                 alertC.setStatus(AlertStatus.FIRING);
+            }
+
+            User adminWithoutPermission = User.builder().username("bare_admin").assignedZones(Set.of()).build();
+            SecurityContext bareAdminCtx = buildSecurityContext("bare_admin", "ADMIN", "VIEW_ALERTS");
+            try (MockedStatic<SecurityContextHolder> holder = mockStatic(SecurityContextHolder.class)) {
+                holder.when(SecurityContextHolder::getContext).thenReturn(bareAdminCtx);
+                when(userRepository.findByUsername("bare_admin")).thenReturn(Optional.of(adminWithoutPermission));
+
+                assertThatThrownBy(() -> scopedAlertService.acknowledgeAlert("a-B", "bare_admin"))
+                        .isInstanceOf(AppException.class)
+                        .extracting(e -> ((AppException) e).getErrorCode())
+                        .isEqualTo(ErrorCode.ZONE_ACCESS_DENIED);
             }
 
             ArgumentCaptor<Query> queryCaptor = ArgumentCaptor.forClass(Query.class);
@@ -834,7 +850,9 @@ class AlertServiceTest {
                 assertThat(captured.getQueryObject().containsKey("$or")).isFalse();
                 assertThat(captured.getQueryObject().containsKey("_id")).isFalse();
             }
-            verifyNoInteractions(userRepository, deviceRepository);
+            verify(userRepository, times(1)).findByUsername("bare_admin");
+            verifyNoMoreInteractions(userRepository);
+            verifyNoInteractions(deviceRepository);
         }
 
         @Test
@@ -2178,7 +2196,8 @@ class AlertServiceTest {
                     emailService
             );
 
-            Role adminRole = Role.builder().name("ADMIN").build();
+            Permission viewAllZones = Permission.builder().name("VIEW_ALL_ZONES").build();
+            Role adminRole = Role.builder().name("ADMIN").permissions(Set.of(viewAllZones)).build();
             Role libRole = Role.builder().name("LIBRARIAN").build();
 
             User admin = User.builder()

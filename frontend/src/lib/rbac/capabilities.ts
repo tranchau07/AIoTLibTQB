@@ -8,6 +8,7 @@ export interface CapabilityMatrix {
   isMaintenance: boolean;
   isViewer: boolean;
   isUser: boolean;
+  hasAllZones: boolean;
   canViewDashboard: boolean;
   canViewFloorplan: boolean;
   canViewRoomDetail: boolean;
@@ -37,20 +38,11 @@ export function buildCapabilities(scope: ParsedScope): CapabilityMatrix {
   const isMaintenance = hasAnyAuthority(scope, 'MAINTENANCE');
   const isViewer = hasAnyAuthority(scope, 'VIEWER');
   const isUser = hasAnyAuthority(scope, 'USER');
-  const hasExplicitPermissions = scope.permissions.size > 0;
 
   const canViewTelemetry = hasAnyAuthority(
     scope,
-    'ADMIN',
-    'LIBRARIAN',
-    'ZONE_MANAGER',
-    'MAINTENANCE',
-    'VIEWER',
-    'USER',
-    'READ_SENSOR_DATA',
-    'READ_SENSOR_DETAIL',
     'VIEW_ZONE_SUMMARY',
-    'VIEW_ANALYTICS'
+    'READ_SENSOR_DATA'
   );
 
   return {
@@ -61,69 +53,29 @@ export function buildCapabilities(scope: ParsedScope): CapabilityMatrix {
     isMaintenance,
     isViewer,
     isUser,
+    hasAllZones: hasAnyAuthority(scope, 'VIEW_ALL_ZONES'),
     canViewDashboard: canViewTelemetry,
     canViewFloorplan: canViewTelemetry,
     canViewRoomDetail: canViewTelemetry,
-    canViewRawTelemetry: hasAnyAuthority(
-      scope,
-      'ADMIN',
-      'LIBRARIAN',
-      'ZONE_MANAGER',
-      'MAINTENANCE',
-      'READ_SENSOR_DETAIL'
-    ),
-    canManageRooms: hasAnyAuthority(
-      scope,
-      'ADMIN',
-      'LIBRARIAN',
-      'MANAGE_ZONES'
-    ),
-    canEditFurniture: hasAnyAuthority(
-      scope,
-      'ADMIN',
-      'LIBRARIAN',
-      'MAINTENANCE',
-      'MANAGE_ZONES'
-    ),
+    canViewRawTelemetry: hasAnyAuthority(scope, 'READ_SENSOR_DETAIL'),
+    canManageRooms: hasAnyAuthority(scope, 'MANAGE_ZONES'),
+    canEditFurniture: hasAnyAuthority(scope, 'EDIT_FURNITURE', 'MANAGE_ZONES'),
     canDeleteRoom: isAdmin,
     canViewDevices: hasAnyAuthority(
       scope,
-      'ADMIN',
-      'LIBRARIAN',
-      'ZONE_MANAGER',
-      'MAINTENANCE',
       'VIEW_DEVICE_STATUS',
       'MANAGE_DEVICES'
     ),
-    canManageDevices: hasAnyAuthority(
-      scope,
-      'ADMIN',
-      'LIBRARIAN',
-      'MANAGE_DEVICES'
-    ),
+    canManageDevices: hasAnyAuthority(scope, 'MANAGE_DEVICES'),
     canDeleteDevice: isAdmin,
-    canViewAlerts:
-      isAdmin ||
-      hasAnyAuthority(scope, 'VIEW_ALERTS') ||
-      (!hasExplicitPermissions &&
-        hasAnyAuthority(
-          scope,
-          'LIBRARIAN',
-          'ZONE_MANAGER',
-          'MAINTENANCE',
-          'VIEWER'
-        )),
-    canAcknowledgeAlert:
-      isAdmin ||
-      hasAnyAuthority(scope, 'ACKNOWLEDGE_ALERT', 'MANAGE_ALERT_CONFIG') ||
-      (!hasExplicitPermissions &&
-        hasAnyAuthority(scope, 'LIBRARIAN', 'ZONE_MANAGER', 'MAINTENANCE')),
-    canResolveAlert:
-      isAdmin ||
-      hasAnyAuthority(scope, 'ACKNOWLEDGE_ALERT', 'MANAGE_ALERT_CONFIG') ||
-      (!hasExplicitPermissions &&
-        hasAnyAuthority(scope, 'LIBRARIAN', 'ZONE_MANAGER', 'MAINTENANCE')),
-    canManageUsers: hasAnyAuthority(scope, 'ADMIN', 'MANAGE_USERS'),
-    canManageRoles: hasAnyAuthority(scope, 'ADMIN', 'MANAGE_ROLES'),
+    canViewAlerts: hasAnyAuthority(scope, 'VIEW_ALERTS'),
+    canAcknowledgeAlert: hasAnyAuthority(scope, 'ACKNOWLEDGE_ALERT'),
+    canResolveAlert: hasAnyAuthority(
+      scope,
+      'ACKNOWLEDGE_ALERT',
+      'MANAGE_ALERT_CONFIG'
+    ),
+    canManageUsers: hasAnyAuthority(scope, 'MANAGE_USERS'),
+    canManageRoles: hasAnyAuthority(scope, 'MANAGE_ROLES'),
   };
 }

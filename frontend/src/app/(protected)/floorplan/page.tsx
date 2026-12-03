@@ -1524,7 +1524,7 @@ export default function FloorplanPage() {
   }, [allBuildingRooms]);
 
   const alertZoneContextRef = useRef({
-    isAdmin: false,
+    hasAllZones: false,
     assignedZones: undefined as readonly string[] | undefined,
     allowedRoomIds: new Set<string>(),
     allowedDeviceIds: new Set<string>(),
@@ -1543,12 +1543,12 @@ export default function FloorplanPage() {
       }
     }
     alertZoneContextRef.current = {
-      isAdmin: capabilities.isAdmin,
+      hasAllZones: capabilities.hasAllZones,
       assignedZones: userZones,
       allowedRoomIds: roomIds,
       allowedDeviceIds: devIds,
     };
-  }, [capabilities.isAdmin, currentUser?.assignedZones, allDevices]);
+  }, [capabilities.hasAllZones, currentUser?.assignedZones, allDevices]);
 
   useEffect(() => {
     if (isStudentView || !capabilities.canViewAlerts) return;
@@ -1557,7 +1557,7 @@ export default function FloorplanPage() {
       if (
         !isAlertInUserZones(
           incoming,
-          ctx.isAdmin,
+          ctx.hasAllZones,
           ctx.assignedZones,
           ctx.allowedRoomIds,
           ctx.allowedDeviceIds

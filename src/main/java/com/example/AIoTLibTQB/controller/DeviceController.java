@@ -31,7 +31,7 @@ public class DeviceController {
     DeviceService deviceService;
     DiscoveredDeviceService discoveredDeviceService;
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN')")
+    @PreAuthorize("hasAuthority('MANAGE_DEVICES')")
     @GetMapping("/discovered")
     public ApiResponse<List<DiscoveredDeviceResponse>> getDiscovered() {
         return ApiResponse.<List<DiscoveredDeviceResponse>>builder()
@@ -39,6 +39,7 @@ public class DeviceController {
                 .build();
     }
 
+    @PreAuthorize("hasAuthority('MANAGE_DEVICES')")
     @PostMapping({"", "/register"})
     public ApiResponse<DeviceRegistrationResponse> register(
             @RequestBody @Valid DeviceRegistrationRequest request) {
@@ -47,6 +48,7 @@ public class DeviceController {
                 .build();
     }
 
+    @PreAuthorize("hasAuthority('MANAGE_DEVICES')")
     @PutMapping("/{id}")
     public ApiResponse<DeviceResponse> update(
             @PathVariable String id,
@@ -56,7 +58,7 @@ public class DeviceController {
                 .build();
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'DEVICE')")
+    @PreAuthorize("hasAuthority('WRITE_SENSOR_DATA')")
     @PostMapping("/{id}/heartbeat")
     public ApiResponse<Void> heartbeat(@PathVariable String id) {
         deviceService.updateLastSeen(id);
@@ -71,6 +73,7 @@ public class DeviceController {
                 .build();
     }
 
+    @PreAuthorize("hasAuthority('VIEW_DEVICE_STATUS')")
     @GetMapping
     public ApiResponse<PageResponse<DeviceResponse>> getAll(
             @RequestParam(defaultValue = "0") int page,
@@ -85,6 +88,7 @@ public class DeviceController {
                 .build();
     }
 
+    @PreAuthorize("hasAuthority('VIEW_DEVICE_STATUS')")
     @GetMapping("/{id}")
     public ApiResponse<DeviceResponse> getById(@PathVariable String id) {
         return ApiResponse.<DeviceResponse>builder()
@@ -92,6 +96,7 @@ public class DeviceController {
                 .build();
     }
 
+    @PreAuthorize("hasAuthority('VIEW_DEVICE_STATUS')")
     @GetMapping("/zone/{zoneId}")
     public ApiResponse<List<DeviceResponse>> getByZone(@PathVariable String zoneId) {
         return ApiResponse.<List<DeviceResponse>>builder()
@@ -99,6 +104,7 @@ public class DeviceController {
                 .build();
     }
 
+    @PreAuthorize("hasAuthority('MANAGE_DEVICES')")
     @PostMapping("/{id}/regenerate-key")
     public ApiResponse<DeviceRegistrationResponse> regenerateKey(@PathVariable String id) {
         return ApiResponse.<DeviceRegistrationResponse>builder()
@@ -106,6 +112,7 @@ public class DeviceController {
                 .build();
     }
 
+    @PreAuthorize("hasAuthority('MANAGE_DEVICES')")
     @PatchMapping("/{id}/status")
     public ApiResponse<DeviceResponse> toggleStatus(
             @PathVariable String id,
@@ -115,6 +122,7 @@ public class DeviceController {
                 .build();
     }
 
+    @PreAuthorize("hasAuthority('ADMIN')")
     @DeleteMapping("/{id}")
     public ApiResponse<Void> delete(@PathVariable String id) {
         deviceService.delete(id);

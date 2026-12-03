@@ -1,10 +1,10 @@
 # Hướng Dẫn Kiểm Thử & Nghiệm Thu / Testing & Verification Guide
 
-> **Tình trạng kiểm chứng thực tế tại commit `e206162` / Verified Baseline (`e206162`):**
-> - **Backend Maven Tests:** `32` lớp kiểm thử / `281` test cases — **PASSED** (`./mvnw test`)
+> **Tình trạng kiểm chứng / Verified Test Totals:**
+> - **Backend Maven Tests:** `35` lớp kiểm thử / `307` test cases — **PASSED** (`./mvnw test`)
 > - **Frontend Typecheck:** `npx tsc --noEmit` — **PASSED (0 errors)**
-> - **Frontend Vitest + A11y (`axe-core`):** `13` test suites / `146` test cases — **PASSED** (`npm test`)
-> - **Frontend Production Build:** `next build` (`output: 'standalone'`, `16` routes) — **PASSED**
+> - **Frontend Vitest + A11y (`axe-core`):** `23` test files / `205` test cases — **PASSED** (`npm test`)
+> - **Frontend Production Build:** `next build` (`output: 'standalone'`) — **PASSED**
 > - **CI/CD Status:** Đã thiết lập pipeline GitHub Actions tại [`.github/workflows/ci-cd.yml`](../../.github/workflows/ci-cd.yml) — tự động chạy kiểm thử Backend (`./mvnw test`), Frontend (`typecheck`, `vitest`, `next build`) và Simulator (`npm test`) trên mọi Pull Request & push `main`.
 
 ---
@@ -13,18 +13,18 @@
 
 ### Lệnh chạy / Commands
 ```bash
-# Chạy toàn bộ 32 test classes (281 tests)
+# Chạy toàn bộ 35 test classes (307 tests)
 ./mvnw test
 
 # Chạy một class cụ thể (ví dụ kiểm tra Alert hoặc Telemetry)
 ./mvnw test -Dtest=AlertServiceTest
-./mvnw test -Dtest=MqttMessageDispatcherServiceTest
+./mvnw test -Dtest=ZoneAccessServiceTest
 ```
 
-### Phân bổ 32 Lớp Kiểm Thử trong [`src/test/java/`](../../src/test/java/com/example/AIoTLibTQB)
+### Phân bổ 35 Lớp Kiểm Thử trong [`src/test/java/`](../../src/test/java/com/example/AIoTLibTQB)
 - **`configuration/` (`5` lớp)**: `ApplicationInitConfigTest`, `CustomJwtDecoderTest`, `JwtAuthenticationEntryPointTest`, `RateLimitFilterTest`, `StompChannelInterceptorTest`.
-- **`controller/` & `exception/` (`7` lớp)**: `AlertControllerTest`, `PermissionControllerTest`, `PublicControllerTest`, `RoleControllerTest`, `TelemetryControllerTest`, `TelemetryOverviewTest`, `GlobalExceptionHandlerTest`.
-- **`service/` (`20` lớp)**: `AlertServiceTest` *(2,969 dòng bao phủ FSM, dual noise peak, zone isolation, workflow, snooze)*, `AlertEmailNotificationServiceTest`, `AuthenticationServiceTest`, `ComfortScoreServiceTest`, `DeviceMetadataCacheTest`, `DeviceServiceTest`, `DeviceWatchdogServiceTest`, `DiscoveredDeviceServiceTest`, `IntrospectServiceTest`, `LatestTelemetryCacheTest`, `MqttMessageDispatcherServiceTest`, `PermissionServiceTest`, `RealtimePublisherImplTest`, `RoleServiceTest`, `RoomFurnitureTest` *(chống chồng lấn SAT & optimistic locking 5007)*, `RoomServiceTest`, `TelemetryConflationServiceTest`, `TelemetrySanitizerServiceTest`, `TelemetryServiceTest`, `UserServiceTest`.
+- **`controller/`, `exception/` & `mapper/` (`8` lớp)**: `AlertControllerTest`, `PermissionControllerTest`, `PublicControllerTest`, `RoleControllerTest`, `TelemetryControllerTest`, `TelemetryOverviewTest`, `GlobalExceptionHandlerTest`, `UserMapperTest`.
+- **`service/` (`22` lớp)**: `AlertServiceTest`, `AlertEmailNotificationServiceTest`, `AuthenticationServiceTest`, `ComfortScoreServiceTest`, `DeviceMetadataCacheTest`, `DeviceServiceTest`, `DeviceWatchdogServiceTest`, `DiscoveredDeviceServiceTest`, `IntrospectServiceTest`, `LatestTelemetryCacheTest`, `MqttMessageDispatcherServiceTest`, `PermissionServiceTest`, `RealtimePublisherImplTest`, `RoleServiceTest`, `RoomFurnitureTest`, `RoomServiceTest`, `TelemetryConflationServiceTest`, `TelemetrySanitizerServiceTest`, `TelemetryServiceTest`, `UserServiceTest`, `ZoneAccessServiceTest` *(kèm `AlertRuleEngineConsistencyTest`)*.
 
 ---
 
@@ -34,11 +34,12 @@
 ```bash
 cd frontend
 npm run typecheck    # Kiểm tra kiểu TypeScript nghiêm ngặt (tsc --noEmit)
-npm test             # Chạy 13 Vitest suites / 146 tests
+npm test             # Chạy 23 Vitest files / 205 tests
 npm run build        # Kiểm tra đóng gói Next.js standalone cho Docker
 ```
 
-### Danh mục 13 Test Suites trong [`frontend/src/lib/__tests__/`](../../frontend/src/lib/__tests__)
+### Danh mục 23 Test Files trong [`frontend/src/`](../../frontend/src)
+0. `lib/rbac/__tests__/capabilities.test.ts` & `features/zones/__tests__/default-zone.test.ts` — Phân quyền thuần permission (`VIEW_ALL_ZONES`, `EDIT_FURNITURE`) & suy dẫn phân khu chuẩn (`defaultZoneForRoom`).
 1. `core-standard.test.ts` — Core HTTP envelope, RBAC `CapabilityMatrix`, error mapping, formatters.
 2. `floorplan-manager-layout.test.tsx` — Bố cục max-space cho Quản lý, Dải tóm tắt lọc bản đồ, đồng bộ responsive.
 3. `floor-room-tree.test.tsx` — Cây điều hướng WAI-ARIA Tree View (`↑↓←→`, `Home`/`End`, tìm kiếm, đồng bộ 2 chiều).

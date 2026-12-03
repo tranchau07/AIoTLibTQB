@@ -10,21 +10,17 @@ import com.example.AIoTLibTQB.enums.ErrorCode;
 import com.example.AIoTLibTQB.exception.AppException;
 import com.example.AIoTLibTQB.repository.DeviceRepository;
 import lombok.AccessLevel;
-import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.experimental.NonFinal;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import com.example.AIoTLibTQB.document.User;
 import com.example.AIoTLibTQB.dto.request.DeviceUpdateRequest;
 import com.example.AIoTLibTQB.dto.response.PageResponse;
 import com.example.AIoTLibTQB.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -47,6 +43,8 @@ public class DeviceService {
     DeviceMetadataCache deviceMetadataCache;
     @NonFinal
     AlertService alertService;
+    @NonFinal
+    ZoneAccessService zoneAccessService;
 
     public DeviceService(
             DeviceRepository deviceRepository,
@@ -56,7 +54,19 @@ public class DeviceService {
             DiscoveredDeviceService discoveredDeviceService,
             @Autowired(required = false) DeviceMetadataCache deviceMetadataCache) {
         this(deviceRepository, passwordEncoder, authenticationService, userRepository,
-                discoveredDeviceService, deviceMetadataCache, null);
+                discoveredDeviceService, deviceMetadataCache, null, null);
+    }
+
+    public DeviceService(
+            DeviceRepository deviceRepository,
+            PasswordEncoder passwordEncoder,
+            AuthenticationService authenticationService,
+            UserRepository userRepository,
+            DiscoveredDeviceService discoveredDeviceService,
+            @Autowired(required = false) DeviceMetadataCache deviceMetadataCache,
+            @Autowired(required = false) AlertService alertService) {
+        this(deviceRepository, passwordEncoder, authenticationService, userRepository,
+                discoveredDeviceService, deviceMetadataCache, alertService, null);
     }
 
     @Autowired
@@ -67,7 +77,8 @@ public class DeviceService {
             UserRepository userRepository,
             DiscoveredDeviceService discoveredDeviceService,
             @Autowired(required = false) DeviceMetadataCache deviceMetadataCache,
-            @Autowired(required = false) AlertService alertService) {
+            @Autowired(required = false) AlertService alertService,
+            @Autowired(required = false) ZoneAccessService zoneAccessService) {
         this.deviceRepository = deviceRepository;
         this.passwordEncoder = passwordEncoder;
         this.authenticationService = authenticationService;
@@ -75,11 +86,18 @@ public class DeviceService {
         this.discoveredDeviceService = discoveredDeviceService;
         this.deviceMetadataCache = deviceMetadataCache;
         this.alertService = alertService;
+        this.zoneAccessService = zoneAccessService;
+    }
+
+    private ZoneAccessService resolveZoneAccess() {
+        return zoneAccessService != null
+                ? zoneAccessService
+                : new ZoneAccessService(userRepository, deviceRepository);
     }
 
     private static final long ONLINE_THRESHOLD_MINUTES = 5L;
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN')")
+    @PreAuthorize("hasAuthority('MANAGE_DEVICES')")
     public DeviceRegistrationResponse register(DeviceRegistrationRequest request) {
 
         return deviceRepository.findByHardwareId(request.getHardwareId())
@@ -91,7 +109,7 @@ public class DeviceService {
                 .orElseGet(() -> createNewDevice(request));
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN')")
+    @PreAuthorize("hasAuthority('MANAGE_DEVICES')")
     public DeviceRegistrationResponse regenerateApiKey(String deviceId) {
         Device device = findById(deviceId);
         String rawKey = generateAndHashApiKey(device);
@@ -120,39 +138,35 @@ public class DeviceService {
         return AuthenticationResponse.builder().token(token).build();
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN')")
+    @PreAuthorize("hasAuthority('VIEW_DEVICE_STATUS')")
     public List<DeviceResponse> getAll() {
+        ZoneAccessService.ZoneScope scope = resolveZoneAccess().currentScope();
+        if (scope.fullAccess()) {
+            return deviceRepository.findAll().stream()
+                    .map(this::toDeviceResponse)
+                    .collect(Collectors.toList());
+        }
         return deviceRepository.findAll().stream()
+                .filter(d -> scope.allows(d.getZoneId()))
                 .map(this::toDeviceResponse)
                 .collect(Collectors.toList());
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'ZONE_MANAGER', 'MAINTENANCE', 'VIEWER', 'USER')")
+    @PreAuthorize("hasAuthority('VIEW_DEVICE_STATUS')")
     public PageResponse<DeviceResponse> getAll(Pageable pageable, String zoneId, String roomId) {
-        var auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null) {
-            boolean isFullAccess = auth.getAuthorities().stream()
-                    .anyMatch(a -> "ADMIN".equals(a.getAuthority()) || "ROLE_ADMIN".equals(a.getAuthority())
-                            || "LIBRARIAN".equals(a.getAuthority()) || "ROLE_LIBRARIAN".equals(a.getAuthority())
-                            || "MAINTENANCE".equals(a.getAuthority()) || "ROLE_MAINTENANCE".equals(a.getAuthority()));
-            boolean isZoneManager = !isFullAccess && auth.getAuthorities().stream()
-                    .anyMatch(a -> "ZONE_MANAGER".equals(a.getAuthority()) || "ROLE_ZONE_MANAGER".equals(a.getAuthority()));
-            if (isZoneManager) {
-                User user = userRepository.findByUsername(auth.getName()).orElse(null);
-                java.util.Set<String> allowedZones = (user != null && user.getAssignedZones() != null)
-                        ? user.getAssignedZones()
-                        : java.util.Set.of();
-                if (zoneId != null && !zoneId.isBlank() && !allowedZones.contains(zoneId)) {
-                    throw new AppException(ErrorCode.ZONE_ACCESS_DENIED);
-                }
-                List<Device> devices = deviceRepository.findAll().stream()
-                        .filter(d -> d.getZoneId() != null && allowedZones.contains(d.getZoneId()))
-                        .filter(d -> zoneId == null || zoneId.isBlank() || zoneId.equals(d.getZoneId()))
-                        .filter(d -> roomId == null || roomId.isBlank() || roomId.equals(d.getRoomId()))
-                        .collect(Collectors.toList());
-                return toPageResponse(devices, pageable);
+        ZoneAccessService.ZoneScope scope = resolveZoneAccess().currentScope();
+        if (!scope.fullAccess()) {
+            if (zoneId != null && !zoneId.isBlank() && !scope.allows(zoneId)) {
+                throw new AppException(ErrorCode.ZONE_ACCESS_DENIED);
             }
+            List<Device> devices = deviceRepository.findAll().stream()
+                    .filter(d -> scope.allows(d.getZoneId()))
+                    .filter(d -> zoneId == null || zoneId.isBlank() || zoneId.trim().equals(d.getZoneId()))
+                    .filter(d -> roomId == null || roomId.isBlank() || roomId.equals(d.getRoomId()))
+                    .collect(Collectors.toList());
+            return toPageResponse(devices, pageable);
         }
+
         if (zoneId != null && !zoneId.isBlank()) {
             List<Device> devices = deviceRepository.findByZoneId(zoneId);
             if (roomId != null && !roomId.isBlank()) {
@@ -201,54 +215,23 @@ public class DeviceService {
                 .build();
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'ZONE_MANAGER', 'MAINTENANCE')")
+    @PreAuthorize("hasAuthority('VIEW_DEVICE_STATUS')")
     public DeviceResponse getById(String id) {
         Device device = findById(id);
-        var auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null) {
-            boolean isFullAccess = auth.getAuthorities().stream()
-                    .anyMatch(a -> "ADMIN".equals(a.getAuthority()) || "ROLE_ADMIN".equals(a.getAuthority())
-                            || "LIBRARIAN".equals(a.getAuthority()) || "ROLE_LIBRARIAN".equals(a.getAuthority())
-                            || "MAINTENANCE".equals(a.getAuthority()) || "ROLE_MAINTENANCE".equals(a.getAuthority()));
-            boolean isZoneManager = !isFullAccess && auth.getAuthorities().stream()
-                    .anyMatch(a -> "ZONE_MANAGER".equals(a.getAuthority()) || "ROLE_ZONE_MANAGER".equals(a.getAuthority()));
-            if (isZoneManager) {
-                User user = userRepository.findByUsername(auth.getName()).orElse(null);
-                java.util.Set<String> allowedZones = (user != null && user.getAssignedZones() != null)
-                        ? user.getAssignedZones()
-                        : java.util.Set.of();
-                if (device.getZoneId() != null && !allowedZones.contains(device.getZoneId())) {
-                    throw new AppException(ErrorCode.ZONE_ACCESS_DENIED);
-                }
-            }
-        }
+        resolveZoneAccess().assertDevice(device);
         return toDeviceResponse(device);
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'ZONE_MANAGER')")
+    @PreAuthorize("hasAuthority('VIEW_DEVICE_STATUS')")
     public List<DeviceResponse> getByZone(String zoneId) {
-        var auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null) {
-            boolean isFullAccess = auth.getAuthorities().stream()
-                    .anyMatch(a -> "ADMIN".equals(a.getAuthority()) || "ROLE_ADMIN".equals(a.getAuthority())
-                            || "LIBRARIAN".equals(a.getAuthority()) || "ROLE_LIBRARIAN".equals(a.getAuthority()));
-
-            if (!isFullAccess) {
-                String username = auth.getName();
-                User user = userRepository.findByUsername(username)
-                        .orElseThrow(() -> new AppException(ErrorCode.UNAUTHENTICATED));
-                if (user.getAssignedZones() == null || !user.getAssignedZones().contains(zoneId)) {
-                    throw new AppException(ErrorCode.ZONE_ACCESS_DENIED);
-                }
-            }
-        }
+        resolveZoneAccess().assertZone(zoneId);
 
         return deviceRepository.findByZoneId(zoneId).stream()
                 .map(this::toDeviceResponse)
                 .collect(Collectors.toList());
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN')")
+    @PreAuthorize("hasAuthority('MANAGE_DEVICES')")
     public DeviceResponse update(String id, DeviceUpdateRequest request) {
         Device device = findById(id);
 
@@ -256,7 +239,9 @@ public class DeviceService {
             device.setName(request.getName());
         }
         if (request.getZoneId() != null && !request.getZoneId().isBlank()) {
-            device.setZoneId(request.getZoneId());
+            String normalizedZone = request.getZoneId().trim();
+            resolveZoneAccess().assertKnownZone(normalizedZone);
+            device.setZoneId(normalizedZone);
         }
         if (request.getRoomId() != null) {
             device.setRoomId(request.getRoomId().isBlank() ? null : request.getRoomId().trim());
@@ -284,7 +269,7 @@ public class DeviceService {
         return toDeviceResponse(saved);
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN')")
+    @PreAuthorize("hasAuthority('MANAGE_DEVICES')")
     public DeviceResponse toggleStatus(String id, boolean active) {
         Device device = findById(id);
         device.setActive(active);
@@ -323,10 +308,12 @@ public class DeviceService {
     }
 
     private DeviceRegistrationResponse createNewDevice(DeviceRegistrationRequest request) {
+        resolveZoneAccess().assertKnownZone(request.getZoneId());
+        String normalizedZone = request.getZoneId() != null ? request.getZoneId().trim() : null;
         Device device = Device.builder()
                 .name(request.getName())
                 .hardwareId(request.getHardwareId())
-                .zoneId(request.getZoneId())
+                .zoneId(normalizedZone)
                 .roomId(request.getRoomId())
                 .posX(request.getPosX())
                 .posY(request.getPosY())

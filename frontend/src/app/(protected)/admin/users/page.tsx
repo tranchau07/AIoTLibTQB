@@ -33,6 +33,7 @@ import {
   useUpdateUserMutation,
   useUsersQuery,
 } from '@/features/iam/queries';
+import { useZonesQuery } from '@/features/zones/queries';
 import { useI18n } from '@/i18n';
 import { MISSING_METRIC_PLACEHOLDER } from '@/lib/format/metrics';
 import { ApiError } from '@/lib/http/error-mapper';
@@ -67,6 +68,11 @@ export default function AdminUsersPage() {
 
   const usersQuery = useUsersQuery({ page, size: pageSize });
   const rolesQuery = useRolesQuery(capabilities.canManageUsers);
+  const zonesQuery = useZonesQuery(capabilities.canManageUsers);
+  const zoneOptions = (zonesQuery.data ?? []).map((z) => ({
+    id: z.id,
+    label: `${z.id} · ${z.name}`,
+  }));
 
   const createUserMutation = useCreateUserMutation();
   const updateUserMutation = useUpdateUserMutation();
@@ -518,9 +524,7 @@ export default function AdminUsersPage() {
               <button
                 type="button"
                 onClick={() =>
-                  setNewZonesText(
-                    t.users.presetZones.map((z) => z.id).join(', ')
-                  )
+                  setNewZonesText(zoneOptions.map((z) => z.id).join(', '))
                 }
                 className="text-caption font-medium text-primary hover:underline"
               >
@@ -528,7 +532,7 @@ export default function AdminUsersPage() {
               </button>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {t.users.presetZones.map((z) => {
+              {zoneOptions.map((z) => {
                 const selected = parseZonesInput(newZonesText).includes(z.id);
                 return (
                   <button
@@ -663,9 +667,7 @@ export default function AdminUsersPage() {
               <button
                 type="button"
                 onClick={() =>
-                  setEditZonesText(
-                    t.users.presetZones.map((z) => z.id).join(', ')
-                  )
+                  setEditZonesText(zoneOptions.map((z) => z.id).join(', '))
                 }
                 className="text-caption font-medium text-primary hover:underline"
               >
@@ -673,7 +675,7 @@ export default function AdminUsersPage() {
               </button>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {t.users.presetZones.map((z) => {
+              {zoneOptions.map((z) => {
                 const selected = parseZonesInput(editZonesText).includes(z.id);
                 return (
                   <button

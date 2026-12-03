@@ -26,10 +26,13 @@ import { useAuthStore } from '@/features/auth/store';
 import { OneTimeKeyDialog } from '@/features/devices/components/OneTimeKeyDialog';
 import { RoomSensorPositionPicker } from '@/features/devices/components/RoomSensorPositionPicker';
 import {
+  useDevicesQuery,
   useDiscoveredDevicesQuery,
   useRegisterDeviceMutation,
 } from '@/features/devices/queries';
 import { useRoomsQuery } from '@/features/rooms/queries';
+import { defaultZoneForRoom } from '@/features/zones/default-zone';
+import { useZonesQuery } from '@/features/zones/queries';
 import { useI18n } from '@/i18n';
 import { formatDateTime, formatRelativeTime } from '@/lib/format/datetime';
 import { formatNumber } from '@/lib/format/metrics';
@@ -58,15 +61,20 @@ export default function DeviceDiscoveryPage() {
 
   const discoveredQuery = useDiscoveredDevicesQuery(canRead);
   const roomsQuery = useRoomsQuery({ page: 0, size: 200 }, canRead);
+  const zonesQuery = useZonesQuery(capabilities.canManageDevices);
   const registerMutation = useRegisterDeviceMutation();
 
   const [nowTick, setNowTick] = useState<number>(0);
   const [claimOpen, setClaimOpen] = useState(false);
+  const allDevicesQuery = useDevicesQuery(
+    { page: 0, size: 200 },
+    claimOpen && canRead
+  );
   const [claimError, setClaimError] = useState<string | null>(null);
   const [claimForm, setClaimForm] = useState<ClaimDeviceForm>({
     hardwareId: '',
     name: '',
-    zoneId: 'ZONE_FLOOR_1',
+    zoneId: '',
     roomId: '',
     deviceType: 'ESP32_MULTI_SENSOR',
     posX: '0.5',
@@ -93,7 +101,23 @@ export default function DeviceDiscoveryPage() {
   }, []);
 
   const rooms = roomsQuery.data?.content ?? [];
+  const zones = zonesQuery.data ?? [];
+  const allDevices = allDevicesQuery.data?.content ?? [];
   const discovered = discoveredQuery.data ?? [];
+
+  useEffect(() => {
+    if (!claimOpen || claimForm.zoneId || zones.length === 0) return;
+    const nextZone = defaultZoneForRoom(
+      claimForm.roomId || null,
+      allDevices,
+      zones
+    );
+    if (nextZone) {
+      setClaimForm((prev) =>
+        prev.zoneId ? prev : { ...prev, zoneId: nextZone }
+      );
+    }
+  }, [claimOpen, claimForm.roomId, claimForm.zoneId, allDevices, zones]);
 
   const openClaimModal = (item: DiscoveredDeviceResponse) => {
     const firstRoom = rooms[0];
@@ -101,7 +125,7 @@ export default function DeviceDiscoveryPage() {
     setClaimForm({
       hardwareId: item.hardwareId,
       name: item.hardwareId,
-      zoneId: firstRoom ? `ZONE_FLOOR_${firstRoom.floor}` : 'ZONE_FLOOR_1',
+      zoneId: defaultZoneForRoom(firstRoom?.id, allDevices, zones),
       roomId: firstRoom?.id ?? '',
       deviceType: 'ESP32_MULTI_SENSOR',
       posX: String(defPos.x),
@@ -115,6 +139,12 @@ export default function DeviceDiscoveryPage() {
     event.preventDefault();
     setClaimError(null);
 
+    const zoneId = claimForm.zoneId.trim();
+    if (!zoneId) {
+      setClaimError(t.errors[3006]);
+      return;
+    }
+
     const parsedX = Number.parseFloat(claimForm.posX);
     const parsedY = Number.parseFloat(claimForm.posY);
 
@@ -122,7 +152,7 @@ export default function DeviceDiscoveryPage() {
       const res = await registerMutation.mutateAsync({
         hardwareId: claimForm.hardwareId,
         name: claimForm.name.trim() || claimForm.hardwareId,
-        zoneId: claimForm.zoneId.trim() || 'ZONE_FLOOR_1',
+        zoneId,
         roomId: claimForm.roomId || undefined,
         deviceType: claimForm.deviceType || 'ESP32_MULTI_SENSOR',
         posX: Number.isFinite(parsedX) ? parsedX : undefined,
@@ -347,12 +377,14 @@ export default function DeviceDiscoveryPage() {
                 id="claim-room"
                 value={claimForm.roomId}
                 onChange={(e) => {
-                  const room = rooms.find((r) => r.id === e.target.value);
+                  const roomId = e.target.value;
+                  const room = rooms.find((r) => r.id === roomId);
                   const defPos = getDefaultDevicePositionForRoom(room ?? null);
                   setClaimForm((p) => ({
                     ...p,
-                    roomId: e.target.value,
-                    zoneId: room ? `ZONE_FLOOR_${room.floor}` : p.zoneId,
+                    roomId,
+                    zoneId:
+                      defaultZoneForRoom(roomId, allDevices, zones) || p.zoneId,
                     posX: String(defPos.x),
                     posY: String(defPos.y),
                   }));
@@ -367,6 +399,24 @@ export default function DeviceDiscoveryPage() {
                     </option>
                   );
                 })}
+              </Select>
+            </FormField>
+
+            <FormField label={t.deviceAdmin.fieldZone} htmlFor="claim-zone" required>
+              <Select
+                id="claim-zone"
+                required
+                value={claimForm.zoneId}
+                onChange={(e) =>
+                  setClaimForm((p) => ({ ...p, zoneId: e.target.value }))
+                }
+              >
+                <option value="">—</option>
+                {zones.map((z) => (
+                  <option key={z.id} value={z.id}>
+                    {z.id} · {z.name}
+                  </option>
+                ))}
               </Select>
             </FormField>
           </div>

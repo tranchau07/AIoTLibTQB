@@ -283,7 +283,7 @@ class RoomFurnitureTest {
         assertThat(readerResp.getResult().getUpdatedBy()).isNull();
 
         SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken("ktv.minh", "n/a", List.of(new SimpleGrantedAuthority("MAINTENANCE")))
+                new UsernamePasswordAuthenticationToken("ktv.minh", "n/a", List.of(new SimpleGrantedAuthority("EDIT_FURNITURE")))
         );
         ApiResponse<RoomFurnitureResponse> maintResp = roomController.getFurniture("room-301");
         assertThat(maintResp.getResult().getItems()).hasSize(2);
@@ -302,7 +302,7 @@ class RoomFurnitureTest {
         assertThat(putMapping).isNotNull();
         assertThat(putMapping.value()).containsExactly("/{id}/furniture");
         assertThat(preAuth).isNotNull();
-        assertThat(preAuth.value()).isEqualTo("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'MAINTENANCE', 'MANAGE_ZONES')");
+        assertThat(preAuth.value()).isEqualTo("hasAnyAuthority('EDIT_FURNITURE', 'MANAGE_ZONES')");
     }
 
     @Test

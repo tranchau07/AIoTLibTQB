@@ -1,9 +1,10 @@
 package com.example.AIoTLibTQB.configuration;
 
+import com.example.AIoTLibTQB.service.ZoneAccessService;
 import lombok.AccessLevel;
-import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.MessageDeliveryException;
@@ -20,18 +21,35 @@ import org.springframework.stereotype.Component;
 
 import java.security.Principal;
 import java.util.Objects;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Slf4j
 @Component
-@RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class StompChannelInterceptor implements ChannelInterceptor {
 
-    static final Pattern ZONE_ALERTS_TOPIC_PATTERN = Pattern.compile("^/topic/zones/[^/]+/alerts$");
+    static final Pattern ZONE_ALERTS_TOPIC_PATTERN = Pattern.compile("^/topic/zones/([^/]+)/alerts$");
 
     CustomJwtDecoder customJwtDecoder;
     JwtAuthenticationConverter jwtAuthenticationConverter;
+    ZoneAccessService zoneAccessService;
+
+    public StompChannelInterceptor(
+            CustomJwtDecoder customJwtDecoder,
+            JwtAuthenticationConverter jwtAuthenticationConverter) {
+        this(customJwtDecoder, jwtAuthenticationConverter, null);
+    }
+
+    @Autowired
+    public StompChannelInterceptor(
+            CustomJwtDecoder customJwtDecoder,
+            JwtAuthenticationConverter jwtAuthenticationConverter,
+            @Autowired(required = false) ZoneAccessService zoneAccessService) {
+        this.customJwtDecoder = customJwtDecoder;
+        this.jwtAuthenticationConverter = jwtAuthenticationConverter;
+        this.zoneAccessService = zoneAccessService;
+    }
 
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
@@ -110,31 +128,52 @@ public class StompChannelInterceptor implements ChannelInterceptor {
             return;
         }
 
-        boolean isAlertDestination = "/topic/alerts".equals(destination)
-                || ZONE_ALERTS_TOPIC_PATTERN.matcher(destination).matches();
-        if (isAlertDestination) {
-            boolean canViewAlerts = user instanceof Authentication auth
-                    && auth.getAuthorities() != null
-                    && !auth.getAuthorities().isEmpty()
-                    && auth.getAuthorities().stream()
-                            .filter(Objects::nonNull)
-                            .anyMatch(a -> "VIEW_ALERTS".equals(a.getAuthority())
-                                    || "ADMIN".equals(a.getAuthority())
-                                    || "ROLE_ADMIN".equals(a.getAuthority()));
-            if (!canViewAlerts) {
-                log.warn("STOMP SUBSCRIBE rejected: user {} lacks VIEW_ALERTS for {}", user.getName(), destination);
-                throw new MessageDeliveryException("Access denied: VIEW_ALERTS permission required for " + destination);
+        if ("/topic/alerts".equals(destination)) {
+            boolean hasViewAlerts = user instanceof Authentication auth && hasAuthority(auth, "VIEW_ALERTS");
+            boolean hasViewAllZones = user instanceof Authentication auth
+                    && hasAuthority(auth, ZoneAccessService.VIEW_ALL_ZONES_AUTHORITY);
+            if (!hasViewAlerts || !hasViewAllZones) {
+                log.warn("STOMP SUBSCRIBE rejected: user {} lacks VIEW_ALERTS + VIEW_ALL_ZONES for {}",
+                        user.getName(), destination);
+                throw new MessageDeliveryException("Access denied: VIEW_ALERTS and VIEW_ALL_ZONES permissions required for " + destination);
+            }
+        } else {
+            Matcher zoneMatcher = ZONE_ALERTS_TOPIC_PATTERN.matcher(destination);
+            if (zoneMatcher.matches()) {
+                boolean hasViewAlerts = user instanceof Authentication auth && hasAuthority(auth, "VIEW_ALERTS");
+                if (!hasViewAlerts) {
+                    log.warn("STOMP SUBSCRIBE rejected: user {} lacks VIEW_ALERTS for {}", user.getName(), destination);
+                    throw new MessageDeliveryException("Access denied: VIEW_ALERTS permission required for " + destination);
+                }
+                String zoneId = zoneMatcher.group(1);
+                Authentication auth = (Authentication) user;
+                boolean zoneAllowed = zoneAccessService != null
+                        ? zoneAccessService.scopeFor(auth).allows(zoneId)
+                        : hasAuthority(auth, ZoneAccessService.VIEW_ALL_ZONES_AUTHORITY);
+                if (!zoneAllowed) {
+                    log.warn("STOMP SUBSCRIBE rejected: user {} lacks access to zone {} for {}",
+                            user.getName(), zoneId, destination);
+                    throw new MessageDeliveryException("Access denied: zone access denied for " + destination);
+                }
             }
         }
 
         if (destination.startsWith("/topic/rooms/") && user instanceof Authentication auth) {
-            boolean isDevice = auth.getAuthorities() != null && auth.getAuthorities().stream()
-                    .anyMatch(a -> "DEVICE".equals(a.getAuthority()) || "ROLE_DEVICE".equals(a.getAuthority()));
-            if (isDevice) {
-                log.warn("STOMP SUBSCRIBE rejected: device {} cannot subscribe to room telemetry", user.getName());
-                throw new MessageDeliveryException("Access denied: DEVICE role cannot subscribe to room telemetry");
+            boolean isDevice = hasAuthority(auth, "DEVICE") || hasAuthority(auth, "ROLE_DEVICE");
+            boolean canReadTelemetry = hasAuthority(auth, "READ_SENSOR_DATA");
+            if (isDevice || !canReadTelemetry) {
+                log.warn("STOMP SUBSCRIBE rejected: user {} cannot subscribe to room telemetry {}",
+                        user.getName(), destination);
+                throw new MessageDeliveryException("Access denied: READ_SENSOR_DATA permission required for room telemetry");
             }
         }
+    }
+
+    private boolean hasAuthority(Authentication auth, String authority) {
+        return auth.getAuthorities() != null
+                && auth.getAuthorities().stream()
+                .filter(Objects::nonNull)
+                .anyMatch(a -> authority.equals(a.getAuthority()));
     }
 
     private String extractToken(StompHeaderAccessor accessor) {

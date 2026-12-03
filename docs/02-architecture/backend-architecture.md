@@ -1,6 +1,6 @@
 # Kiến Trúc Backend (Spring Boot & Java 21) / Backend Architecture
 
-> **Cơ sở kiểm chứng / Verified From:** [`src/main/java/com/example/AIoTLibTQB/`](../../src/main/java/com/example/AIoTLibTQB) — `11` lớp cấu hình, `9` controllers, `26` tệp service, `18` document/sub-document models, `48` mã lỗi trong `ErrorCode`.
+> **Cơ sở kiểm chứng / Verified From:** [`src/main/java/com/example/AIoTLibTQB/`](../../src/main/java/com/example/AIoTLibTQB) — `11` lớp cấu hình, `10` controllers, `27` tệp service, `18` document/sub-document models, `50` mã lỗi trong `ErrorCode`.
 
 ---
 
@@ -11,19 +11,19 @@ src/main/java/com/example/AIoTLibTQB/
 ├── AIoTLibTQBApplication.java         # Entry point (@EnableScheduling, @EnableMongoAuditing)
 ├── configuration/                     # SecurityConfig, RateLimitFilter, MqttConfig, WebSocketConfig,
 │                                      # StompChannelInterceptor, CustomJwtDecoder, ApplicationInitConfig,
-│                                      # AlertConfiguration, AlertSopCatalog
-├── controller/                        # 9 REST Controllers (/api/v1/*)
+│                                      # AlertConfiguration, ZoneProperties (+ MqttProperties)
+├── controller/                        # 10 REST Controllers (/api/v1/*)
 ├── document/                          # 9 MongoDB @Document + 9 embedded/geometric records
 ├── dto/
 │   ├── mqtt/                          # TelemetryPayload, StatusPayload
 │   ├── request/                       # 19 Bean-validated request DTOs
-│   └── response/                      # 18 ApiResponse / PageResponse / Domain DTOs
+│   └── response/                      # 19 ApiResponse / PageResponse / Domain DTOs
 ├── enums/                             # AlertSeverity, AlertStatus, AlertType, AlertWorkflowStatus,
-│                                      # ErrorCode (48), Permission (14), Role (7), RoomType (3)
+│                                      # ErrorCode (50), Permission (16), Role (7), RoomType (3)
 ├── exception/                         # AppException, GlobalExceptionHandler
 ├── mapper/                            # 3 MapStruct mappers (User, Role, Permission; Room & Device build thủ công)
 ├── repository/                        # Spring Data MongoDB repositories
-└── service/                           # 26 business, caching, ingestion, scoring, alert & watchdog classes
+└── service/                           # 27 business, caching, ingestion, scoring, alert, zone & watchdog classes
 ```
 
 ---
@@ -99,9 +99,9 @@ $$\text{bottleneckRatio} = \operatorname{clamp}\left(\frac{S_{\min}}{S_{\text{we
   - Xung ồn đỉnh kép (`NOISE_PEAK`): kích hoạt **tức thời (`CRITICAL`)** nếu `noisePeak >= 85.0 dBA`; hoặc `HIGH` nếu `3` xung vượt `noisePeakMax` trong vòng `60s` (giãn cách xung tối thiểu `3s`).
   - Deadbands hồi phục: Âm học `2.0 dBA`, Nhiệt độ `0.8 °C`, Độ ẩm `2.0 %RH`, `PM2.5` `5.0 µg/m³`.
   - Chống rung Offline `30s` (`OFFLINE_FLAP_WINDOW`), tự đóng metric stale sau `2 phút` (`STALE_METRIC_RESOLVE_WINDOW`), và Snooze mặc định `15 phút` (`0–240 phút`) sau khi đóng thủ công.
-  - Tự động đọc cấu hình ngưỡng riêng từng phòng từ `RoomThresholdConfig` (cache Caffeine `10 phút`) và gắn hướng dẫn SOP qua [`AlertSopCatalog`](../../src/main/java/com/example/AIoTLibTQB/configuration/AlertSopCatalog.java).
+  - Tự động đọc cấu hình ngưỡng riêng từng phòng từ `RoomThresholdConfig` (cache Caffeine `10 phút`; tự động gắn hướng dẫn SOP qua `AlertSopCatalog` hiện chưa triển khai).
   - Bất biến Threading: Toàn bộ tính trạng FSM nằm trong `fsmMap.compute(...)` thuần RAM; thao tác DB (`alertRepository.save`) và STOMP (`realtimePublisher.publishAlert`) luôn chạy **bên ngoài lock** để tránh ghim Virtual Threads.
 - **Email SMTP Escalation ([`AlertEmailNotificationService`](../../src/main/java/com/example/AIoTLibTQB/service/AlertEmailNotificationService.java))**:
   - Kích hoạt khi `app.alert.email.enabled=true` và có `JavaMailSender`.
   - Gửi email mở sự cố tức thì cho `CRITICAL`; gửi nhắc leo thang cho `HIGH` quá `10 phút` chưa ACK; gửi email `[ĐÃ KHẮC PHỤC - RESOLVED]` khi đóng sự cố.
-  - Cooldown mở sự cố theo phòng (`cooldown-minutes: 30`) chống bão email; người nhận gồm toàn bộ tài khoản `ADMIN` đang hoạt động có email hợp lệ + nhân sự phụ trách zone (`assignedZones`, trừ tài khoản chỉ có role `DEVICE`).
+  - Cooldown mở sự cố theo phòng (`cooldown-minutes: 30`) chống bão email; người nhận gồm toàn bộ tài khoản đang hoạt động có email hợp lệ và quyền `VIEW_ALL_ZONES` + nhân sự phụ trách zone (`assignedZones`, trừ tài khoản chỉ có role `DEVICE`).

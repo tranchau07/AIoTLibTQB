@@ -9,27 +9,30 @@ import com.example.AIoTLibTQB.dto.request.UserUpdateRequest;
 import com.example.AIoTLibTQB.dto.response.PageResponse;
 import com.example.AIoTLibTQB.dto.response.UserResponse;
 import com.example.AIoTLibTQB.enums.ErrorCode;
+import com.example.AIoTLibTQB.enums.Permission;
 import com.example.AIoTLibTQB.exception.AppException;
 import com.example.AIoTLibTQB.mapper.UserMapper;
 import com.example.AIoTLibTQB.repository.RoleRepository;
 import com.example.AIoTLibTQB.repository.UserRepository;
 import lombok.AccessLevel;
-import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PostAuthorize;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Service
-@RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class UserService {
 
@@ -37,6 +40,54 @@ public class UserService {
     UserMapper userMapper;
     PasswordEncoder passwordEncoder;
     RoleRepository roleRepository;
+    ZoneAccessService zoneAccessService;
+
+    public UserService(
+            UserRepository userRepository,
+            UserMapper userMapper,
+            PasswordEncoder passwordEncoder,
+            RoleRepository roleRepository) {
+        this(userRepository, userMapper, passwordEncoder, roleRepository, null);
+    }
+
+    @Autowired
+    public UserService(
+            UserRepository userRepository,
+            UserMapper userMapper,
+            PasswordEncoder passwordEncoder,
+            RoleRepository roleRepository,
+            @Autowired(required = false) ZoneAccessService zoneAccessService) {
+        this.userRepository = userRepository;
+        this.userMapper = userMapper;
+        this.passwordEncoder = passwordEncoder;
+        this.roleRepository = roleRepository;
+        this.zoneAccessService = zoneAccessService;
+    }
+
+    private boolean hasManageUsersAuthority(Authentication auth) {
+        return auth != null
+                && auth.getAuthorities() != null
+                && auth.getAuthorities().stream()
+                .anyMatch(a -> Permission.MANAGE_USERS.name().equals(a.getAuthority()));
+    }
+
+    private Set<String> validateAndNormalizeZones(Collection<String> rawZones) {
+        Set<String> normalized = new HashSet<>();
+        if (rawZones == null) {
+            return normalized;
+        }
+        for (String zoneId : rawZones) {
+            if (zoneId == null || zoneId.isBlank()) {
+                continue;
+            }
+            String trimmed = zoneId.trim();
+            if (zoneAccessService != null) {
+                zoneAccessService.assertKnownZone(trimmed);
+            }
+            normalized.add(trimmed);
+        }
+        return normalized;
+    }
 
     public UserResponse create(UserCreationRequest request) {
         if (userRepository.existsByUsername(request.getUsername())) {
@@ -50,19 +101,17 @@ public class UserService {
                 .orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_EXISTED));
         user.setRoles(new HashSet<>(List.of(defaultRole)));
 
-        boolean isAdmin = SecurityContextHolder.getContext().getAuthentication() != null &&
-                SecurityContextHolder.getContext().getAuthentication().getAuthorities().stream()
-                        .anyMatch(a -> "ADMIN".equals(a.getAuthority()) || "ROLE_ADMIN".equals(a.getAuthority()));
-        if (isAdmin && request.getRoles() != null && !request.getRoles().isEmpty()) {
+        boolean canManageUsers = hasManageUsersAuthority(SecurityContextHolder.getContext().getAuthentication());
+        if (canManageUsers && request.getRoles() != null && !request.getRoles().isEmpty()) {
             List<Role> customRoles = roleRepository.findAllById(request.getRoles());
             if (!customRoles.isEmpty()) {
                 user.setRoles(new HashSet<>(customRoles));
             }
         }
-        if (!isAdmin) {
+        if (!canManageUsers) {
             user.setAssignedZones(new HashSet<>());
         } else if (request.getAssignedZones() != null) {
-            user.setAssignedZones(new HashSet<>(request.getAssignedZones()));
+            user.setAssignedZones(validateAndNormalizeZones(request.getAssignedZones()));
         }
 
         return userMapper.toUserResponse(userRepository.save(user));
@@ -75,7 +124,7 @@ public class UserService {
         return userMapper.toUserResponse(user);
     }
 
-    @PreAuthorize("hasAuthority('ADMIN')")
+    @PreAuthorize("hasAuthority('MANAGE_USERS')")
     public PageResponse<UserResponse> getAll(Pageable pageable) {
         Page<User> page = userRepository.findAll(pageable);
         List<UserResponse> content = userMapper.toUserResponses(page.getContent());
@@ -89,7 +138,7 @@ public class UserService {
                 .build();
     }
 
-    @PostAuthorize("hasAuthority('ADMIN') or returnObject.username == authentication.name")
+    @PostAuthorize("hasAuthority('MANAGE_USERS') or returnObject.username == authentication.name")
     public UserResponse getByID(String id) {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_DID_NOT_EXIST));
@@ -101,28 +150,27 @@ public class UserService {
                 .orElseThrow(() -> new AppException(ErrorCode.USER_DID_NOT_EXIST));
 
         var auth = SecurityContextHolder.getContext().getAuthentication();
-        boolean isAdmin = auth != null && auth.getAuthorities().stream()
-                .anyMatch(a -> "ADMIN".equals(a.getAuthority()) || "ROLE_ADMIN".equals(a.getAuthority()));
+        boolean canManageUsers = hasManageUsersAuthority(auth);
         boolean isSelf = auth != null && user.getUsername() != null && user.getUsername().equals(auth.getName());
 
-        if (!isAdmin && !isSelf) {
+        if (!canManageUsers && !isSelf) {
             throw new AppException(ErrorCode.UNAUTHORIZED);
         }
 
         userMapper.updateUser(user, request);
 
-        if (isAdmin && request.getPassword() != null && !request.getPassword().isBlank()) {
+        if (canManageUsers && request.getPassword() != null && !request.getPassword().isBlank()) {
             user.setPassword(passwordEncoder.encode(request.getPassword()));
             user.setCredentialsUpdatedAt(Instant.now());
         }
 
-        if (isAdmin) {
+        if (canManageUsers) {
             if (request.getRoles() != null) {
                 List<Role> roles = roleRepository.findAllById(request.getRoles());
                 user.setRoles(new HashSet<>(roles));
             }
             if (request.getAssignedZones() != null) {
-                user.setAssignedZones(new HashSet<>(request.getAssignedZones()));
+                user.setAssignedZones(validateAndNormalizeZones(request.getAssignedZones()));
             }
         }
 
@@ -151,7 +199,7 @@ public class UserService {
         userRepository.save(user);
     }
 
-    @PreAuthorize("hasAuthority('ADMIN')")
+    @PreAuthorize("hasAuthority('MANAGE_USERS')")
     public UserResponse toggleStatus(String id, UserStatusRequest request) {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_DID_NOT_EXIST));
@@ -166,7 +214,7 @@ public class UserService {
         return userMapper.toUserResponse(userRepository.save(user));
     }
 
-    @PreAuthorize("hasAuthority('ADMIN')")
+    @PreAuthorize("hasAuthority('MANAGE_USERS')")
     public void deleteById(String id) {
         var userOpt = userRepository.findById(id);
         if (userOpt.isPresent()) {

@@ -1,6 +1,6 @@
 # Cẩm Nang Vận Hành, SOP Cảnh Báo & Xử Lý Sự Cố / Operations Runbook, Alert SOPs & Troubleshooting
 
-> **Cơ sở kiểm chứng / Verified From:** [`AlertSopCatalog.java`](../../src/main/java/com/example/AIoTLibTQB/configuration/AlertSopCatalog.java), [`AlertEmailNotificationService.java`](../../src/main/java/com/example/AIoTLibTQB/service/AlertEmailNotificationService.java), [`RateLimitFilter.java`](../../src/main/java/com/example/AIoTLibTQB/configuration/RateLimitFilter.java), [`ApplicationInitConfig.java`](../../src/main/java/com/example/AIoTLibTQB/configuration/ApplicationInitConfig.java), [`application.yaml`](../../src/main/resources/application.yaml).
+> **Cơ sở kiểm chứng / Verified From:** [`AlertEmailNotificationService.java`](../../src/main/java/com/example/AIoTLibTQB/service/AlertEmailNotificationService.java), [`RateLimitFilter.java`](../../src/main/java/com/example/AIoTLibTQB/configuration/RateLimitFilter.java), [`ApplicationInitConfig.java`](../../src/main/java/com/example/AIoTLibTQB/configuration/ApplicationInitConfig.java), [`ZoneAccessService.java`](../../src/main/java/com/example/AIoTLibTQB/service/ZoneAccessService.java), [`application.yaml`](../../src/main/resources/application.yaml).
 
 ---
 
@@ -20,12 +20,12 @@ docker compose logs --tail=100 backend mosquitto
 
 ---
 
-## 2. Bảng Quy Trình Xử Lý Chuẩn (SOP) Cho Cảnh Báo / Standard Operating Procedures ([`AlertSopCatalog`](../../src/main/java/com/example/AIoTLibTQB/configuration/AlertSopCatalog.java))
+## 2. Quy Trình Xử Lý Chuẩn (SOP) Cho Cảnh Báo *(Chưa triển khai tự động trên backend `AlertSopCatalog` / `recommendedAction`)*
 
-**[VI]** Khi hệ thống sinh cảnh báo, trường `recommendedAction` được gắn tự động theo loại chỉ số và loại phòng:  
-**[EN]** Every triggered alert receives a tailored `recommendedAction` instruction mapped by metric and room type:
+**[VI]** `AlertSopCatalog` và trường `recommendedAction` tự động gắn vào mỗi cảnh báo **hiện chưa triển khai trong mã nguồn** *(bảng dưới đây là tài liệu vận hành tham khảo cho đội trực thư viện; email SMTP và popup cảnh báo hiện dùng thông điệp đo thực tế + ngưỡng)*.  
+**[EN]** Automated `AlertSopCatalog` injection into `Alert.recommendedAction` is **not yet implemented** in code; the table below serves as the operational handbook for library staff:
 
-| `metricType` / `AlertType` | Phạm vi / Scope | Nội dung hướng dẫn xử lý trong hệ thống / Action Guidance in Code |
+| `metricType` / `AlertType` | Phạm vi / Scope | Hướng dẫn xử lý tham khảo / Reference SOP Action |
 | :--- | :--- | :--- |
 | `HUMIDITY_HIGH` | `BOOK_STORAGE` | Kích hoạt ngay máy hút ẩm công nghiệp về `45–55%RH`; đóng kín cửa thông gió tự nhiên chống nấm mốc giấy. |
 | `HUMIDITY_LOW` | `BOOK_STORAGE` | Kiểm tra hệ thống bù ẩm, giảm lưu lượng gió khô HVAC để tránh giòn gãy sợi giấy cổ (`< 45%RH`). |
@@ -39,7 +39,7 @@ docker compose logs --tail=100 backend mosquitto
 ### Quy tắc gửi Email Cảnh báo SMTP (`AlertEmailNotificationService`)
 - Bật qua `ALERT_EMAIL_ENABLED=true` (kèm cấu hình `spring.mail.*`).
 - Gửi ngay `[KHẨN CẤP - CRITICAL]` khi phát sinh `CRITICAL`; nhắc `[LEO THANG - HIGH]` nếu cảnh báo `HIGH` vẫn `FIRING` quá `10 phút` chưa ACK (quét mỗi `60s`); gửi `[ĐÃ KHẮC PHỤC - RESOLVED]` khi đóng sự cố.
-- Áp dụng **cooldown mở sự cố `30 phút`/phòng** để chống spam; người nhận gồm tất cả `ADMIN` active có email + user được gán `assignedZones` khớp `alert.zoneId`.
+- Áp dụng **cooldown mở sự cố `30 phút`/phòng** để chống spam; người nhận gồm mọi tài khoản active có email và quyền **`VIEW_ALL_ZONES`** (`ADMIN`, `LIBRARIAN`...) + user active được gán `assignedZones` khớp `alert.zoneId`.
 
 ---
 
@@ -50,7 +50,7 @@ docker compose logs --tail=100 backend mosquitto
 | **1** | **Backend lỗi kết nối MongoDB khi khởi động** | Service `aiot_mongodb` chưa healthy hoặc sai `MONGO_ROOT_*` / trùng cổng `27017` trên host. | Kiểm tra `docker compose ps`, đối chiếu `.env` và tắt dịch vụ `mongod` local chiếm cổng `27017`. |
 | **2** | **Backend hoặc ESP32 bị Mosquitto từ chối (`rc = 5`)** | Sai `MQTT_USERNAME`/`PASSWORD`, bật `MQTT_PER_DEVICE_AUTH=true` nhưng thiết bị không dùng `username == hardwareId`, hoặc device mới chưa có trong `password.txt`. | Đảm bảo `username == hardwareId`; chạy `mosquitto_passwd` trên container `mosquitto` hoặc `docker compose restart mosquitto`. |
 | **3** | **Backend từ chối khởi động ở profile `prod`** | Thiếu `INITIAL_ADMIN_PASSWORD` hoặc `JWT_SECRET < 64` ký tự (`ApplicationInitConfig`). | Bổ sung đủ `JWT_SECRET` ($\ge 64$ chars) và `INITIAL_ADMIN_PASSWORD` trong môi trường `prod`. |
-| **4** | **Quản lý/Thủ thư không thấy bất kỳ cảnh báo nào trên `/alerts`** | Tài khoản không phải `ADMIN` chưa được gán `assignedZones` trong MongoDB (`AlertServiceImpl` lọc theo `assignedZones`, trống sẽ trả `__none__`). | Đăng nhập bằng `ADMIN` → `/admin/users` → gán danh sách `assignedZones` phù hợp cho `LIBRARIAN`/`ZONE_MANAGER`/`MAINTENANCE`. |
+| **4** | **Quản lý phân khu / KTV không thấy cảnh báo hoặc bị `4031` trên thiết bị** | Tài khoản thiếu quyền `VIEW_ALL_ZONES` và chưa được gán `assignedZones` trong MongoDB (`ZoneAccessService` lọc theo `assignedZones`, trống sẽ trả rỗng/`4031`). | Đăng nhập bằng tài khoản có `MANAGE_USERS` (`ADMIN`) → `/admin/users` → gán `assignedZones` chuẩn (`ZONE_A`, `ZONE_B`, `ZONE_C`, `ZONE_HALL`) hoặc gán `VIEW_ALL_ZONES`. |
 | **5** | **UI mất Realtime WebSocket & hiện badge polling 15s** | Token hết hạn, sai `NEXT_PUBLIC_WS_URL` hoặc thiếu origin trong `CORS_ALLOWED_ORIGINS`. | Cập nhật `CORS_ALLOWED_ORIGINS` khớp URL trình duyệt, kiểm tra `/ws-aiot` qua reverse proxy hỗ trợ HTTP `Upgrade: websocket`. |
 | **6** | **HTTP `429` (`4029: TOO_MANY_REQUESTS`)** | Vượt ngưỡng Bucket4j (`10 req/phút` ở Auth hoặc `60 req/phút` ở `/api/v1/public/**`), hoặc qua proxy nhưng chưa khai báo `security.rate-limit.trusted-proxies` khiến mọi user dùng chung IP proxy. | Đợi hết `Retry-After` (UI `/login` tự đếm ngược); thêm IP của Nginx/Traefik vào `security.rate-limit.trusted-proxies`. |
 | **7** | **Lưu bố trí nội thất báo lỗi `5007` hoặc `5008`** | `5007` (`409`): người khác đã lưu phiên bản mới hơn (`@Version` mismatch); `5008` (`400`): vật thể nằm ngoài `boundaryPolygon` hoặc 2 vật cản (`DESK`, `BOOKSHELF`...) chồng lấn SAT. | `5007`: tải lại layout mới nhất của phòng; `5008`: di chuyển/thu nhỏ vật thể vào trong đường bao và tách rời nhau. |

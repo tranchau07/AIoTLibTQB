@@ -1046,7 +1046,7 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
       auditHistory: [],
     });
 
-    setupAuthRole('USER', 'ROLE_USER');
+    setupAuthRole('USER', 'USER READ_SENSOR_DATA VIEW_ZONE_SUMMARY');
     renderWithProviders(<FloorplanPage />);
     const wrapper = await screen.findByTestId('floorplan-canvas-wrapper');
     const cw = Number(wrapper.getAttribute('data-canvas-width')) || 960;
@@ -1083,7 +1083,7 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
 
     setupAuthRole(
       'ZONE_MANAGER',
-      'ROLE_ZONE_MANAGER VIEW_ALERTS VIEW_DEVICE_STATUS READ_SENSOR_DATA'
+      'ZONE_MANAGER READ_SENSOR_DATA VIEW_ZONE_SUMMARY VIEW_ALERTS VIEW_DEVICE_STATUS'
     );
     renderWithProviders(<FloorplanPage />);
     await screen.findByTestId('floorplan-canvas-wrapper');
@@ -1114,7 +1114,7 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
 
     setupAuthRole(
       'MAINTENANCE',
-      'ROLE_MAINTENANCE VIEW_ALERTS VIEW_DEVICE_STATUS READ_SENSOR_DETAIL'
+      'MAINTENANCE READ_SENSOR_DATA VIEW_ZONE_SUMMARY VIEW_ALERTS VIEW_DEVICE_STATUS EDIT_FURNITURE'
     );
     const updateSpy = vi
       .spyOn(roomsApi, 'updateFurniture')
@@ -1386,7 +1386,7 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
     installCanvas2DMock();
     setupAuthRole(
       'ADMIN',
-      'ROLE_ADMIN VIEW_ROOMS MANAGE_ROOMS VIEW_ALERTS MANAGE_DEVICES VIEW_DEVICE_STATUS'
+      'ADMIN READ_SENSOR_DATA VIEW_ZONE_SUMMARY MANAGE_ZONES EDIT_FURNITURE VIEW_ALERTS MANAGE_DEVICES VIEW_DEVICE_STATUS VIEW_ALL_ZONES'
     );
     const p301 = TQB_ROOM_PRESETS.find((p) => p.code === 'TQB_301')!;
     const createdRoom: RoomResponse = {

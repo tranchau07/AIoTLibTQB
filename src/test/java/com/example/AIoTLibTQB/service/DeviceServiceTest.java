@@ -152,14 +152,14 @@ class DeviceServiceTest {
     class GetByZoneTests {
 
         @Test
-        @DisplayName("Admin hoặc Librarian được xem bất kỳ zone nào")
+        @DisplayName("Tài khoản có VIEW_ALL_ZONES được xem bất kỳ zone nào")
         void getByZone_admin_success() {
             Device d = buildDevice("dev-001", "EC:DA:3B:11:22:33", "P411");
             when(deviceRepository.findByZoneId("P411")).thenReturn(List.of(d));
 
             Authentication auth = mock(Authentication.class);
             SecurityContext ctx = mock(SecurityContext.class);
-            doReturn(List.of(new SimpleGrantedAuthority("ADMIN"))).when(auth).getAuthorities();
+            doReturn(List.of(new SimpleGrantedAuthority("VIEW_ALL_ZONES"))).when(auth).getAuthorities();
             when(ctx.getAuthentication()).thenReturn(auth);
 
             try (MockedStatic<SecurityContextHolder> holder = mockStatic(SecurityContextHolder.class)) {
@@ -333,6 +333,92 @@ class DeviceServiceTest {
             assertThat(res.getTotalElements()).isEqualTo(2);
             assertThat(res.getPage()).isEqualTo(0);
             assertThat(res.getSize()).isEqualTo(10);
+        }
+    }
+
+    @Nested
+    @DisplayName("Canonical Zone Validation (QA-02 / ErrorCode 3009) & Scoped Read")
+    class CanonicalZoneValidationTests {
+
+        private ZoneAccessService buildStrictZoneAccessService() {
+            var props = new com.example.AIoTLibTQB.configuration.ZoneProperties();
+            var zA = new com.example.AIoTLibTQB.configuration.ZoneProperties.ZoneDefinition();
+            zA.setId("ZONE_A");
+            zA.setName("Phòng đọc & Cánh Tây");
+            props.setDefinitions(List.of(zA));
+            return new ZoneAccessService(userRepository, deviceRepository, props);
+        }
+
+        @Test
+        @DisplayName("register() với ZONE_FLOOR_1 bị từ chối bằng ErrorCode 3009 (ZONE_ID_INVALID)")
+        void register_legacyZoneFloor_throws3009() {
+            DeviceService strictService = new DeviceService(
+                    deviceRepository, passwordEncoder, authenticationService,
+                    userRepository, discoveredDeviceService, deviceMetadataCache,
+                    alertService, buildStrictZoneAccessService()
+            );
+
+            DeviceRegistrationRequest request = DeviceRegistrationRequest.builder()
+                    .name("Node Legacy")
+                    .hardwareId("AA:BB:CC:DD:EE:01")
+                    .zoneId("ZONE_FLOOR_1")
+                    .deviceType("ESP32_MULTI_SENSOR")
+                    .build();
+
+            assertThatThrownBy(() -> strictService.register(request))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .satisfies(ec -> {
+                        assertThat(ec).isEqualTo(ErrorCode.ZONE_ID_INVALID);
+                        assertThat(ec.getCode()).isEqualTo(3009);
+                    });
+            verify(deviceRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("update() với ZONE_FLOOR_2 bị từ chối bằng ErrorCode 3009 (ZONE_ID_INVALID)")
+        void update_legacyZoneFloor_throws3009() {
+            DeviceService strictService = new DeviceService(
+                    deviceRepository, passwordEncoder, authenticationService,
+                    userRepository, discoveredDeviceService, deviceMetadataCache,
+                    alertService, buildStrictZoneAccessService()
+            );
+            Device existing = buildDevice("dev-1", "HW-1", "ZONE_A");
+            when(deviceRepository.findById("dev-1")).thenReturn(Optional.of(existing));
+
+            DeviceUpdateRequest request = DeviceUpdateRequest.builder()
+                    .zoneId("ZONE_FLOOR_2")
+                    .build();
+
+            assertThatThrownBy(() -> strictService.update("dev-1", request))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .satisfies(ec -> {
+                        assertThat(ec).isEqualTo(ErrorCode.ZONE_ID_INVALID);
+                        assertThat(ec.getCode()).isEqualTo(3009);
+                    });
+            verify(deviceRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("MAINTENANCE thiếu VIEW_ALL_ZONES bị chặn khi đọc getByZone ngoài assignedZones")
+        void getByZone_maintenanceDeniedOutsideAssignedZones() {
+            User maintainer = User.builder().username("ktv").assignedZones(Set.of("ZONE_A")).build();
+            Authentication auth = mock(Authentication.class);
+            SecurityContext ctx = mock(SecurityContext.class);
+            doReturn(List.of(new SimpleGrantedAuthority("VIEW_DEVICE_STATUS"))).when(auth).getAuthorities();
+            when(auth.getName()).thenReturn("ktv");
+            when(ctx.getAuthentication()).thenReturn(auth);
+
+            try (MockedStatic<SecurityContextHolder> holder = mockStatic(SecurityContextHolder.class)) {
+                holder.when(SecurityContextHolder::getContext).thenReturn(ctx);
+                when(userRepository.findByUsername("ktv")).thenReturn(Optional.of(maintainer));
+
+                assertThatThrownBy(() -> deviceService.getByZone("ZONE_B"))
+                        .isInstanceOf(AppException.class)
+                        .extracting(e -> ((AppException) e).getErrorCode())
+                        .isEqualTo(ErrorCode.ZONE_ACCESS_DENIED);
+            }
         }
     }
 }

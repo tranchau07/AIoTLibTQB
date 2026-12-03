@@ -25,6 +25,7 @@ import { devicesApi } from '@/features/devices/api';
 import { roomsApi } from '@/features/rooms/api';
 import { MinMaxAvgChart } from '@/features/telemetry/components/MinMaxAvgChart';
 import { telemetryApi } from '@/features/telemetry/api';
+import { zonesApi } from '@/features/zones/api';
 import { useLocaleStore } from '@/i18n';
 import { buildCapabilities } from '@/lib/rbac/capabilities';
 import { parseScopeString } from '@/lib/rbac/scope-parser';
@@ -131,7 +132,7 @@ const MOCK_DEVICE: DeviceResponse = {
   id: 'dev-1',
   name: 'Cảm biến P.301',
   hardwareId: 'ESP32-LIB-T3-01',
-  zoneId: 'ZONE_FLOOR_3',
+  zoneId: 'ZONE_C',
   roomId: 'room-301',
   posX: 0.35,
   posY: 0.35,
@@ -207,6 +208,12 @@ describe('Phase 7 Auxiliary Pages & Components', () => {
         assignedZones: [],
       },
     });
+    vi.spyOn(zonesApi, 'list').mockResolvedValue([
+      { id: 'ZONE_A', name: 'Phòng đọc & Cánh Tây' },
+      { id: 'ZONE_B', name: 'Thảo luận nhóm & Cánh Đông' },
+      { id: 'ZONE_C', name: 'Kho lưu trữ & Phòng truyền thống' },
+      { id: 'ZONE_HALL', name: 'Sảnh trung tâm' },
+    ]);
     vi.spyOn(stompManager, 'isConnected').mockReturnValue(true);
     vi.spyOn(stompManager, 'onConnectionChange').mockImplementation(() => () => {});
     vi.spyOn(stompManager, 'subscribeRoom').mockImplementation(() => () => {});
@@ -400,5 +407,31 @@ describe('Phase 7 Auxiliary Pages & Components', () => {
       expect(screen.getByTestId('polygon-editor-canvas')).toBeInTheDocument();
     });
     expect(screen.getByText('Đa giác hợp lệ')).toBeInTheDocument();
+  });
+
+  it('QA-05: guards TelemetryExplorerPage and RoomPolygonEditorPage without firing restricted queries', () => {
+    const roomsListSpy = vi.spyOn(roomsApi, 'list');
+    const roomDetailSpy = vi.spyOn(roomsApi, 'getById');
+    const devicesListSpy = vi.spyOn(devicesApi, 'list');
+    const rawHistorySpy = vi.spyOn(telemetryApi, 'getRoomRawHistory');
+
+    useAuthStore.setState({
+      capabilities: buildCapabilities(
+        parseScopeString('MAINTENANCE READ_SENSOR_DATA VIEW_ZONE_SUMMARY VIEW_DEVICE_STATUS EDIT_FURNITURE')
+      ),
+    });
+
+    renderWithProviders(<TelemetryExplorerPage />);
+    expect(screen.getByText('Bạn không có quyền thực hiện thao tác này.')).toBeInTheDocument();
+    expect(roomsListSpy).not.toHaveBeenCalled();
+    expect(devicesListSpy).not.toHaveBeenCalled();
+    expect(rawHistorySpy).not.toHaveBeenCalled();
+    cleanup();
+
+    renderWithProviders(<RoomPolygonEditorPage />);
+    expect(screen.getByText('Bạn không có quyền thực hiện thao tác này.')).toBeInTheDocument();
+    expect(roomDetailSpy).not.toHaveBeenCalled();
+    expect(roomsListSpy).not.toHaveBeenCalled();
+    expect(devicesListSpy).not.toHaveBeenCalled();
   });
 });

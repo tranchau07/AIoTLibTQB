@@ -27,7 +27,6 @@ import java.util.Map;
 @RequestMapping("/api/v1/telemetry")
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
-@PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'ZONE_MANAGER', 'MAINTENANCE', 'USER', 'VIEWER')")
 public class TelemetryController {
 
     TelemetryService telemetryService;
@@ -48,6 +47,7 @@ public class TelemetryController {
         this.roomRepository = roomRepository;
     }
 
+    @PreAuthorize("hasAuthority('READ_SENSOR_DATA')")
     @GetMapping("/device/{deviceId}/latest")
     public ApiResponse<TelemetryResponse> getLatestByDeviceId(@PathVariable String deviceId) {
         return ApiResponse.<TelemetryResponse>builder()
@@ -55,6 +55,7 @@ public class TelemetryController {
                 .build();
     }
 
+    @PreAuthorize("hasAuthority('READ_SENSOR_DATA')")
     @GetMapping("/room/{roomId}/latest")
     public ApiResponse<TelemetryResponse> getLatestByRoomId(@PathVariable String roomId) {
         return ApiResponse.<TelemetryResponse>builder()
@@ -62,6 +63,7 @@ public class TelemetryController {
                 .build();
     }
 
+    @PreAuthorize("hasAuthority('READ_SENSOR_DETAIL')")
     @GetMapping("/device/{deviceId}")
     public ApiResponse<List<TelemetryResponse>> getHistoryByDeviceId(
             @PathVariable String deviceId,
@@ -72,6 +74,7 @@ public class TelemetryController {
                 .build();
     }
 
+    @PreAuthorize("hasAuthority('READ_SENSOR_DETAIL')")
     @GetMapping("/room/{roomId}")
     public ApiResponse<List<TelemetryResponse>> getHistoryByRoomId(
             @PathVariable String roomId,
@@ -82,6 +85,7 @@ public class TelemetryController {
                 .build();
     }
 
+    @PreAuthorize("hasAuthority('READ_SENSOR_DATA')")
     @GetMapping("/room/{roomId}/buckets")
     public ApiResponse<TelemetryBucketResponse> getBucketsByRoomId(
             @PathVariable String roomId,
@@ -93,6 +97,7 @@ public class TelemetryController {
                 .build();
     }
 
+    @PreAuthorize("hasAuthority('READ_SENSOR_DATA')")
     @GetMapping("/overview/summary")
     public ApiResponse<TelemetrySummaryResponse> getOverviewSummary() {
         Map<String, TelemetryResponse> allLatest = (latestTelemetryCache != null)

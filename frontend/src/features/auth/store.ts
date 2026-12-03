@@ -87,6 +87,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   setUser: (user) => {
     set({ user });
+    stompManager.refreshAlertSubscriptions();
   },
 
   clearSession: () => {
@@ -190,5 +191,9 @@ registerAuthTokenAccessor({
 
 stompManager.configure(
   () => useAuthStore.getState().accessToken,
-  () => useAuthStore.getState().capabilities.canViewAlerts
+  () => useAuthStore.getState().capabilities.canViewAlerts,
+  () => ({
+    hasAllZones: useAuthStore.getState().capabilities.hasAllZones,
+    assignedZones: useAuthStore.getState().user?.assignedZones ?? [],
+  })
 );

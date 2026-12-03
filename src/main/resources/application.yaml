@@ -40,6 +40,16 @@ mqtt:
 app:
   security:
     initial-admin-password: ${INITIAL_ADMIN_PASSWORD:}
+  zone:
+    definitions:
+      - id: ZONE_A
+        name: Khu Vực Học Tập Yên Tĩnh & Phòng Đọc Chính
+      - id: ZONE_B
+        name: Khu Vực Thảo Luận Nhóm & Phòng Đọc Cánh Đông
+      - id: ZONE_C
+        name: Khu Lưu Trữ Đặc Biệt & Phòng Truyền Thống
+      - id: ZONE_HALL
+        name: Khu Vực Sảnh Lưu Thông & Dịch Vụ Bạn Đọc
   alert:
     email:
       enabled: ${ALERT_EMAIL_ENABLED:false}

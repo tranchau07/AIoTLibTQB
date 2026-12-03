@@ -21,6 +21,7 @@ import { useAuthStore } from '@/features/auth/store';
 import { devicesApi } from '@/features/devices/api';
 import { iamApi } from '@/features/iam/api';
 import { roomsApi } from '@/features/rooms/api';
+import { zonesApi } from '@/features/zones/api';
 import { buildCapabilities } from '@/lib/rbac/capabilities';
 import { parseScopeString } from '@/lib/rbac/scope-parser';
 import { stompManager } from '@/lib/realtime/stomp-client';
@@ -495,6 +496,12 @@ describe('Quy trình Cảnh báo Tinh gọn 2 Tầng & Quản trị Vận hành 
       { name: 'ADMIN', description: 'Admin', permissions: [] },
       { name: 'LIBRARIAN', description: 'Librarian', permissions: [] },
       { name: 'ZONE_MANAGER', description: 'Zone Manager', permissions: [] },
+    ]);
+    vi.spyOn(zonesApi, 'list').mockResolvedValue([
+      { id: 'ZONE_A', name: 'Phòng đọc & Cánh Tây' },
+      { id: 'ZONE_B', name: 'Thảo luận nhóm & Cánh Đông' },
+      { id: 'ZONE_C', name: 'Kho lưu trữ & Phòng truyền thống' },
+      { id: 'ZONE_HALL', name: 'Sảnh trung tâm' },
     ]);
 
     useAuthStore.setState({

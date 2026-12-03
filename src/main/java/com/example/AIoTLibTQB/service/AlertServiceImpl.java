@@ -53,6 +53,7 @@ public class AlertServiceImpl implements AlertService {
     UserRepository userRepository;
     DeviceRepository deviceRepository;
     AlertEmailNotificationService alertEmailNotificationService;
+    ZoneAccessService zoneAccessService;
 
     public AlertServiceImpl(
             AlertRepository alertRepository,
@@ -61,7 +62,7 @@ public class AlertServiceImpl implements AlertService {
             MongoTemplate mongoTemplate,
             Clock clock
     ) {
-        this(alertRepository, realtimePublisher, alertRuleEngine, mongoTemplate, clock, null, null, null);
+        this(alertRepository, realtimePublisher, alertRuleEngine, mongoTemplate, clock, null, null, null, null);
     }
 
     public AlertServiceImpl(
@@ -73,7 +74,20 @@ public class AlertServiceImpl implements AlertService {
             UserRepository userRepository,
             DeviceRepository deviceRepository
     ) {
-        this(alertRepository, realtimePublisher, alertRuleEngine, mongoTemplate, clock, userRepository, deviceRepository, null);
+        this(alertRepository, realtimePublisher, alertRuleEngine, mongoTemplate, clock, userRepository, deviceRepository, null, null);
+    }
+
+    public AlertServiceImpl(
+            AlertRepository alertRepository,
+            RealtimePublisher realtimePublisher,
+            AlertRuleEngine alertRuleEngine,
+            MongoTemplate mongoTemplate,
+            Clock clock,
+            UserRepository userRepository,
+            DeviceRepository deviceRepository,
+            AlertEmailNotificationService alertEmailNotificationService
+    ) {
+        this(alertRepository, realtimePublisher, alertRuleEngine, mongoTemplate, clock, userRepository, deviceRepository, alertEmailNotificationService, null);
     }
 
     @Autowired
@@ -85,7 +99,8 @@ public class AlertServiceImpl implements AlertService {
             @Autowired(required = false) Clock clock,
             @Autowired(required = false) UserRepository userRepository,
             @Autowired(required = false) DeviceRepository deviceRepository,
-            @Autowired(required = false) AlertEmailNotificationService alertEmailNotificationService
+            @Autowired(required = false) AlertEmailNotificationService alertEmailNotificationService,
+            @Autowired(required = false) ZoneAccessService zoneAccessService
     ) {
         this.alertRepository = alertRepository;
         this.realtimePublisher = realtimePublisher;
@@ -95,6 +110,7 @@ public class AlertServiceImpl implements AlertService {
         this.userRepository = userRepository;
         this.deviceRepository = deviceRepository;
         this.alertEmailNotificationService = alertEmailNotificationService;
+        this.zoneAccessService = zoneAccessService;
     }
 
     private record ZoneAccessScope(
@@ -111,28 +127,15 @@ public class AlertServiceImpl implements AlertService {
             return new ZoneAccessScope(true, Set.of(), List.of(), List.of());
         }
 
-        boolean isFullAccess = auth.getAuthorities() != null && auth.getAuthorities().stream()
-                .filter(Objects::nonNull)
-                .map(GrantedAuthority::getAuthority)
-                .anyMatch(authority -> "ADMIN".equals(authority) || "ROLE_ADMIN".equals(authority));
-        if (isFullAccess) {
+        ZoneAccessService resolvedService = this.zoneAccessService != null
+                ? this.zoneAccessService
+                : new ZoneAccessService(userRepository, deviceRepository);
+        ZoneAccessService.ZoneScope scope = resolvedService.scopeFor(auth);
+        if (scope.fullAccess()) {
             return new ZoneAccessScope(true, Set.of(), List.of(), List.of());
         }
 
-        String username = auth.getName();
-        if (username == null || username.isBlank()) {
-            return new ZoneAccessScope(false, Set.of(), List.of(), List.of());
-        }
-
-        Optional<User> userOpt = userRepository.findByUsername(username);
-        User user = userOpt != null ? userOpt.orElse(null) : null;
-        if (user == null || user.getAssignedZones() == null || user.getAssignedZones().isEmpty()) {
-            return new ZoneAccessScope(false, Set.of(), List.of(), List.of());
-        }
-
-        Set<String> assignedZones = user.getAssignedZones().stream()
-                .filter(z -> z != null && !z.isBlank())
-                .collect(Collectors.toUnmodifiableSet());
+        Set<String> assignedZones = scope.zones();
         if (assignedZones.isEmpty()) {
             return new ZoneAccessScope(false, Set.of(), List.of(), List.of());
         }

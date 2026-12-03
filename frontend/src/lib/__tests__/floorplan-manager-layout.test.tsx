@@ -774,7 +774,9 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
       refreshToken: 'refresh-lib',
       user: managerUser,
       capabilities: buildCapabilities(
-        parseScopeString('ROLE_LIBRARIAN VIEW_ROOMS VIEW_ALERTS VIEW_DEVICE_STATUS')
+        parseScopeString(
+          'LIBRARIAN READ_SENSOR_DATA VIEW_ZONE_SUMMARY VIEW_ALERTS VIEW_DEVICE_STATUS MANAGE_ZONES VIEW_ALL_ZONES EDIT_FURNITURE'
+        )
       ),
       hydrated: true,
       isKioskSession: false,

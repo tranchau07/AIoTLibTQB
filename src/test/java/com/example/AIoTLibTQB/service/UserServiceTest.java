@@ -380,7 +380,7 @@ class UserServiceTest {
 
             Authentication auth = mock(Authentication.class);
             SecurityContext ctx = mock(SecurityContext.class);
-            doReturn(List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ADMIN"))).when(auth).getAuthorities();
+            doReturn(List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("MANAGE_USERS"))).when(auth).getAuthorities();
             when(ctx.getAuthentication()).thenReturn(auth);
 
             try (MockedStatic<SecurityContextHolder> holder = mockStatic(SecurityContextHolder.class)) {
@@ -520,6 +520,45 @@ class UserServiceTest {
                 verify(passwordEncoder, never()).encode(anyString());
                 verify(userRepository, never()).save(any());
             }
+        }
+    }
+
+    @Test
+    @DisplayName("QA-02: Cập nhật assignedZones với ZONE_FLOOR_1 bị chặn bằng ErrorCode 3009")
+    void update_invalidAssignedZone_throws3009() {
+        var props = new com.example.AIoTLibTQB.configuration.ZoneProperties();
+        var zA = new com.example.AIoTLibTQB.configuration.ZoneProperties.ZoneDefinition();
+        zA.setId("ZONE_A");
+        zA.setName("Phòng đọc & Cánh Tây");
+        props.setDefinitions(List.of(zA));
+        ZoneAccessService strictZoneAccessService = new ZoneAccessService(userRepository, null, props);
+
+        UserService strictUserService = new UserService(
+                userRepository, userMapper, passwordEncoder, roleRepository, strictZoneAccessService
+        );
+        User target = buildUser("id-zm", "zm_user", true);
+        UserUpdateRequest request = UserUpdateRequest.builder()
+                .assignedZones(Set.of("ZONE_FLOOR_1"))
+                .build();
+
+        Authentication auth = mock(Authentication.class);
+        SecurityContext ctx = mock(SecurityContext.class);
+        doReturn(List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("MANAGE_USERS")))
+                .when(auth).getAuthorities();
+        when(ctx.getAuthentication()).thenReturn(auth);
+
+        try (MockedStatic<SecurityContextHolder> holder = mockStatic(SecurityContextHolder.class)) {
+            holder.when(SecurityContextHolder::getContext).thenReturn(ctx);
+            when(userRepository.findById("id-zm")).thenReturn(Optional.of(target));
+
+            assertThatThrownBy(() -> strictUserService.update(request, "id-zm"))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .satisfies(ec -> {
+                        assertThat(ec).isEqualTo(ErrorCode.ZONE_ID_INVALID);
+                        assertThat(ec.getCode()).isEqualTo(3009);
+                    });
+            verify(userRepository, never()).save(any());
         }
     }
 }

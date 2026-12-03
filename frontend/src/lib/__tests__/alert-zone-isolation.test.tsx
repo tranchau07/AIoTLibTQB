@@ -282,7 +282,7 @@ describe('P0-1 Zone Isolation: useGlobalAlertStream() (Test 5)', () => {
     const onNewAlert = vi.fn();
 
     const zoneScope: AlertZoneScope = {
-      isAdmin: false,
+      hasAllZones: false,
       assignedZones: ['ZONE_A'],
       allowedRoomIds: new Set(['room-a']),
       allowedDeviceIds: new Set(['dev-a']),
@@ -351,7 +351,7 @@ describe('P0-1 Zone Isolation: useGlobalAlertStream() (Test 5)', () => {
     const updatedCallback = vi.fn();
 
     const initialScope: AlertZoneScope = {
-      isAdmin: false,
+      hasAllZones: false,
       assignedZones: ['ZONE_A'],
       allowedRoomIds: new Set(),
       allowedDeviceIds: new Set(),
@@ -384,7 +384,7 @@ describe('P0-1 Zone Isolation: useGlobalAlertStream() (Test 5)', () => {
     expect(initialCallback).not.toHaveBeenCalled();
 
     const resolvedScope: AlertZoneScope = {
-      isAdmin: false,
+      hasAllZones: false,
       assignedZones: ['ZONE_A'],
       allowedRoomIds: new Set(['room-a']),
       allowedDeviceIds: new Set(['dev-a']),
@@ -409,7 +409,7 @@ describe('P0-1 Zone Isolation: useGlobalAlertStream() (Test 5)', () => {
     expect(updatedCallback).toHaveBeenCalledWith(legacyAlert);
   });
 
-  it('fails closed when zoneScope is omitted and allows all zones when isAdmin is true', () => {
+  it('fails closed when zoneScope is omitted and allows all zones when hasAllZones is true', () => {
     const queryClient = createTestQueryClient();
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
     const onNewAlert = vi.fn();
@@ -431,7 +431,7 @@ describe('P0-1 Zone Isolation: useGlobalAlertStream() (Test 5)', () => {
     expect(onNewAlert).not.toHaveBeenCalled();
     expect(invalidateSpy).not.toHaveBeenCalled();
 
-    rerender({ scope: { isAdmin: true, assignedZones: [] } });
+    rerender({ scope: { hasAllZones: true, assignedZones: [] } });
 
     const zoneBAlert = makeAlert({ id: 'admin-zone-b', zoneId: 'ZONE_B' });
     act(() => {
@@ -543,7 +543,11 @@ describe('P0-1 Zone Isolation: AppShell Toast & Audio Chime Smoke Tests', () => 
       accessToken: 'token-lib',
       refreshToken: 'refresh-lib',
       user: librarianUser,
-      capabilities: buildCapabilities(parseScopeString('ROLE_LIBRARIAN')),
+      capabilities: buildCapabilities(
+        parseScopeString(
+          'LIBRARIAN READ_SENSOR_DATA VIEW_ZONE_SUMMARY VIEW_ALERTS VIEW_DEVICE_STATUS'
+        )
+      ),
       hydrated: true,
       isKioskSession: false,
     });
@@ -669,7 +673,9 @@ describe('P0-1 Zone Isolation: AppShell Toast & Audio Chime Smoke Tests', () => 
       accessToken: 'token-viewer',
       refreshToken: 'refresh-viewer',
       user: viewerUser,
-      capabilities: buildCapabilities(parseScopeString('ROLE_VIEWER')),
+      capabilities: buildCapabilities(
+        parseScopeString('VIEWER READ_SENSOR_DATA VIEW_ZONE_SUMMARY VIEW_ALERTS')
+      ),
       hydrated: true,
       isKioskSession: false,
     });
@@ -830,7 +836,7 @@ describe('P0-1 Zone Isolation: AppShell Toast & Audio Chime Smoke Tests', () => 
       accessToken: 'token-admin',
       refreshToken: 'refresh-admin',
       user: adminUser,
-      capabilities: buildCapabilities(parseScopeString('ROLE_ADMIN')),
+      capabilities: buildCapabilities(parseScopeString('ADMIN VIEW_ALERTS VIEW_ALL_ZONES')),
       hydrated: true,
       isKioskSession: false,
     });
@@ -995,8 +1001,8 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
 
   it('REPRO-1 (Shared AppProviders QueryClient, staleTime=10000): ADMIN logout -> LIBRARIAN(ZONE_A) login does not escalate privileges or leak ZONE_B', async () => {
     const sharedQc = createSharedProvidersQueryClient();
-    const adminJwt = makeJwt('admin_user', 'ROLE_ADMIN');
-    const libAJwt = makeJwt('librarian_a', 'ROLE_LIBRARIAN VIEW_ALERTS');
+    const adminJwt = makeJwt('admin_user', 'ADMIN VIEW_ALERTS VIEW_ALL_ZONES');
+    const libAJwt = makeJwt('librarian_a', 'LIBRARIAN READ_SENSOR_DATA VIEW_ZONE_SUMMARY VIEW_ALERTS VIEW_DEVICE_STATUS');
 
     const adminUser = makeUser({
       id: 'u-admin',
@@ -1127,8 +1133,8 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
 
   it('REPRO-2 (Shared QueryClient, staleTime=0): LIBRARIAN(ZONE_B) logout -> LIBRARIAN(ZONE_A) login fails closed while getMyInfo is pending', async () => {
     const sharedQc = createTestQueryClient();
-    const libBJwt = makeJwt('librarian_b', 'ROLE_LIBRARIAN VIEW_ALERTS');
-    const libAJwt = makeJwt('librarian_a', 'ROLE_LIBRARIAN VIEW_ALERTS');
+    const libBJwt = makeJwt('librarian_b', 'LIBRARIAN READ_SENSOR_DATA VIEW_ZONE_SUMMARY VIEW_ALERTS VIEW_DEVICE_STATUS');
+    const libAJwt = makeJwt('librarian_a', 'LIBRARIAN READ_SENSOR_DATA VIEW_ZONE_SUMMARY VIEW_ALERTS VIEW_DEVICE_STATUS');
 
     const libBUser = makeUser({
       id: 'u-lib-b',
@@ -1283,8 +1289,8 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
 
   it('REPRO-3 (In-place setTokens / BroadcastChannel switch without unmount): ADMIN -> LIBRARIAN(ZONE_A) drops privileges immediately and evicts stale cache', async () => {
     const sharedQc = createSharedProvidersQueryClient();
-    const adminJwt = makeJwt('admin_user', 'ROLE_ADMIN');
-    const libAJwt = makeJwt('librarian_a', 'ROLE_LIBRARIAN VIEW_ALERTS');
+    const adminJwt = makeJwt('admin_user', 'ADMIN VIEW_ALERTS VIEW_ALL_ZONES');
+    const libAJwt = makeJwt('librarian_a', 'LIBRARIAN READ_SENSOR_DATA VIEW_ZONE_SUMMARY VIEW_ALERTS VIEW_DEVICE_STATUS');
 
     const adminUser = makeUser({
       id: 'u-admin',
@@ -1407,7 +1413,7 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
 
   it('preserves session and caches smoothly on same-user JWT refresh', async () => {
     const sharedQc = createSharedProvidersQueryClient();
-    const libAJwt1 = makeJwt('librarian_a', 'ROLE_LIBRARIAN VIEW_ALERTS');
+    const libAJwt1 = makeJwt('librarian_a', 'LIBRARIAN READ_SENSOR_DATA VIEW_ZONE_SUMMARY VIEW_ALERTS VIEW_DEVICE_STATUS');
 
     const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString(
       'base64url'
@@ -1415,7 +1421,7 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
     const payload2 = Buffer.from(
       JSON.stringify({
         sub: 'librarian_a',
-        scope: 'ROLE_LIBRARIAN VIEW_ALERTS',
+        scope: 'LIBRARIAN READ_SENSOR_DATA VIEW_ZONE_SUMMARY VIEW_ALERTS VIEW_DEVICE_STATUS',
         jti: 'rotated-2',
       })
     ).toString('base64url');
@@ -1530,7 +1536,7 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
       accessToken: 'opaque-admin-token',
       refreshToken: 'ref-admin',
       user: adminUser,
-      capabilities: buildCapabilities(parseScopeString('ROLE_ADMIN')),
+      capabilities: buildCapabilities(parseScopeString('ADMIN VIEW_ALERTS VIEW_ALL_ZONES')),
       hydrated: true,
       isKioskSession: false,
     });
@@ -1555,7 +1561,7 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
       useAuthStore.setState({
         accessToken: 'opaque-lib-token',
         refreshToken: 'ref-lib',
-        capabilities: buildCapabilities(parseScopeString('ROLE_LIBRARIAN VIEW_ALERTS')),
+        capabilities: buildCapabilities(parseScopeString('LIBRARIAN READ_SENSOR_DATA VIEW_ZONE_SUMMARY VIEW_ALERTS VIEW_DEVICE_STATUS')),
       });
     });
 
@@ -1594,8 +1600,8 @@ describe('P0-1 Zone Isolation: AppShell Cross-Session & Multi-Tab Security (REPR
 
   it('evicts myInfo, alerts, and devices caches when clearSession runs before unmount (standard SPA logout flow)', async () => {
     const sharedQc = createSharedProvidersQueryClient();
-    const adminJwt = makeJwt('admin_user', 'ROLE_ADMIN');
-    const libAJwt = makeJwt('librarian_a', 'ROLE_LIBRARIAN VIEW_ALERTS');
+    const adminJwt = makeJwt('admin_user', 'ADMIN VIEW_ALERTS VIEW_ALL_ZONES');
+    const libAJwt = makeJwt('librarian_a', 'LIBRARIAN READ_SENSOR_DATA VIEW_ZONE_SUMMARY VIEW_ALERTS VIEW_DEVICE_STATUS');
 
     const adminUser = makeUser({
       id: 'u-admin',

@@ -28,5 +28,9 @@ public enum Permission {
 
     MANAGE_USERS,
 
-    MANAGE_ROLES
+    MANAGE_ROLES,
+
+    VIEW_ALL_ZONES,
+
+    EDIT_FURNITURE
 }

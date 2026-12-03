@@ -25,6 +25,8 @@ const KNOWN_PERMISSIONS = new Set<PermissionName>([
   'VIEW_ANALYTICS',
   'MANAGE_USERS',
   'MANAGE_ROLES',
+  'VIEW_ALL_ZONES',
+  'EDIT_FURNITURE',
 ]);
 
 export interface ParsedScope {

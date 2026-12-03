@@ -63,7 +63,14 @@ export type PermissionName =
   | 'GENERATE_REPORT'
   | 'VIEW_ANALYTICS'
   | 'MANAGE_USERS'
-  | 'MANAGE_ROLES';
+  | 'MANAGE_ROLES'
+  | 'VIEW_ALL_ZONES'
+  | 'EDIT_FURNITURE';
+
+export interface ZoneResponse {
+  id: string;
+  name: string;
+}
 
 export interface PermissionResponse {
   name: string;

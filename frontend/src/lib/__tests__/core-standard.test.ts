@@ -211,11 +211,12 @@ describe('2. Single-Flight Refresh Queue (FE-AUTH-03)', () => {
 describe('3. RBAC Scope Parser & Capability Matrix (FE-RBAC-02, FE-RBAC-03)', () => {
   it('parses JWT scope and builds exact capabilities for LIBRARIAN, MAINTENANCE, ZONE_MANAGER, and USER', () => {
     const libScope = parseScopeString(
-      'LIBRARIAN READ_SENSOR_DATA VIEW_ALERTS ACKNOWLEDGE_ALERT MANAGE_ALERT_CONFIG MANAGE_DEVICES',
+      'LIBRARIAN READ_SENSOR_DATA VIEW_ALERTS ACKNOWLEDGE_ALERT MANAGE_ALERT_CONFIG VIEW_DEVICE_STATUS MANAGE_ZONES VIEW_ALL_ZONES EDIT_FURNITURE',
       'lib01'
     );
     const libCap = buildCapabilities(libScope);
     expect(libCap.isLibrarian).toBe(true);
+    expect(libCap.hasAllZones).toBe(true);
     expect(libCap.canManageRooms).toBe(true);
     expect(libCap.canEditFurniture).toBe(true);
     expect(libCap.canDeleteRoom).toBe(false);
@@ -223,7 +224,7 @@ describe('3. RBAC Scope Parser & Capability Matrix (FE-RBAC-02, FE-RBAC-03)', ()
     expect(libCap.canManageUsers).toBe(false);
 
     const mntScope = parseScopeString(
-      'MAINTENANCE READ_SENSOR_DATA VIEW_ALERTS ACKNOWLEDGE_ALERT VIEW_DEVICE_STATUS',
+      'MAINTENANCE READ_SENSOR_DATA VIEW_ALERTS ACKNOWLEDGE_ALERT VIEW_DEVICE_STATUS EDIT_FURNITURE',
       'tech01'
     );
     const mntCap = buildCapabilities(mntScope);
@@ -239,6 +240,7 @@ describe('3. RBAC Scope Parser & Capability Matrix (FE-RBAC-02, FE-RBAC-03)', ()
       'zm01'
     );
     const zmCap = buildCapabilities(zmScope);
+    expect(zmCap.hasAllZones).toBe(false);
     expect(zmCap.canEditFurniture).toBe(false);
     expect(zmCap.canAcknowledgeAlert).toBe(true);
     expect(zmCap.canResolveAlert).toBe(true);
@@ -248,7 +250,7 @@ describe('3. RBAC Scope Parser & Capability Matrix (FE-RBAC-02, FE-RBAC-03)', ()
     expect(viewerCap.canViewAlerts).toBe(true);
     expect(viewerCap.canResolveAlert).toBe(false);
 
-    const userScope = parseScopeString('USER', 'student01');
+    const userScope = parseScopeString('USER READ_SENSOR_DATA VIEW_ZONE_SUMMARY', 'student01');
     const userCap = buildCapabilities(userScope);
     expect(userCap.canViewDashboard).toBe(true);
     expect(userCap.canEditFurniture).toBe(false);

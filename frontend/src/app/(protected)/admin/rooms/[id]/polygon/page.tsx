@@ -66,11 +66,11 @@ export default function RoomPolygonEditorPage() {
 
   const canManage = capabilities.canManageRooms || capabilities.canManageDevices;
 
-  const roomQuery = useRoomDetailQuery(roomId || undefined);
-  const allRoomsQuery = useRoomsQuery({ page: 0, size: 200 });
+  const roomQuery = useRoomDetailQuery(canManage && roomId ? roomId : undefined);
+  const allRoomsQuery = useRoomsQuery({ page: 0, size: 200 }, canManage);
   const devicesQuery = useDevicesQuery(
     { page: 0, size: 100, roomId: roomId || undefined },
-    Boolean(roomId)
+    Boolean(roomId) && canManage
   );
 
   const updateRoomMutation = useUpdateRoomMutation();
@@ -314,6 +314,20 @@ export default function RoomPolygonEditorPage() {
     () => roomDevices.find((d) => d.id === selectedDeviceId) ?? null,
     [roomDevices, selectedDeviceId]
   );
+
+  if (!canManage) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title={t.polygonEditor.breadcrumbRooms}
+          breadcrumb={[
+            { label: t.polygonEditor.breadcrumbRooms, href: '/admin/rooms' },
+          ]}
+        />
+        <ErrorBanner message={t.errors[1007]} />
+      </div>
+    );
+  }
 
   if (roomQuery.isLoading) {
     return (

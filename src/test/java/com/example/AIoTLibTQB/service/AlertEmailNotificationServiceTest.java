@@ -1,6 +1,7 @@
 package com.example.AIoTLibTQB.service;
 
 import com.example.AIoTLibTQB.document.Alert;
+import com.example.AIoTLibTQB.document.Permission;
 import com.example.AIoTLibTQB.document.Role;
 import com.example.AIoTLibTQB.document.Room;
 import com.example.AIoTLibTQB.document.User;
@@ -101,7 +102,8 @@ class AlertEmailNotificationServiceTest {
                 10
         );
 
-        Role adminRole = Role.builder().name("ADMIN").build();
+        Permission viewAllZones = Permission.builder().name("VIEW_ALL_ZONES").build();
+        Role adminRole = Role.builder().name("ADMIN").permissions(Set.of(viewAllZones)).build();
         Role libRole = Role.builder().name("LIBRARIAN").build();
         Role deviceRole = Role.builder().name("DEVICE").build();
 
@@ -402,5 +404,41 @@ class AlertEmailNotificationServiceTest {
         nullMailService.onAlertFiredOrEscalated(critical);
         nullMailService.scanUnacknowledgedHighAlerts();
         nullMailService.onAlertResolved(critical);
+    }
+
+    @Test
+    @DisplayName("LIBRARIAN có quyền VIEW_ALL_ZONES nhận được email cảnh báo ngay cả khi assignedZones rỗng")
+    void criticalAlert_librarianWithViewAllZones_receivesEmailWithoutAssignedZones() {
+        Permission viewAllZones = Permission.builder().name("VIEW_ALL_ZONES").build();
+        Role libGlobalRole = Role.builder().name("LIBRARIAN").permissions(Set.of(viewAllZones)).build();
+        User globalLibrarian = User.builder()
+                .id("u-lib-global")
+                .username("lib_global")
+                .email("lib-global@lib.edu.vn")
+                .isActive(true)
+                .roles(Set.of(libGlobalRole))
+                .assignedZones(Set.of())
+                .build();
+
+        when(userRepository.findAll()).thenReturn(List.of(globalLibrarian, librarianZoneB));
+
+        Alert alertZoneA = Alert.builder()
+                .id("alert-lib-global-1")
+                .roomId("room-a1")
+                .zoneId("ZONE_A")
+                .type(AlertType.NOISE_EXCEEDED)
+                .metricType("NOISE_PEAK")
+                .severity(AlertSeverity.CRITICAL)
+                .status(AlertStatus.FIRING)
+                .currentValue(87.5)
+                .threshold(85.0)
+                .startedAt(clock.instant())
+                .build();
+
+        service.onAlertFiredOrEscalated(alertZoneA);
+
+        ArgumentCaptor<SimpleMailMessage> mailCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender, times(1)).send(mailCaptor.capture());
+        assertThat(mailCaptor.getValue().getTo()).containsExactly("lib-global@lib.edu.vn");
     }
 }
