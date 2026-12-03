@@ -6,10 +6,11 @@ import com.example.AIoTLibTQB.document.User;
 import com.example.AIoTLibTQB.repository.PermissionRepository;
 import com.example.AIoTLibTQB.repository.RoleRepository;
 import com.example.AIoTLibTQB.repository.UserRepository;
+import com.example.AIoTLibTQB.service.RoleService;
 import lombok.AccessLevel;
-import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -23,7 +24,6 @@ import java.util.stream.Collectors;
 
 @Slf4j
 @Configuration
-@RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class ApplicationInitConfig {
 
@@ -32,6 +32,32 @@ public class ApplicationInitConfig {
     RoleRepository       roleRepository;
     PermissionRepository permissionRepository;
     Environment          environment;
+    RoleService          roleService;
+
+    public ApplicationInitConfig(
+            PasswordEncoder passwordEncoder,
+            UserRepository userRepository,
+            RoleRepository roleRepository,
+            PermissionRepository permissionRepository,
+            Environment environment) {
+        this(passwordEncoder, userRepository, roleRepository, permissionRepository, environment, null);
+    }
+
+    @Autowired
+    public ApplicationInitConfig(
+            PasswordEncoder passwordEncoder,
+            UserRepository userRepository,
+            RoleRepository roleRepository,
+            PermissionRepository permissionRepository,
+            Environment environment,
+            @Autowired(required = false) RoleService roleService) {
+        this.passwordEncoder = passwordEncoder;
+        this.userRepository = userRepository;
+        this.roleRepository = roleRepository;
+        this.permissionRepository = permissionRepository;
+        this.environment = environment;
+        this.roleService = roleService;
+    }
 
     @Bean
     ApplicationRunner applicationRunner() {
@@ -74,6 +100,10 @@ public class ApplicationInitConfig {
                         "Tạo/sửa/xóa tài khoản người dùng"),
                 new PermDef("MANAGE_ROLES",
                         "Tạo/sửa/xóa role và permission — chỉ ADMIN"),
+                new PermDef("VIEW_ALL_ZONES",
+                        "Xem dữ liệu và cảnh báo trên toàn bộ các phân khu"),
+                new PermDef("EDIT_FURNITURE",
+                        "Chỉnh sửa bố trí nội thất 1:100 trong phòng đọc"),
             };
 
             for (PermDef def : permDefs) {
@@ -94,6 +124,7 @@ public class ApplicationInitConfig {
             Function<String[], Set<Permission>> permsOf = names ->
                     Arrays.stream(names)
                             .map(allPerms::get)
+                            .filter(Objects::nonNull)
                             .collect(Collectors.toSet());
 
             record RoleDef(String name, String description, String[] permissions) {}
@@ -107,21 +138,23 @@ public class ApplicationInitConfig {
                             "MANAGE_DEVICES", "VIEW_DEVICE_STATUS",
                             "MANAGE_ZONES", "VIEW_ZONE_SUMMARY",
                             "GENERATE_REPORT", "VIEW_ANALYTICS",
-                            "MANAGE_USERS", "MANAGE_ROLES"
+                            "MANAGE_USERS", "MANAGE_ROLES",
+                            "VIEW_ALL_ZONES", "EDIT_FURNITURE"
                         }),
 
                 new RoleDef("LIBRARIAN",
-                        "Thủ thư chính: xem tất cả zone, cấu hình ngưỡng, xuất báo cáo",
+                        "Thủ thư chính: xem tất cả zone, cấu hình ngưỡng, quản lý phòng và thiết bị",
                         new String[]{
                             "READ_SENSOR_DATA", "READ_SENSOR_DETAIL",
                             "VIEW_ALERTS", "ACKNOWLEDGE_ALERT", "MANAGE_ALERT_CONFIG",
                             "MANAGE_DEVICES", "VIEW_DEVICE_STATUS",
-                            "VIEW_ZONE_SUMMARY",
-                            "GENERATE_REPORT", "VIEW_ANALYTICS"
+                            "MANAGE_ZONES", "VIEW_ZONE_SUMMARY",
+                            "GENERATE_REPORT", "VIEW_ANALYTICS",
+                            "VIEW_ALL_ZONES", "EDIT_FURNITURE"
                         }),
 
                 new RoleDef("ZONE_MANAGER",
-                        "Thủ thư phụ trách 1 zone: xem data và cảnh báo của zone mình",
+                        "Thủ thư phụ trách phân khu: xem data và cảnh báo của zone mình",
                         new String[]{
                             "READ_SENSOR_DATA", "READ_SENSOR_DETAIL",
                             "VIEW_ALERTS", "ACKNOWLEDGE_ALERT",
@@ -131,17 +164,18 @@ public class ApplicationInitConfig {
                         }),
 
                 new RoleDef("MAINTENANCE",
-                        "Kỹ thuật viên: xem + acknowledge cảnh báo, không xem raw data",
+                        "Kỹ thuật viên: xem + acknowledge cảnh báo, sửa nội thất, không xem raw data",
                         new String[]{
                             "READ_SENSOR_DATA",
                             "VIEW_ALERTS", "ACKNOWLEDGE_ALERT",
                             "VIEW_DEVICE_STATUS",
                             "VIEW_ZONE_SUMMARY",
-                            "VIEW_ANALYTICS"
+                            "VIEW_ANALYTICS",
+                            "EDIT_FURNITURE"
                         }),
 
                 new RoleDef("VIEWER",
-                        "Read-only: xem dashboard tóm tắt công khai",
+                        "Read-only: xem dashboard tóm tắt công khai và cảnh báo thuộc zone được gán",
                         new String[]{
                             "READ_SENSOR_DATA",
                             "VIEW_ALERTS",
@@ -149,8 +183,11 @@ public class ApplicationInitConfig {
                         }),
 
                 new RoleDef("USER",
-                        "Người dùng web thông thường (backward compatibility)",
-                        new String[]{}),
+                        "Người dùng web thông thường: xem tổng quan và bản đồ phòng",
+                        new String[]{
+                            "READ_SENSOR_DATA",
+                            "VIEW_ZONE_SUMMARY"
+                        }),
 
                 new RoleDef("DEVICE",
                         "ESP32-S3 IoT Node: chỉ được ghi sensor data, không đọc",
@@ -176,7 +213,11 @@ public class ApplicationInitConfig {
                                 .description(def.description())
                                 .permissions(perms)
                                 .build());
-                roleRepository.save(role);
+                Role savedRole = roleRepository.save(role);
+                Role targetToSync = savedRole != null ? savedRole : role;
+                if (roleService != null) {
+                    roleService.syncRoleInUsers(targetToSync);
+                }
                 log.info("Synchronized role: {} ({} permissions)", def.name(), role.getPermissions().size());
             }
 

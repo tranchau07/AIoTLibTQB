@@ -245,7 +245,7 @@ public class AlertEmailNotificationService {
                 continue;
             }
 
-            boolean isAdmin = hasRole(user, "ADMIN") || hasRole(user, "ROLE_ADMIN");
+            boolean hasAllZones = hasPermission(user, ZoneAccessService.VIEW_ALL_ZONES_AUTHORITY);
             boolean isDeviceOnly = user.getRoles() != null && !user.getRoles().isEmpty()
                     && user.getRoles().stream()
                     .filter(Objects::nonNull)
@@ -260,7 +260,7 @@ public class AlertEmailNotificationService {
                     .map(String::trim)
                     .anyMatch(normalizedZone::equals);
 
-            if (isAdmin || (!isDeviceOnly && zoneAssigned)) {
+            if (hasAllZones || (!isDeviceOnly && zoneAssigned)) {
                 recipients.add(email);
             }
         }
@@ -364,15 +364,18 @@ public class AlertEmailNotificationService {
         return "alert:" + alert.getId();
     }
 
-    private boolean hasRole(User user, String targetRole) {
+    private boolean hasPermission(User user, String targetPermission) {
         if (user.getRoles() == null) {
             return false;
         }
         return user.getRoles().stream()
                 .filter(Objects::nonNull)
-                .map(Role::getName)
+                .filter(role -> role.getPermissions() != null)
+                .flatMap(role -> role.getPermissions().stream())
                 .filter(Objects::nonNull)
-                .anyMatch(targetRole::equalsIgnoreCase);
+                .map(com.example.AIoTLibTQB.document.Permission::getName)
+                .filter(Objects::nonNull)
+                .anyMatch(targetPermission::equals);
     }
 
     private String resolveRoomDisplay(String roomId) {

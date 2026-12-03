@@ -30,6 +30,8 @@ import {
   useUpdateDeviceMutation,
 } from '@/features/devices/queries';
 import { useRoomsQuery } from '@/features/rooms/queries';
+import { defaultZoneForRoom } from '@/features/zones/default-zone';
+import { useZonesQuery } from '@/features/zones/queries';
 import { useI18n } from '@/i18n';
 import { formatDateTime } from '@/lib/format/datetime';
 import { formatDevicePositionMetersVi } from '@/lib/floorplan/coords';
@@ -60,6 +62,7 @@ export default function AdminDeviceDetailPage() {
   const deviceQuery = useDeviceDetailQuery(canRead ? deviceId : undefined);
   const roomsQuery = useRoomsQuery({ page: 0, size: 200 }, canRead);
   const allDevicesQuery = useDevicesQuery({ page: 0, size: 200 }, canRead);
+  const zonesQuery = useZonesQuery(canRead);
 
   const updateMutation = useUpdateDeviceMutation();
   const toggleMutation = useToggleDeviceStatusMutation();
@@ -69,12 +72,13 @@ export default function AdminDeviceDetailPage() {
   const device = deviceQuery.data;
   const rooms = roomsQuery.data?.content ?? [];
   const allDevices = allDevicesQuery.data?.content ?? [];
+  const zones = useMemo(() => zonesQuery.data ?? [], [zonesQuery.data]);
 
   const [form, setForm] = useState<EditDeviceForm>({
     name: '',
     deviceType: 'ESP32_MULTI_SENSOR',
     roomId: '',
-    zoneId: 'ZONE_FLOOR_1',
+    zoneId: '',
     location: '',
     posX: '',
     posY: '',
@@ -93,7 +97,9 @@ export default function AdminDeviceDetailPage() {
       name: device.name,
       deviceType: device.deviceType || 'ESP32_MULTI_SENSOR',
       roomId: device.roomId ?? '',
-      zoneId: device.zoneId || 'ZONE_FLOOR_1',
+      zoneId:
+        device.zoneId ||
+        defaultZoneForRoom(device.roomId, allDevices, zones),
       location: device.location ?? '',
       posX:
         device.posX !== null && device.posX !== undefined
@@ -105,6 +111,14 @@ export default function AdminDeviceDetailPage() {
           : '',
     });
   }, [device]);
+
+  useEffect(() => {
+    if (!device || device.zoneId || form.zoneId || zones.length === 0) return;
+    const fallbackZone = defaultZoneForRoom(device.roomId, allDevices, zones);
+    if (fallbackZone) {
+      setForm((prev) => (prev.zoneId ? prev : { ...prev, zoneId: fallbackZone }));
+    }
+  }, [device, form.zoneId, allDevices, zones]);
 
   const selectedRoom = useMemo(
     () => rooms.find((r) => r.id === form.roomId) ?? null,
@@ -222,9 +236,7 @@ export default function AdminDeviceDetailPage() {
           name: form.name.trim() || device.name,
           deviceType: form.deviceType,
           roomId: form.roomId || undefined,
-          zoneId: selectedRoom
-            ? `ZONE_FLOOR_${selectedRoom.floor}`
-            : form.zoneId || device.zoneId,
+          zoneId: form.zoneId || device.zoneId,
           location: form.location.trim() || undefined,
           posX: Number.isFinite(parsedX) ? parsedX : undefined,
           posY: Number.isFinite(parsedY) ? parsedY : undefined,
@@ -399,13 +411,13 @@ export default function AdminDeviceDetailPage() {
               disabled={!capabilities.canManageDevices}
               value={form.roomId}
               onChange={(e) => {
-                const nextRoom = rooms.find((r) => r.id === e.target.value);
+                const nextRoomId = e.target.value;
                 setForm((p) => ({
                   ...p,
-                  roomId: e.target.value,
-                  zoneId: nextRoom
-                    ? `ZONE_FLOOR_${nextRoom.floor}`
-                    : p.zoneId,
+                  roomId: nextRoomId,
+                  zoneId:
+                    defaultZoneForRoom(nextRoomId, allDevices, zones) ||
+                    p.zoneId,
                 }));
               }}
             >
@@ -418,6 +430,25 @@ export default function AdminDeviceDetailPage() {
                   </option>
                 );
               })}
+            </Select>
+          </FormField>
+
+          <FormField label={t.deviceAdmin.fieldZone} htmlFor="dev-zone" required>
+            <Select
+              id="dev-zone"
+              required
+              disabled={!capabilities.canManageDevices}
+              value={form.zoneId}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, zoneId: e.target.value }))
+              }
+            >
+              <option value="">—</option>
+              {zones.map((z) => (
+                <option key={z.id} value={z.id}>
+                  {z.id} · {z.name}
+                </option>
+              ))}
             </Select>
           </FormField>
 

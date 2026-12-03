@@ -286,22 +286,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     : null;
   const validatedStoreUser = isMatchingSessionUser(user) ? user : null;
   const effectiveUser = validatedMyInfo ?? validatedStoreUser;
-  const isAdmin = useMemo(
-    () =>
-      capabilities.isAdmin ||
-      Boolean(
-        effectiveUser?.roles?.some(
-          (r) => r.name === 'ADMIN' || r.name === 'ROLE_ADMIN'
-        )
-      ),
-    [capabilities.isAdmin, effectiveUser?.roles]
-  );
+  const hasAllZones = capabilities.hasAllZones;
   const assignedZones = effectiveUser?.assignedZones;
 
   const shouldLoadScopeDevices = Boolean(
     accessToken &&
       capabilities.canViewAlerts &&
-      !isAdmin &&
+      !hasAllZones &&
       assignedZones &&
       assignedZones.length > 0 &&
       capabilities.canViewDevices
@@ -331,12 +322,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const alertZoneScope = useMemo<AlertZoneScope>(
     () => ({
-      isAdmin,
+      hasAllZones,
       assignedZones,
       allowedRoomIds,
       allowedDeviceIds,
     }),
-    [isAdmin, assignedZones, allowedRoomIds, allowedDeviceIds]
+    [hasAllZones, assignedZones, allowedRoomIds, allowedDeviceIds]
   );
 
   useGlobalAlertStream(

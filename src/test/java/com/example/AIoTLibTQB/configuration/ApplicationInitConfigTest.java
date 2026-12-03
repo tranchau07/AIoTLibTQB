@@ -163,4 +163,55 @@ class ApplicationInitConfigTest {
             verify(passwordEncoder, never()).encode(anyString());
         }
     }
+
+    @Test
+    @DisplayName("QA-01: Seed phân quyền mới (VIEW_ALL_ZONES, EDIT_FURNITURE, LIBRARIAN MANAGE_ZONES, USER READ_SENSOR_DATA) và sync users")
+    void seedDefaultRoles_grantsExpectedPermissionsAndSyncsUsers() throws Exception {
+        com.example.AIoTLibTQB.service.RoleService roleService = mock(com.example.AIoTLibTQB.service.RoleService.class);
+        ApplicationInitConfig configWithSync = new ApplicationInitConfig(
+                passwordEncoder,
+                userRepository,
+                roleRepository,
+                permissionRepository,
+                environment,
+                roleService
+        );
+        java.util.List<com.example.AIoTLibTQB.document.Permission> savedPerms = new java.util.ArrayList<>();
+        when(permissionRepository.findAll()).thenAnswer(inv -> savedPerms);
+        when(permissionRepository.save(any())).thenAnswer(inv -> {
+            com.example.AIoTLibTQB.document.Permission p = inv.getArgument(0);
+            savedPerms.add(p);
+            return p;
+        });
+        when(roleRepository.findById(anyString())).thenAnswer(inv -> {
+            String roleName = inv.getArgument(0);
+            if ("ADMIN".equals(roleName)) {
+                return Optional.of(adminRole);
+            }
+            return Optional.empty();
+        });
+        when(roleRepository.save(any(Role.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(environment.getProperty("app.security.initial-admin-password", "")).thenReturn("StrongPass123!");
+        when(userRepository.findByUsername("admin")).thenReturn(Optional.empty());
+
+        configWithSync.applicationRunner().run(new DefaultApplicationArguments());
+
+        ArgumentCaptor<Role> savedRoleCaptor = ArgumentCaptor.forClass(Role.class);
+        verify(roleRepository, times(7)).save(savedRoleCaptor.capture());
+
+        java.util.Map<String, java.util.Set<String>> permsByRole = new java.util.HashMap<>();
+        for (Role r : savedRoleCaptor.getAllValues()) {
+            permsByRole.put(
+                    r.getName(),
+                    r.getPermissions().stream().map(com.example.AIoTLibTQB.document.Permission::getName).collect(java.util.stream.Collectors.toSet())
+            );
+        }
+
+        assertThat(permsByRole.get("ADMIN")).contains("VIEW_ALL_ZONES", "EDIT_FURNITURE", "MANAGE_ROLES", "MANAGE_USERS");
+        assertThat(permsByRole.get("LIBRARIAN")).contains("VIEW_ALL_ZONES", "MANAGE_ZONES", "EDIT_FURNITURE");
+        assertThat(permsByRole.get("MAINTENANCE")).contains("EDIT_FURNITURE").doesNotContain("VIEW_ALL_ZONES", "READ_SENSOR_DETAIL");
+        assertThat(permsByRole.get("ZONE_MANAGER")).doesNotContain("VIEW_ALL_ZONES", "EDIT_FURNITURE");
+        assertThat(permsByRole.get("USER")).containsExactlyInAnyOrder("READ_SENSOR_DATA", "VIEW_ZONE_SUMMARY");
+        verify(roleService, times(7)).syncRoleInUsers(any(Role.class));
+    }
 }

@@ -58,7 +58,7 @@ interface AlertListFilterKey {
 }
 
 export interface AlertZoneScope {
-  isAdmin: boolean;
+  hasAllZones: boolean;
   assignedZones?: readonly string[];
   allowedRoomIds?: ReadonlySet<string>;
   allowedDeviceIds?: ReadonlySet<string>;
@@ -66,12 +66,12 @@ export interface AlertZoneScope {
 
 export function isAlertInUserZones(
   alert: AlertResponse,
-  isAdmin: boolean,
+  hasAllZones: boolean,
   assignedZones?: readonly string[],
   allowedRoomIds?: ReadonlySet<string>,
   allowedDeviceIds?: ReadonlySet<string>
 ): boolean {
-  if (isAdmin === true) {
+  if (hasAllZones === true) {
     return true;
   }
   if (!assignedZones || assignedZones.length === 0) {
@@ -114,7 +114,7 @@ export function useGlobalAlertStream(
       if (
         !isAlertInUserZones(
           incoming,
-          scope?.isAdmin ?? false,
+          scope?.hasAllZones ?? false,
           scope?.assignedZones,
           scope?.allowedRoomIds,
           scope?.allowedDeviceIds

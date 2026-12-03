@@ -81,6 +81,11 @@ export function upsertRealtimeAlertList(
   return updated;
 }
 
+export interface AlertSubscriptionTarget {
+  hasAllZones: boolean;
+  assignedZones: readonly string[];
+}
+
 export type ConnectionListener = (connected: boolean) => void;
 export type AlertListener = (alert: AlertResponse) => void;
 export type RoomTelemetryListener = (data: TelemetryResponse) => void;
@@ -92,19 +97,29 @@ class AiotStompManager {
   private connectedWithToken = false;
   private tokenGetter: () => string | null = () => null;
   private canSubscribeAlertsGetter: () => boolean = () => false;
+  private alertTargetGetter: () => AlertSubscriptionTarget = () => ({
+    hasAllZones: false,
+    assignedZones: [],
+  });
 
   private connectionListeners = new Set<ConnectionListener>();
   private alertListeners = new Set<AlertListener>();
   private roomListeners = new Map<string, Set<RoomTelemetryListener>>();
   private activeRoomSubs = new Map<string, StompSubscription>();
-  private alertSub: StompSubscription | null = null;
+  private alertSubs: StompSubscription[] = [];
+  private subscribedAlertSignature = '';
 
   public configure(
     getAccessToken: () => string | null,
-    canSubscribeAlerts: () => boolean
+    canSubscribeAlerts: () => boolean,
+    getAlertTarget: () => AlertSubscriptionTarget = () => ({
+      hasAllZones: false,
+      assignedZones: [],
+    })
   ): void {
     this.tokenGetter = getAccessToken;
     this.canSubscribeAlertsGetter = canSubscribeAlerts;
+    this.alertTargetGetter = getAlertTarget;
   }
 
   public activate(allowPublicKiosk = false): void {
@@ -175,8 +190,7 @@ class AiotStompManager {
   }
 
   public deactivate(): void {
-    this.alertSub?.unsubscribe();
-    this.alertSub = null;
+    this.clearAlertSubscriptions();
     this.activeRoomSubs.forEach((sub) => sub.unsubscribe());
     this.activeRoomSubs.clear();
     this.allowPublicKiosk = false;
@@ -210,7 +224,7 @@ class AiotStompManager {
       roomChannelCount: this.roomListeners.size,
       roomListenersCount: totalRoomListeners,
       activeRoomSubsCount: this.activeRoomSubs.size,
-      hasAlertSub: Boolean(this.alertSub),
+      hasAlertSub: this.alertSubs.length > 0,
     };
   }
 
@@ -227,9 +241,8 @@ class AiotStompManager {
     this.ensureAlertSubscription();
     return () => {
       this.alertListeners.delete(listener);
-      if (this.alertListeners.size === 0 && this.alertSub) {
-        this.alertSub.unsubscribe();
-        this.alertSub = null;
+      if (this.alertListeners.size === 0) {
+        this.clearAlertSubscriptions();
       }
     };
   }
@@ -262,13 +275,27 @@ class AiotStompManager {
     };
   }
 
+  public refreshAlertSubscriptions(): void {
+    if (!this.connected || !this.client) return;
+    if (this.alertListeners.size === 0) {
+      this.clearAlertSubscriptions();
+      return;
+    }
+    const { signature } = this.resolveAlertTopics();
+    if (signature === this.subscribedAlertSignature && this.alertSubs.length > 0) {
+      return;
+    }
+    this.clearAlertSubscriptions();
+    this.ensureAlertSubscription();
+  }
+
   private setConnected(state: boolean): void {
     this.connected = state;
     this.connectionListeners.forEach((cb) => cb(state));
   }
 
   private resubscribeAll(): void {
-    this.alertSub = null;
+    this.clearAlertSubscriptions();
     this.activeRoomSubs.clear();
     if (this.alertListeners.size > 0) {
       this.ensureAlertSubscription();
@@ -278,24 +305,65 @@ class AiotStompManager {
     }
   }
 
+  private clearAlertSubscriptions(): void {
+    for (const sub of this.alertSubs) {
+      try {
+        sub.unsubscribe();
+      } catch {
+
+      }
+    }
+    this.alertSubs = [];
+    this.subscribedAlertSignature = '';
+  }
+
+  private resolveAlertTopics(): { signature: string; topics: string[] } {
+    const target = this.alertTargetGetter();
+    if (target.hasAllZones) {
+      return { signature: 'ALL', topics: ['/topic/alerts'] };
+    }
+    const uniqueZones = Array.from(
+      new Set(
+        (target.assignedZones ?? [])
+          .map((z) => z.trim())
+          .filter(Boolean)
+      )
+    ).sort();
+    return {
+      signature: uniqueZones.join(','),
+      topics: uniqueZones.map(
+        (zoneId) => `/topic/zones/${encodeURIComponent(zoneId)}/alerts`
+      ),
+    };
+  }
+
   private ensureAlertSubscription(): void {
     if (
       !this.connected ||
       !this.client ||
-      this.alertSub ||
+      this.alertSubs.length > 0 ||
       !this.tokenGetter() ||
       !this.canSubscribeAlertsGetter()
     ) {
       return;
     }
-    this.alertSub = this.client.subscribe('/topic/alerts', (msg: IMessage) => {
-      try {
-        const parsed = JSON.parse(msg.body) as AlertResponse;
-        this.alertListeners.forEach((cb) => cb(parsed));
-      } catch {
+    const { signature, topics } = this.resolveAlertTopics();
+    if (topics.length === 0) {
+      this.subscribedAlertSignature = signature;
+      return;
+    }
+    this.subscribedAlertSignature = signature;
+    for (const topic of topics) {
+      const sub = this.client.subscribe(topic, (msg: IMessage) => {
+        try {
+          const parsed = JSON.parse(msg.body) as AlertResponse;
+          this.alertListeners.forEach((cb) => cb(parsed));
+        } catch {
 
-      }
-    });
+        }
+      });
+      this.alertSubs.push(sub);
+    }
   }
 
   private ensureRoomSubscription(roomId: string): void {

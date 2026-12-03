@@ -17,7 +17,7 @@ import java.util.List;
 @RequestMapping("/api/v1/permissions")
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
-@PreAuthorize("hasAuthority('ADMIN')")
+@PreAuthorize("hasAuthority('MANAGE_ROLES')")
 public class PermissionController {
 
     PermissionService permissionService;

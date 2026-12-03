@@ -90,7 +90,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    subgraph EDIT ["Chỉnh sửa Nội thất / Furniture Editing (ADMIN, LIBRARIAN, MAINTENANCE, MANAGE_ZONES)"]
+    subgraph EDIT ["Chỉnh sửa Nội thất / Furniture Editing (EDIT_FURNITURE, MANAGE_ZONES)"]
         E1["Kéo thả/Xoay vật thể (Snap 0.25m, Undo/Redo)"] --> E2["Kiểm tra biên phòng & Chồng lấn (SAT OBB)\n(trên Client + FurnitureGeometryValidator Server)"]
         E2 --> E3["PUT /api/v1/rooms/{id}/furniture\n(gửi expectedVersion tránh ghi đè)"]
         E3 -->|Xung đột version| ERR["HTTP 409: FURNITURE_VERSION_CONFLICT (5007)"]

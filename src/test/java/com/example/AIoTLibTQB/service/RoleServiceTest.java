@@ -171,6 +171,42 @@ class RoleServiceTest {
 
             verify(userRepository, never()).save(any(User.class));
         }
+
+        @Test
+        @DisplayName("Cập nhật role ADMIN bỏ MANAGE_ROLES hoặc MANAGE_USERS -> ném ADMIN_CORE_PERMISSION_LOCKED (2009)")
+        void update_adminRemovingCorePermissions_throws2009() {
+            Role adminRole = Role.builder()
+                    .name("ADMIN")
+                    .description("System Admin")
+                    .permissions(new HashSet<>())
+                    .build();
+            when(roleRepository.findById("ADMIN")).thenReturn(Optional.of(adminRole));
+
+            RoleRequest missingManageUsers = RoleRequest.builder()
+                    .description("System Admin")
+                    .permissions(Set.of("MANAGE_ROLES", "VIEW_ALL_ZONES"))
+                    .build();
+
+            assertThatThrownBy(() -> roleService.update("ADMIN", missingManageUsers))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .satisfies(ec -> {
+                        assertThat(ec).isEqualTo(ErrorCode.ADMIN_CORE_PERMISSION_LOCKED);
+                        assertThat(ec.getCode()).isEqualTo(2009);
+                    });
+
+            RoleRequest missingManageRoles = RoleRequest.builder()
+                    .description("System Admin")
+                    .permissions(Set.of("MANAGE_USERS", "VIEW_ALL_ZONES"))
+                    .build();
+
+            assertThatThrownBy(() -> roleService.update("ADMIN", missingManageRoles))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.ADMIN_CORE_PERMISSION_LOCKED);
+
+            verify(roleRepository, never()).save(any(Role.class));
+        }
     }
 
     @Nested

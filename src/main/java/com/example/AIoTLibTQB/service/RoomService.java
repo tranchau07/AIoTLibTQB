@@ -84,7 +84,7 @@ public class RoomService {
         this(roomRepository, deviceRepository, null, null, null, null);
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'MANAGE_ZONES')")
+    @PreAuthorize("hasAuthority('MANAGE_ZONES')")
     public RoomResponse create(RoomCreationRequest request) {
         if (request == null) {
             throw new AppException(ErrorCode.INVALID_REQUEST_PAYLOAD);
@@ -187,7 +187,7 @@ public class RoomService {
                 .collect(Collectors.toList());
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'MANAGE_ZONES')")
+    @PreAuthorize("hasAuthority('MANAGE_ZONES')")
     public RoomResponse update(String id, RoomUpdateRequest request) {
         if (request == null) {
             throw new AppException(ErrorCode.INVALID_REQUEST_PAYLOAD);
@@ -239,7 +239,7 @@ public class RoomService {
         return toRoomResponse(updated);
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'MANAGE_ZONES')")
+    @PreAuthorize("hasAuthority('MANAGE_ALERT_CONFIG')")
     public RoomResponse updateThresholds(String id, RoomThresholdUpdateRequest request) {
         if (request == null) {
             throw new AppException(ErrorCode.INVALID_REQUEST_PAYLOAD);
@@ -363,7 +363,7 @@ public class RoomService {
                         .build());
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'MAINTENANCE', 'MANAGE_ZONES')")
+    @PreAuthorize("hasAnyAuthority('EDIT_FURNITURE', 'MANAGE_ZONES')")
     public RoomFurnitureResponse updateFurnitureLayout(
             String roomId,
             RoomFurnitureUpdateRequest request,

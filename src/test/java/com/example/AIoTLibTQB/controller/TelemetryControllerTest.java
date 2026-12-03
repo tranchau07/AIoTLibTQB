@@ -11,6 +11,9 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import org.springframework.security.access.prepost.PreAuthorize;
+
+import java.lang.reflect.Method;
 import java.time.Instant;
 import java.util.List;
 
@@ -66,5 +69,31 @@ class TelemetryControllerTest {
         assertThat(response).isNotNull();
         assertThat(response.getResult()).isNotNull();
         assertThat(response.getResult().getTotalRooms()).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("RBAC QA-05: Tách READ_SENSOR_DATA (latest/buckets/summary) và READ_SENSOR_DETAIL (raw history)")
+    void verifyPreAuthorizeSplitBetweenDataAndDetail() {
+        assertThat(TelemetryController.class.getAnnotation(PreAuthorize.class)).isNull();
+
+        for (String dataMethod : List.of("getLatestByDeviceId", "getLatestByRoomId", "getBucketsByRoomId", "getOverviewSummary")) {
+            Method m = java.util.Arrays.stream(TelemetryController.class.getDeclaredMethods())
+                    .filter(method -> method.getName().equals(dataMethod))
+                    .findFirst()
+                    .orElseThrow();
+            PreAuthorize auth = m.getAnnotation(PreAuthorize.class);
+            assertThat(auth).isNotNull();
+            assertThat(auth.value()).isEqualTo("hasAuthority('READ_SENSOR_DATA')");
+        }
+
+        for (String detailMethod : List.of("getHistoryByDeviceId", "getHistoryByRoomId")) {
+            Method m = java.util.Arrays.stream(TelemetryController.class.getDeclaredMethods())
+                    .filter(method -> method.getName().equals(detailMethod))
+                    .findFirst()
+                    .orElseThrow();
+            PreAuthorize auth = m.getAnnotation(PreAuthorize.class);
+            assertThat(auth).isNotNull();
+            assertThat(auth.value()).isEqualTo("hasAuthority('READ_SENSOR_DETAIL')");
+        }
     }
 }

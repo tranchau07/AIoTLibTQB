@@ -28,12 +28,12 @@ class RoleControllerTest {
     private RoleController roleController;
 
     @Test
-    @DisplayName("SEC-01: RoleController phải được bảo vệ bởi @PreAuthorize(\"hasAuthority('ADMIN')\") ở cấp độ Class")
+    @DisplayName("SEC-01: RoleController phải được bảo vệ bởi @PreAuthorize(\"hasAuthority('MANAGE_ROLES')\") ở cấp độ Class")
     void verifyPreAuthorizeAnnotation() {
         PreAuthorize annotation = RoleController.class.getAnnotation(PreAuthorize.class);
 
         assertThat(annotation).isNotNull();
-        assertThat(annotation.value()).isEqualTo("hasAuthority('ADMIN')");
+        assertThat(annotation.value()).isEqualTo("hasAuthority('MANAGE_ROLES')");
     }
 
     @Test

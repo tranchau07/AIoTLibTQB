@@ -222,7 +222,7 @@ function setupAuthLibrarian() {
     user,
     capabilities: buildCapabilities(
       parseScopeString(
-        'ROLE_LIBRARIAN VIEW_ROOMS VIEW_TELEMETRY VIEW_ALERTS ACKNOWLEDGE_ALERT RESOLVE_ALERT'
+        'LIBRARIAN READ_SENSOR_DATA VIEW_ZONE_SUMMARY VIEW_ALERTS ACKNOWLEDGE_ALERT MANAGE_ALERT_CONFIG VIEW_ALL_ZONES'
       )
     ),
     hydrated: true,

@@ -31,12 +31,12 @@ import java.util.Set;
 public class RoomController {
 
     private static final Set<String> OPERATOR_AUTHORITIES = Set.of(
-            "ADMIN", "LIBRARIAN", "ZONE_MANAGER", "MAINTENANCE", "MANAGE_ZONES"
+            "VIEW_ALL_ZONES", "VIEW_DEVICE_STATUS", "EDIT_FURNITURE", "MANAGE_ZONES", "ACKNOWLEDGE_ALERT", "MANAGE_ALERT_CONFIG"
     );
 
     RoomService roomService;
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'MANAGE_ZONES')")
+    @PreAuthorize("hasAuthority('MANAGE_ZONES')")
     @PostMapping
     public ApiResponse<RoomResponse> create(@RequestBody @Valid RoomCreationRequest request) {
         return ApiResponse.<RoomResponse>builder()
@@ -44,7 +44,7 @@ public class RoomController {
                 .build();
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'ZONE_MANAGER', 'MAINTENANCE', 'VIEWER', 'USER')")
+    @PreAuthorize("hasAuthority('VIEW_ZONE_SUMMARY')")
     @GetMapping
     public ApiResponse<PageResponse<RoomResponse>> getAll(
             @RequestParam(defaultValue = "0") int page,
@@ -58,7 +58,7 @@ public class RoomController {
                 .build();
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'ZONE_MANAGER', 'MAINTENANCE', 'VIEWER', 'USER')")
+    @PreAuthorize("hasAuthority('VIEW_ZONE_SUMMARY')")
     @GetMapping("/{id}")
     public ApiResponse<RoomResponse> getById(@PathVariable String id) {
         return ApiResponse.<RoomResponse>builder()
@@ -66,7 +66,7 @@ public class RoomController {
                 .build();
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'ZONE_MANAGER', 'MAINTENANCE', 'VIEWER', 'USER')")
+    @PreAuthorize("hasAuthority('VIEW_ZONE_SUMMARY')")
     @GetMapping("/code/{code}")
     public ApiResponse<RoomResponse> getByCode(@PathVariable String code) {
         return ApiResponse.<RoomResponse>builder()
@@ -74,7 +74,7 @@ public class RoomController {
                 .build();
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'ZONE_MANAGER', 'MAINTENANCE', 'VIEWER', 'USER')")
+    @PreAuthorize("hasAuthority('VIEW_ZONE_SUMMARY')")
     @GetMapping("/{id}/furniture")
     public ApiResponse<RoomFurnitureResponse> getFurniture(@PathVariable String id) {
         boolean includeSensitive = hasOperatorAuthority();
@@ -83,7 +83,7 @@ public class RoomController {
                 .build();
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'MAINTENANCE', 'MANAGE_ZONES')")
+    @PreAuthorize("hasAnyAuthority('EDIT_FURNITURE', 'MANAGE_ZONES')")
     @PutMapping("/{id}/furniture")
     public ApiResponse<RoomFurnitureResponse> updateFurniture(
             @PathVariable String id,
@@ -94,7 +94,7 @@ public class RoomController {
                 .build();
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'MANAGE_ZONES')")
+    @PreAuthorize("hasAuthority('MANAGE_ZONES')")
     @PutMapping("/{id}")
     public ApiResponse<RoomResponse> update(
             @PathVariable String id,
@@ -104,7 +104,7 @@ public class RoomController {
                 .build();
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'MANAGE_ZONES')")
+    @PreAuthorize("hasAuthority('MANAGE_ALERT_CONFIG')")
     @PutMapping("/{id}/thresholds")
     public ApiResponse<RoomResponse> updateThresholds(
             @PathVariable String id,

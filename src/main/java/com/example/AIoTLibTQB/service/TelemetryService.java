@@ -2,7 +2,6 @@ package com.example.AIoTLibTQB.service;
 
 import com.example.AIoTLibTQB.document.Device;
 import com.example.AIoTLibTQB.document.TelemetryRecord;
-import com.example.AIoTLibTQB.document.User;
 import com.example.AIoTLibTQB.dto.response.BucketDataPoint;
 import com.example.AIoTLibTQB.dto.response.TelemetryBucketResponse;
 import com.example.AIoTLibTQB.dto.response.TelemetryResponse;
@@ -12,10 +11,10 @@ import com.example.AIoTLibTQB.repository.DeviceRepository;
 import com.example.AIoTLibTQB.repository.TelemetryRepository;
 import com.example.AIoTLibTQB.repository.UserRepository;
 import lombok.AccessLevel;
-import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.aggregation.AggregationOperation;
@@ -23,7 +22,6 @@ import org.springframework.data.mongodb.core.aggregation.AggregationResults;
 import org.springframework.data.mongodb.core.aggregation.MatchOperation;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -37,25 +35,46 @@ import java.util.stream.Collectors;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
-@PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN', 'ZONE_MANAGER', 'MAINTENANCE', 'USER', 'VIEWER')")
 public class TelemetryService {
 
     TelemetryRepository telemetryRepository;
     DeviceRepository deviceRepository;
     UserRepository userRepository;
     MongoTemplate mongoTemplate;
+    ZoneAccessService zoneAccessService;
 
+    public TelemetryService(
+            TelemetryRepository telemetryRepository,
+            DeviceRepository deviceRepository,
+            UserRepository userRepository,
+            MongoTemplate mongoTemplate) {
+        this(telemetryRepository, deviceRepository, userRepository, mongoTemplate, null);
+    }
+
+    @Autowired
+    public TelemetryService(
+            TelemetryRepository telemetryRepository,
+            DeviceRepository deviceRepository,
+            UserRepository userRepository,
+            MongoTemplate mongoTemplate,
+            @Autowired(required = false) ZoneAccessService zoneAccessService) {
+        this.telemetryRepository = telemetryRepository;
+        this.deviceRepository = deviceRepository;
+        this.userRepository = userRepository;
+        this.mongoTemplate = mongoTemplate;
+        this.zoneAccessService = zoneAccessService;
+    }
+
+    @PreAuthorize("hasAuthority('READ_SENSOR_DATA')")
     public TelemetryResponse getLatestByDeviceId(String deviceId) {
-        checkDeviceAccess(deviceId);
         return telemetryRepository.findTopByMetadataDeviceIdOrderByTimestampDesc(deviceId)
                 .map(this::toResponse)
                 .orElse(null);
     }
 
+    @PreAuthorize("hasAuthority('READ_SENSOR_DATA')")
     public TelemetryResponse getLatestByRoomId(String roomId) {
-        checkRoomAccess(roomId);
         return telemetryRepository.findTopByMetadataRoomIdOrderByTimestampDesc(roomId)
                 .map(this::toResponse)
                 .orElse(null);
@@ -68,8 +87,10 @@ public class TelemetryService {
                 .orElse(null);
     }
 
+    @PreAuthorize("hasAuthority('READ_SENSOR_DETAIL')")
     public List<TelemetryResponse> getHistoryByDeviceId(String deviceId, Instant start, Instant end) {
-        checkDeviceAccess(deviceId);
+        Device device = deviceRepository != null ? deviceRepository.findById(deviceId).orElse(null) : null;
+        resolveZoneAccess().assertDevice(device);
         if (start != null && end != null && start.isAfter(end)) {
             throw new AppException(ErrorCode.INVALID_TIME_RANGE);
         }
@@ -85,8 +106,9 @@ public class TelemetryService {
                 .collect(Collectors.toList());
     }
 
+    @PreAuthorize("hasAuthority('READ_SENSOR_DETAIL')")
     public List<TelemetryResponse> getHistoryByRoomId(String roomId, Instant start, Instant end) {
-        checkRoomAccess(roomId);
+        resolveZoneAccess().assertRoom(roomId);
         if (start != null && end != null && start.isAfter(end)) {
             throw new AppException(ErrorCode.INVALID_TIME_RANGE);
         }
@@ -117,13 +139,13 @@ public class TelemetryService {
         };
     }
 
+    @PreAuthorize("hasAuthority('READ_SENSOR_DATA')")
     public TelemetryBucketResponse getBuckets(String roomId, String interval, Instant start, Instant end) {
         return getBucketsByRoomId(roomId, interval, start, end);
     }
 
+    @PreAuthorize("hasAuthority('READ_SENSOR_DATA')")
     public TelemetryBucketResponse getBucketsByRoomId(String roomId, String interval, Instant start, Instant end) {
-        checkRoomAccess(roomId);
-
         if (start == null || end == null || !start.isBefore(end)) {
             throw new AppException(ErrorCode.INVALID_TIME_RANGE);
         }
@@ -246,57 +268,10 @@ public class TelemetryService {
     }
 
 
-    private void checkDeviceAccess(String deviceId) {
-        var auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null) return;
-
-        boolean isFullAccess = auth.getAuthorities().stream()
-                .anyMatch(a -> "ADMIN".equals(a.getAuthority()) || "ROLE_ADMIN".equals(a.getAuthority())
-                        || "LIBRARIAN".equals(a.getAuthority()) || "ROLE_LIBRARIAN".equals(a.getAuthority()));
-
-        if (!isFullAccess) {
-            boolean isZoneManager = auth.getAuthorities().stream()
-                    .anyMatch(a -> "ZONE_MANAGER".equals(a.getAuthority()) || "ROLE_ZONE_MANAGER".equals(a.getAuthority()));
-            if (isZoneManager) {
-                Device device = deviceRepository.findById(deviceId).orElse(null);
-                if (device != null && device.getZoneId() != null) {
-                    String username = auth.getName();
-                    User user = userRepository.findByUsername(username)
-                            .orElseThrow(() -> new AppException(ErrorCode.UNAUTHENTICATED));
-                    if (user.getAssignedZones() == null || !user.getAssignedZones().contains(device.getZoneId())) {
-                        throw new AppException(ErrorCode.ZONE_ACCESS_DENIED);
-                    }
-                }
-            }
-        }
-    }
-
-    private void checkRoomAccess(String roomId) {
-        var auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null) return;
-
-        boolean isFullAccess = auth.getAuthorities().stream()
-                .anyMatch(a -> "ADMIN".equals(a.getAuthority()) || "ROLE_ADMIN".equals(a.getAuthority())
-                        || "LIBRARIAN".equals(a.getAuthority()) || "ROLE_LIBRARIAN".equals(a.getAuthority()));
-
-        if (!isFullAccess) {
-            boolean isZoneManager = auth.getAuthorities().stream()
-                    .anyMatch(a -> "ZONE_MANAGER".equals(a.getAuthority()) || "ROLE_ZONE_MANAGER".equals(a.getAuthority()));
-            if (isZoneManager) {
-                String username = auth.getName();
-                User user = userRepository.findByUsername(username)
-                        .orElseThrow(() -> new AppException(ErrorCode.UNAUTHENTICATED));
-                List<Device> devices = deviceRepository.findByRoomId(roomId);
-                if (devices.isEmpty()) {
-                    throw new AppException(ErrorCode.ZONE_ACCESS_DENIED);
-                }
-                boolean anyMatch = devices.stream()
-                        .anyMatch(d -> d.getZoneId() != null && user.getAssignedZones() != null && user.getAssignedZones().contains(d.getZoneId()));
-                if (!anyMatch) {
-                    throw new AppException(ErrorCode.ZONE_ACCESS_DENIED);
-                }
-            }
-        }
+    private ZoneAccessService resolveZoneAccess() {
+        return zoneAccessService != null
+                ? zoneAccessService
+                : new ZoneAccessService(userRepository, deviceRepository);
     }
 
     private TelemetryResponse toResponse(TelemetryRecord record) {

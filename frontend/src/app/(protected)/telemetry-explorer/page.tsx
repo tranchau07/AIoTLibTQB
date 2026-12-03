@@ -40,6 +40,7 @@ export default function TelemetryExplorerPage() {
   const { t, locale } = useI18n();
   const { pushToast } = useToast();
   const capabilities = useAuthStore((s) => s.capabilities);
+  const canReadRaw = capabilities.canViewRawTelemetry;
 
   const [mode, setMode] = useState<'room' | 'device'>('room');
   const [targetId, setTargetId] = useState('');
@@ -60,10 +61,10 @@ export default function TelemetryExplorerPage() {
     setStartInput(toLocalDateTimeInputValue(start));
   }, []);
 
-  const roomsQuery = useRoomsQuery({ page: 0, size: 200 });
+  const roomsQuery = useRoomsQuery({ page: 0, size: 200 }, canReadRaw);
   const devicesQuery = useDevicesQuery(
     { page: 0, size: 200 },
-    capabilities.canViewDevices || capabilities.canManageDevices
+    canReadRaw && (capabilities.canViewDevices || capabilities.canManageDevices)
   );
 
   const rooms = roomsQuery.data?.content ?? [];
@@ -116,7 +117,7 @@ export default function TelemetryExplorerPage() {
     targetId: submitted?.targetId ?? '',
     start: submitted?.startIso ?? '',
     end: submitted?.endIso ?? '',
-    enabled: Boolean(submitted?.targetId && submitted.startIso && submitted.endIso),
+    enabled: canReadRaw && Boolean(submitted?.targetId && submitted.startIso && submitted.endIso),
   });
 
   const rows = useMemo(() => rawQuery.data ?? [], [rawQuery.data]);
@@ -175,6 +176,15 @@ export default function TelemetryExplorerPage() {
       variant: 'success',
     });
   };
+
+  if (!canReadRaw) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title={t.telemetry.title} />
+        <ErrorBanner message={t.errors[1007]} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

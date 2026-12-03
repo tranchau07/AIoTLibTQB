@@ -85,26 +85,91 @@ class TelemetryServiceTest {
     }
 
     @Test
-    @DisplayName("getLatestByDeviceId() - ZONE_MANAGER bị từ chối khi thiết bị không thuộc assignedZones (C1)")
-    void getLatestByDeviceId_zoneManagerDenied() {
+    @DisplayName("getLatestByDeviceId() & getLatestByRoomId() - Không lọc zone cho user chỉ có READ_SENSOR_DATA")
+    void getLatestTelemetry_doesNotFilterByZone() {
         Authentication auth = mock(Authentication.class);
         SecurityContext ctx = mock(SecurityContext.class);
-        doReturn(List.of(new SimpleGrantedAuthority("ZONE_MANAGER"))).when(auth).getAuthorities();
+        lenient().doReturn(List.of(new SimpleGrantedAuthority("READ_SENSOR_DATA"))).when(auth).getAuthorities();
+        lenient().when(ctx.getAuthentication()).thenReturn(auth);
+
+        TelemetryRecord deviceRec = TelemetryRecord.builder()
+                .id("rec-latest-dev")
+                .timestamp(Instant.now())
+                .metadata(TelemetryMetadata.builder().deviceId("dev-1").roomId("room-secret").build())
+                .build();
+        TelemetryRecord roomRec = TelemetryRecord.builder()
+                .id("rec-latest-room")
+                .timestamp(Instant.now())
+                .metadata(TelemetryMetadata.builder().deviceId("dev-2").roomId("room-secret").build())
+                .build();
+
+        try (MockedStatic<SecurityContextHolder> holder = mockStatic(SecurityContextHolder.class)) {
+            holder.when(SecurityContextHolder::getContext).thenReturn(ctx);
+            when(telemetryRepository.findTopByMetadataDeviceIdOrderByTimestampDesc("dev-1"))
+                    .thenReturn(Optional.of(deviceRec));
+            when(telemetryRepository.findTopByMetadataRoomIdOrderByTimestampDesc("room-secret"))
+                    .thenReturn(Optional.of(roomRec));
+
+            assertThat(telemetryService.getLatestByDeviceId("dev-1").getId()).isEqualTo("rec-latest-dev");
+            assertThat(telemetryService.getLatestByRoomId("room-secret").getId()).isEqualTo("rec-latest-room");
+            verifyNoInteractions(userRepository);
+        }
+    }
+
+    @Test
+    @DisplayName("getHistoryByDeviceId() - Từ chối khi thiết bị nằm ngoài assignedZones và không có VIEW_ALL_ZONES")
+    void getHistoryByDeviceId_zoneManagerDenied_outsideAssignedZones() {
+        Authentication auth = mock(Authentication.class);
+        SecurityContext ctx = mock(SecurityContext.class);
+        doReturn(List.of(new SimpleGrantedAuthority("READ_SENSOR_DETAIL"))).when(auth).getAuthorities();
         when(auth.getName()).thenReturn("zm_user");
         when(ctx.getAuthentication()).thenReturn(auth);
 
-        Device device = Device.builder().id("dev-1").zoneId("ZONE_SECRET").build();
-        User manager = User.builder().username("zm_user").assignedZones(Set.of("ZONE_PUBLIC")).build();
+        Device device = Device.builder().id("dev-1").zoneId("ZONE_C").build();
+        User manager = User.builder().username("zm_user").assignedZones(Set.of("ZONE_A")).build();
 
         try (MockedStatic<SecurityContextHolder> holder = mockStatic(SecurityContextHolder.class)) {
             holder.when(SecurityContextHolder::getContext).thenReturn(ctx);
             when(deviceRepository.findById("dev-1")).thenReturn(Optional.of(device));
             when(userRepository.findByUsername("zm_user")).thenReturn(Optional.of(manager));
 
-            assertThatThrownBy(() -> telemetryService.getLatestByDeviceId("dev-1"))
+            assertThatThrownBy(() -> telemetryService.getHistoryByDeviceId("dev-1", null, null))
                     .isInstanceOf(AppException.class)
                     .extracting(e -> ((AppException) e).getErrorCode())
                     .isEqualTo(ErrorCode.ZONE_ACCESS_DENIED);
+        }
+    }
+
+    @Test
+    @DisplayName("getHistoryByRoomId() - Chặn nếu phòng không có thiết bị thuộc assignedZones, cho phép khi khớp zone")
+    void getHistoryByRoomId_checksZoneAcrossRoomDevices() {
+        Authentication auth = mock(Authentication.class);
+        SecurityContext ctx = mock(SecurityContext.class);
+        doReturn(List.of(new SimpleGrantedAuthority("READ_SENSOR_DETAIL"))).when(auth).getAuthorities();
+        when(auth.getName()).thenReturn("zm_user");
+        when(ctx.getAuthentication()).thenReturn(auth);
+
+        User manager = User.builder().username("zm_user").assignedZones(Set.of("ZONE_A")).build();
+        Device zoneCDevice = Device.builder().id("dev-c").roomId("room-c").zoneId("ZONE_C").build();
+        Device zoneADevice = Device.builder().id("dev-a").roomId("room-a").zoneId("ZONE_A").build();
+        TelemetryRecord recA = TelemetryRecord.builder().id("rec-a").timestamp(Instant.now()).build();
+
+        try (MockedStatic<SecurityContextHolder> holder = mockStatic(SecurityContextHolder.class)) {
+            holder.when(SecurityContextHolder::getContext).thenReturn(ctx);
+            when(userRepository.findByUsername("zm_user")).thenReturn(Optional.of(manager));
+            when(deviceRepository.findByRoomId("room-c")).thenReturn(List.of(zoneCDevice));
+            when(deviceRepository.findByRoomId("room-a")).thenReturn(List.of(zoneADevice));
+            when(telemetryRepository.findByMetadataRoomIdAndTimestampBetweenOrderByTimestampDesc(eq("room-a"), any(), any()))
+                    .thenReturn(List.of(recA));
+
+            assertThatThrownBy(() -> telemetryService.getHistoryByRoomId("room-c", null, null))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.ZONE_ACCESS_DENIED);
+
+            List<TelemetryResponse> allowed = telemetryService.getHistoryByRoomId("room-a", null, null);
+            assertThat(allowed).hasSize(1);
+            assertThat(allowed.get(0).getId()).isEqualTo("rec-a");
         }
     }
 

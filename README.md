@@ -34,7 +34,7 @@
 | **Security & Auth** | Nimbus JOSE JWT `10.0.2` (HS512), Spring OAuth2 Resource Server, Bucket4j `8.10.1` + Caffeine, BCrypt(10) | [`SecurityConfig.java`](./src/main/java/com/example/AIoTLibTQB/configuration/SecurityConfig.java), [`RateLimitFilter.java`](./src/main/java/com/example/AIoTLibTQB/configuration/RateLimitFilter.java) |
 | **Frontend Core** | Next.js `^15.5.28` (`output: 'standalone'`), React `^19.0.0`, TypeScript `^5.6.3`, Tailwind CSS `^3.4.14` | [`frontend/package.json`](./frontend/package.json), [`frontend/next.config.ts`](./frontend/next.config.ts) |
 | **Frontend State & Viz** | `@tanstack/react-query ^5.59.0`, Zustand `^5.0.1`, Zod `^3.23.8`, HTML5 Canvas 2D HiDPI + AutoCAD SVG | [`FloorplanCanvas.tsx`](./frontend/src/features/floorplan/components/FloorplanCanvas.tsx) |
-| **Testing & A11y** | JUnit 5 / Mockito (`32` test classes, `281` tests); Vitest `^2.1.4`, Testing Library `^16.0.1`, `axe-core ^4.14.1` (`13` files, `146` tests) | [`src/test/`](./src/test), [`frontend/src/lib/__tests__/`](./frontend/src/lib/__tests__) |
+| **Testing & A11y** | JUnit 5 / Mockito (`35` test classes, `307` tests); Vitest `^2.1.4`, Testing Library `^16.0.1`, `axe-core ^4.14.1` (`23` files, `205` tests) | [`src/test/`](./src/test), [`frontend/src/lib/__tests__/`](./frontend/src/lib/__tests__) |
 | **Simulator & Tunnel** | Node.js `20-alpine` (`mqtt ^5.10.3`, `dotenv ^16.4.7`), Unified Gateway (`:4000`) + `cloudflared` | [`tools/iot-simulator/package.json`](./tools/iot-simulator/package.json), [`gateway.js`](./tools/cloudflared/gateway.js) |
 
 ---

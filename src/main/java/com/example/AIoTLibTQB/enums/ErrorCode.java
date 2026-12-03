@@ -38,6 +38,7 @@ public enum ErrorCode {
     PERMISSION_NOT_EXISTED(2004, "Permission does not exist", HttpStatus.NOT_FOUND),
     PERMISSION_IN_USE(2005, "Permission is currently in use by one or more roles", HttpStatus.BAD_REQUEST),
     PERMISSION_NAME_REQUIRED(2008, "Permission name is required", HttpStatus.BAD_REQUEST),
+    ADMIN_CORE_PERMISSION_LOCKED(2009, "ADMIN role must keep MANAGE_ROLES and MANAGE_USERS", HttpStatus.BAD_REQUEST),
 
     DEVICE_NOT_EXISTED(3001, "Device does not exist", HttpStatus.NOT_FOUND),
     DEVICE_INACTIVE(3002, "Device is disabled", HttpStatus.FORBIDDEN),
@@ -47,6 +48,7 @@ public enum ErrorCode {
     ZONE_ID_REQUIRED(3006, "Zone ID is required", HttpStatus.BAD_REQUEST),
     DEVICE_TYPE_REQUIRED(3007, "Device type is required", HttpStatus.BAD_REQUEST),
     API_KEY_REQUIRED(3008, "API key is required", HttpStatus.BAD_REQUEST),
+    ZONE_ID_INVALID(3009, "Zone ID is not a configured zone", HttpStatus.BAD_REQUEST),
     TOO_MANY_REQUESTS(4029, "Too many requests. Please try again later", HttpStatus.TOO_MANY_REQUESTS),
     ZONE_ACCESS_DENIED(4031, "You do not have access to this zone", HttpStatus.FORBIDDEN),
 

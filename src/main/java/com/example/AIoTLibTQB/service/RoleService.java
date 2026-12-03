@@ -67,6 +67,20 @@ public class RoleService {
 
         if (request.getPermissions() != null) {
             List<Permission> permissions = permissionRepository.findAllById(request.getPermissions());
+            if ("ADMIN".equalsIgnoreCase(role.getName())) {
+                Set<String> resolvedNames = new HashSet<>();
+                for (Permission permission : permissions) {
+                    if (permission != null && permission.getName() != null) {
+                        resolvedNames.add(permission.getName());
+                    }
+                }
+                boolean hasCoreAdminPerms =
+                        resolvedNames.contains(com.example.AIoTLibTQB.enums.Permission.MANAGE_ROLES.name())
+                        && resolvedNames.contains(com.example.AIoTLibTQB.enums.Permission.MANAGE_USERS.name());
+                if (!hasCoreAdminPerms) {
+                    throw new AppException(ErrorCode.ADMIN_CORE_PERMISSION_LOCKED);
+                }
+            }
             role.setPermissions(new HashSet<>(permissions));
         }
 
@@ -98,12 +112,17 @@ public class RoleService {
         delete(name);
     }
 
-    private void syncRoleInUsers(Role updatedRole) {
+    public void syncRoleInUsers(Role updatedRole) {
+        if (updatedRole == null || updatedRole.getName() == null) {
+            return;
+        }
         Query query = Query.query(Criteria.where("roles.name").is(updatedRole.getName()));
         Update update = new Update().set("roles.$", updatedRole);
 
         UpdateResult result = mongoTemplate.updateMulti(query, update, User.class);
-        log.info("Synced updated role '{}' into {} user(s) via updateMulti",
-                updatedRole.getName(), result.getModifiedCount());
+        if (result != null) {
+            log.info("Synced updated role '{}' into {} user(s) via updateMulti",
+                    updatedRole.getName(), result.getModifiedCount());
+        }
     }
 }

@@ -111,7 +111,7 @@ describe('Streamlined AppShell Sidebar & Floorplan Layout', () => {
       user: adminUser,
       capabilities: buildCapabilities(
         parseScopeString(
-          'ROLE_ADMIN VIEW_ROOMS MANAGE_ROOMS VIEW_ALERTS ACKNOWLEDGE_ALERT RESOLVE_ALERT VIEW_DEVICE_STATUS MANAGE_DEVICES'
+          'ADMIN READ_SENSOR_DATA VIEW_ZONE_SUMMARY MANAGE_ZONES EDIT_FURNITURE VIEW_ALERTS ACKNOWLEDGE_ALERT MANAGE_ALERT_CONFIG VIEW_DEVICE_STATUS MANAGE_DEVICES VIEW_ALL_ZONES'
         )
       ),
       hydrated: true,

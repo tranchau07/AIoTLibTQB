@@ -38,7 +38,7 @@ frontend/src/
     ├── http/                                   # client.ts, refresh-queue.ts, error-mapper.ts
     ├── rbac/                                   # capabilities.ts, scope-parser.ts
     ├── realtime/                               # stomp-client.ts (Singleton), use-room-stream.ts
-    └── __tests__/                              # 13 suite kiểm thử Vitest (146 tests + axe-core)
+    └── __tests__/                              # 23 suite kiểm thử Vitest (205 tests + axe-core)
 ```
 
 ---

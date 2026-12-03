@@ -49,7 +49,7 @@ public class DiscoveredDeviceService {
         });
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'LIBRARIAN')")
+    @PreAuthorize("hasAuthority('MANAGE_DEVICES')")
     public List<DiscoveredDeviceResponse> getDiscoveredDevices() {
         cleanExpired();
         return cache.asMap().values().stream()

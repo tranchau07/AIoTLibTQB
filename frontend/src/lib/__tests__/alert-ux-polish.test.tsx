@@ -308,7 +308,7 @@ describe('Hạng mục 8 (F3): Sắp xếp Realtime theo Severity, cắt maxSize
       last: true,
     });
 
-    const adminScope: AlertZoneScope = { isAdmin: true, assignedZones: [] };
+    const adminScope: AlertZoneScope = { hasAllZones: true, assignedZones: [] };
     renderHook(() => useGlobalAlertStream(true, undefined, adminScope), {
       wrapper: ({ children }) => (
         <QueryClientProvider client={qc}>{children}</QueryClientProvider>
@@ -751,7 +751,9 @@ describe('Hạng mục 8 (F6): Việt hóa đầy đủ thông điệp cảnh b�
       accessToken: 'token-admin',
       refreshToken: 'refresh-admin',
       user: adminUser,
-      capabilities: buildCapabilities(parseScopeString('ROLE_ADMIN VIEW_ALERTS')),
+      capabilities: buildCapabilities(
+        parseScopeString('ADMIN VIEW_ALERTS VIEW_ALL_ZONES')
+      ),
       hydrated: true,
       isKioskSession: false,
     });

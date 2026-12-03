@@ -1,10 +1,12 @@
 package com.example.AIoTLibTQB.configuration;
 
+import com.example.AIoTLibTQB.document.User;
+import com.example.AIoTLibTQB.repository.UserRepository;
+import com.example.AIoTLibTQB.service.ZoneAccessService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.messaging.Message;
@@ -23,6 +25,8 @@ import java.security.Principal;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -39,9 +43,11 @@ class StompChannelInterceptorTest {
     JwtAuthenticationConverter jwtAuthenticationConverter;
 
     @Mock
+    UserRepository userRepository;
+
+    @Mock
     MessageChannel messageChannel;
 
-    @InjectMocks
     StompChannelInterceptor interceptor;
 
     Jwt mockJwt;
@@ -49,6 +55,11 @@ class StompChannelInterceptorTest {
 
     @BeforeEach
     void setUp() {
+        interceptor = new StompChannelInterceptor(
+                customJwtDecoder,
+                jwtAuthenticationConverter,
+                new ZoneAccessService(userRepository, null, null)
+        );
         mockJwt = new Jwt(
                 "mock.token.value",
                 Instant.now(),
@@ -148,17 +159,26 @@ class StompChannelInterceptorTest {
     }
 
     @Test
-    @DisplayName("SUBSCRIBE with authenticated user passes through successfully")
+    @DisplayName("SUBSCRIBE to room telemetry with READ_SENSOR_DATA succeeds; missing permission throws MessageDeliveryException")
     void subscribe_authenticatedUser_success() {
-        StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
-        accessor.setLeaveMutable(true);
-        accessor.setDestination("/topic/rooms/room-101/telemetry");
-        accessor.setUser(new TestingAuthenticationToken("alice", "pass"));
-        Message<byte[]> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+        StompHeaderAccessor allowedAccessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        allowedAccessor.setLeaveMutable(true);
+        allowedAccessor.setDestination("/topic/rooms/room-101/telemetry");
+        allowedAccessor.setUser(new TestingAuthenticationToken("alice", "pass", "READ_SENSOR_DATA"));
+        Message<byte[]> allowedMessage = MessageBuilder.createMessage(new byte[0], allowedAccessor.getMessageHeaders());
 
-        Message<?> result = interceptor.preSend(message, messageChannel);
-
+        Message<?> result = interceptor.preSend(allowedMessage, messageChannel);
         assertThat(result).isNotNull();
+
+        StompHeaderAccessor deniedAccessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        deniedAccessor.setLeaveMutable(true);
+        deniedAccessor.setDestination("/topic/rooms/room-101/telemetry");
+        deniedAccessor.setUser(new TestingAuthenticationToken("bob", "pass", "VIEW_ALERTS"));
+        Message<byte[]> deniedMessage = MessageBuilder.createMessage(new byte[0], deniedAccessor.getMessageHeaders());
+
+        assertThatThrownBy(() -> interceptor.preSend(deniedMessage, messageChannel))
+                .isInstanceOf(MessageDeliveryException.class)
+                .hasMessageContaining("Access denied: READ_SENSOR_DATA permission required for room telemetry");
     }
 
     @Test
@@ -201,7 +221,7 @@ class StompChannelInterceptorTest {
 
         assertThatThrownBy(() -> interceptor.preSend(message, messageChannel))
                 .isInstanceOf(MessageDeliveryException.class)
-                .hasMessageContaining("Access denied: VIEW_ALERTS permission required for /topic/alerts");
+                .hasMessageContaining("Access denied: VIEW_ALERTS and VIEW_ALL_ZONES permissions required for /topic/alerts");
     }
 
     @Test
@@ -210,12 +230,12 @@ class StompChannelInterceptorTest {
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         accessor.setLeaveMutable(true);
         accessor.setDestination("/topic/rooms/room-101/telemetry");
-        accessor.setUser(new TestingAuthenticationToken("esp32", "pass", "ROLE_DEVICE"));
+        accessor.setUser(new TestingAuthenticationToken("esp32", "pass", "ROLE_DEVICE", "READ_SENSOR_DATA"));
         Message<byte[]> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
 
         assertThatThrownBy(() -> interceptor.preSend(message, messageChannel))
                 .isInstanceOf(MessageDeliveryException.class)
-                .hasMessageContaining("Access denied: DEVICE role cannot subscribe to room telemetry");
+                .hasMessageContaining("Access denied: READ_SENSOR_DATA permission required for room telemetry");
     }
 
     @Test
@@ -260,32 +280,74 @@ class StompChannelInterceptorTest {
     }
 
     @Test
-    @DisplayName("SUBSCRIBE to /topic/alerts and /topic/zones/{zoneId}/alerts with custom role + VIEW_ALERTS succeeds")
+    @DisplayName("SUBSCRIBE to /topic/alerts requires VIEW_ALERTS + VIEW_ALL_ZONES; /topic/zones/{zoneId}/alerts allows assigned zone without VIEW_ALL_ZONES")
     void subscribe_alerts_customRoleWithViewAlertsPermission_succeeds() {
-        TestingAuthenticationToken user = new TestingAuthenticationToken(
-                "custom_user", "pass", "CUSTOM_ROLE", "VIEW_ALERTS");
+        TestingAuthenticationToken allZonesUser = new TestingAuthenticationToken(
+                "custom_user", "pass", "CUSTOM_ROLE", "VIEW_ALERTS", "VIEW_ALL_ZONES");
 
         for (String destination : new String[]{"/topic/alerts", "/topic/zones/ZONE_A/alerts"}) {
             StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
             accessor.setLeaveMutable(true);
             accessor.setDestination(destination);
-            accessor.setUser(user);
+            accessor.setUser(allZonesUser);
             Message<byte[]> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
 
             assertThat(interceptor.preSend(message, messageChannel)).isNotNull();
         }
+
+        User zoneManager = User.builder().username("zm_a").assignedZones(Set.of("ZONE_A")).build();
+        when(userRepository.findByUsername("zm_a")).thenReturn(Optional.of(zoneManager));
+        TestingAuthenticationToken scopedUser = new TestingAuthenticationToken(
+                "zm_a", "pass", "ZONE_MANAGER", "VIEW_ALERTS");
+
+        StompHeaderAccessor globalAccessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        globalAccessor.setLeaveMutable(true);
+        globalAccessor.setDestination("/topic/alerts");
+        globalAccessor.setUser(scopedUser);
+        Message<byte[]> globalMsg = MessageBuilder.createMessage(new byte[0], globalAccessor.getMessageHeaders());
+        assertThatThrownBy(() -> interceptor.preSend(globalMsg, messageChannel))
+                .isInstanceOf(MessageDeliveryException.class)
+                .hasMessageContaining("VIEW_ALL_ZONES");
+
+        StompHeaderAccessor zoneAAccessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        zoneAAccessor.setLeaveMutable(true);
+        zoneAAccessor.setDestination("/topic/zones/ZONE_A/alerts");
+        zoneAAccessor.setUser(scopedUser);
+        assertThat(interceptor.preSend(MessageBuilder.createMessage(new byte[0], zoneAAccessor.getMessageHeaders()), messageChannel))
+                .isNotNull();
+
+        StompHeaderAccessor zoneBAccessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        zoneBAccessor.setLeaveMutable(true);
+        zoneBAccessor.setDestination("/topic/zones/ZONE_B/alerts");
+        zoneBAccessor.setUser(scopedUser);
+        Message<byte[]> zoneBMsg = MessageBuilder.createMessage(new byte[0], zoneBAccessor.getMessageHeaders());
+        assertThatThrownBy(() -> interceptor.preSend(zoneBMsg, messageChannel))
+                .isInstanceOf(MessageDeliveryException.class)
+                .hasMessageContaining("zone access denied");
     }
 
     @Test
-    @DisplayName("SUBSCRIBE to /topic/alerts and /topic/zones/{zoneId}/alerts with ADMIN or ROLE_ADMIN succeeds")
+    @DisplayName("SUBSCRIBE to /topic/alerts rejects bare ADMIN/ROLE_ADMIN without VIEW_ALERTS + VIEW_ALL_ZONES")
     void subscribe_alerts_adminAuthorities_succeeds() {
-        for (String authority : new String[]{"ADMIN", "ROLE_ADMIN"}) {
-            TestingAuthenticationToken admin = new TestingAuthenticationToken("admin_user", "pass", authority);
+        for (String roleAuthority : new String[]{"ADMIN", "ROLE_ADMIN"}) {
+            TestingAuthenticationToken bareAdmin = new TestingAuthenticationToken("admin_user", "pass", roleAuthority);
+            StompHeaderAccessor bareAccessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+            bareAccessor.setLeaveMutable(true);
+            bareAccessor.setDestination("/topic/alerts");
+            bareAccessor.setUser(bareAdmin);
+            Message<byte[]> bareMessage = MessageBuilder.createMessage(new byte[0], bareAccessor.getMessageHeaders());
+
+            assertThatThrownBy(() -> interceptor.preSend(bareMessage, messageChannel))
+                    .isInstanceOf(MessageDeliveryException.class)
+                    .hasMessageContaining("VIEW_ALERTS and VIEW_ALL_ZONES");
+
+            TestingAuthenticationToken permittedAdmin = new TestingAuthenticationToken(
+                    "admin_user", "pass", roleAuthority, "VIEW_ALERTS", "VIEW_ALL_ZONES");
             for (String destination : new String[]{"/topic/alerts", "/topic/zones/ZONE_B/alerts"}) {
                 StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
                 accessor.setLeaveMutable(true);
                 accessor.setDestination(destination);
-                accessor.setUser(admin);
+                accessor.setUser(permittedAdmin);
                 Message<byte[]> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
 
                 assertThat(interceptor.preSend(message, messageChannel)).isNotNull();
@@ -294,23 +356,31 @@ class StompChannelInterceptorTest {
     }
 
     @Test
-    @DisplayName("SUBSCRIBE to /topic/alerts and /topic/zones/{zoneId}/alerts rejects VIEWER/LIBRARIAN/MAINTENANCE/ZONE_MANAGER without VIEW_ALERTS")
+    @DisplayName("SUBSCRIBE to /topic/alerts and /topic/zones/{zoneId}/alerts rejects roles missing VIEW_ALERTS")
     void subscribe_alerts_rolesWithoutViewAlertsPermission_throwsMessageDeliveryException() {
         for (String role : new String[]{"VIEWER", "ROLE_VIEWER", "LIBRARIAN", "ZONE_MANAGER", "MAINTENANCE"}) {
             TestingAuthenticationToken strippedUser = new TestingAuthenticationToken(
-                    "user_" + role, "pass", role, "READ_SENSOR_DATA");
+                    "user_" + role, "pass", role, "READ_SENSOR_DATA", "VIEW_ALL_ZONES");
 
-            for (String destination : new String[]{"/topic/alerts", "/topic/zones/ZONE_A/alerts"}) {
-                StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
-                accessor.setLeaveMutable(true);
-                accessor.setDestination(destination);
-                accessor.setUser(strippedUser);
-                Message<byte[]> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+            StompHeaderAccessor globalAccessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+            globalAccessor.setLeaveMutable(true);
+            globalAccessor.setDestination("/topic/alerts");
+            globalAccessor.setUser(strippedUser);
+            Message<byte[]> globalMsg = MessageBuilder.createMessage(new byte[0], globalAccessor.getMessageHeaders());
 
-                assertThatThrownBy(() -> interceptor.preSend(message, messageChannel))
-                        .isInstanceOf(MessageDeliveryException.class)
-                        .hasMessageContaining("Access denied: VIEW_ALERTS permission required for " + destination);
-            }
+            assertThatThrownBy(() -> interceptor.preSend(globalMsg, messageChannel))
+                    .isInstanceOf(MessageDeliveryException.class)
+                    .hasMessageContaining("Access denied: VIEW_ALERTS and VIEW_ALL_ZONES permissions required for /topic/alerts");
+
+            StompHeaderAccessor zoneAccessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+            zoneAccessor.setLeaveMutable(true);
+            zoneAccessor.setDestination("/topic/zones/ZONE_A/alerts");
+            zoneAccessor.setUser(strippedUser);
+            Message<byte[]> zoneMsg = MessageBuilder.createMessage(new byte[0], zoneAccessor.getMessageHeaders());
+
+            assertThatThrownBy(() -> interceptor.preSend(zoneMsg, messageChannel))
+                    .isInstanceOf(MessageDeliveryException.class)
+                    .hasMessageContaining("Access denied: VIEW_ALERTS permission required for /topic/zones/ZONE_A/alerts");
         }
     }
 

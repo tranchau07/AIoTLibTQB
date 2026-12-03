@@ -324,7 +324,6 @@ export interface Messages {
     readonly unlockAccount: string;
     readonly lockedToast: string;
     readonly unlockedToast: string;
-    readonly presetZones: readonly { readonly id: string; readonly label: string }[];
     readonly form: {
       readonly username: string;
       readonly password: string;
@@ -575,6 +574,7 @@ export interface Messages {
     readonly fieldDeviceName: string;
     readonly fieldDeviceType: string;
     readonly fieldRoom: string;
+    readonly fieldZone: string;
     readonly fieldHardwareIdPlaceholder: string;
     readonly fieldDeviceNamePlaceholder: string;
     readonly hardwareIdRequired: string;

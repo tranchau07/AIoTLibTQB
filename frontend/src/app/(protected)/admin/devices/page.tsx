@@ -37,6 +37,8 @@ import {
   useToggleDeviceStatusMutation,
 } from '@/features/devices/queries';
 import { useRoomsQuery } from '@/features/rooms/queries';
+import { defaultZoneForRoom } from '@/features/zones/default-zone';
+import { useZonesQuery } from '@/features/zones/queries';
 import { useI18n } from '@/i18n';
 import { formatDateTime, formatRelativeTime } from '@/lib/format/datetime';
 import { getDefaultDevicePositionForRoom } from '@/lib/floorplan/coords';
@@ -60,7 +62,7 @@ const DEFAULT_REGISTER_FORM: RegisterDeviceForm = {
   name: '',
   deviceType: 'ESP32_MULTI_SENSOR',
   roomId: '',
-  zoneId: 'ZONE_FLOOR_1',
+  zoneId: '',
   location: '',
   posX: '0.5',
   posY: '0.5',
@@ -138,10 +140,16 @@ function DevicesPageContent() {
   );
 
   const roomsQuery = useRoomsQuery({ page: 0, size: 200 }, canReadDevices);
+  const zonesQuery = useZonesQuery(canReadDevices);
+  const allDevicesQuery = useDevicesQuery(
+    { page: 0, size: 200 },
+    registerOpen && canReadDevices
+  );
   const registerMutation = useRegisterDeviceMutation();
   const toggleStatusMutation = useToggleDeviceStatusMutation();
 
   const rooms = roomsQuery.data?.content ?? [];
+  const zones = useMemo(() => zonesQuery.data ?? [], [zonesQuery.data]);
   const roomMap = useMemo(() => {
     const map = new Map<string, RoomResponse>();
     for (const r of rooms) map.set(r.id, r);
@@ -149,7 +157,14 @@ function DevicesPageContent() {
   }, [rooms]);
 
   const pageData = devicesQuery.data;
-  const rawDevices = pageData?.content ?? [];
+  const rawDevices = useMemo(
+    () => pageData?.content ?? [],
+    [pageData?.content]
+  );
+  const zoneLookupDevices = useMemo(
+    () => allDevicesQuery.data?.content ?? rawDevices,
+    [allDevicesQuery.data?.content, rawDevices]
+  );
 
   const filteredDevices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -176,13 +191,33 @@ function DevicesPageContent() {
     setPage(0);
   };
 
+  useEffect(() => {
+    if (!registerOpen || registerForm.zoneId || zones.length === 0) return;
+    const nextZone = defaultZoneForRoom(
+      registerForm.roomId || null,
+      zoneLookupDevices,
+      zones
+    );
+    if (nextZone) {
+      setRegisterForm((prev) =>
+        prev.zoneId ? prev : { ...prev, zoneId: nextZone }
+      );
+    }
+  }, [
+    registerOpen,
+    registerForm.roomId,
+    registerForm.zoneId,
+    zoneLookupDevices,
+    zones,
+  ]);
+
   const openCreateModal = () => {
     const preRoom = roomIdFilter ? roomMap.get(roomIdFilter) : undefined;
     const defPos = getDefaultDevicePositionForRoom(preRoom ?? null);
     setRegisterForm({
       ...DEFAULT_REGISTER_FORM,
       roomId: roomIdFilter,
-      zoneId: preRoom ? `ZONE_FLOOR_${preRoom.floor}` : 'ZONE_FLOOR_1',
+      zoneId: defaultZoneForRoom(roomIdFilter || null, zoneLookupDevices, zones),
       posX: String(defPos.x),
       posY: String(defPos.y),
     });
@@ -196,7 +231,9 @@ function DevicesPageContent() {
     setRegisterForm((prev) => ({
       ...prev,
       roomId: nextRoomId,
-      zoneId: selected ? `ZONE_FLOOR_${selected.floor}` : prev.zoneId || 'ZONE_FLOOR_1',
+      zoneId:
+        defaultZoneForRoom(nextRoomId || null, zoneLookupDevices, zones) ||
+        prev.zoneId,
       posX: String(defPos.x),
       posY: String(defPos.y),
     }));
@@ -210,8 +247,13 @@ function DevicesPageContent() {
 
     const hardwareId = registerForm.hardwareId.trim();
     const name = registerForm.name.trim();
+    const zoneId = registerForm.zoneId.trim();
     if (!hardwareId) {
       setRegisterError(t.deviceAdmin.hardwareIdRequired);
+      return;
+    }
+    if (!zoneId) {
+      setRegisterError(t.errors[3006]);
       return;
     }
 
@@ -222,7 +264,7 @@ function DevicesPageContent() {
       const res = await registerMutation.mutateAsync({
         hardwareId,
         name: name || hardwareId,
-        zoneId: registerForm.zoneId.trim() || 'ZONE_FLOOR_1',
+        zoneId,
         roomId: registerForm.roomId || undefined,
         deviceType: registerForm.deviceType || 'ESP32_MULTI_SENSOR',
         location: registerForm.location.trim() || undefined,
@@ -596,6 +638,24 @@ function DevicesPageContent() {
                     </option>
                   );
                 })}
+              </Select>
+            </FormField>
+
+            <FormField label={t.deviceAdmin.fieldZone} htmlFor="reg-zone" required>
+              <Select
+                id="reg-zone"
+                required
+                value={registerForm.zoneId}
+                onChange={(e) =>
+                  setRegisterForm((p) => ({ ...p, zoneId: e.target.value }))
+                }
+              >
+                <option value="">—</option>
+                {zones.map((z) => (
+                  <option key={z.id} value={z.id}>
+                    {z.id} · {z.name}
+                  </option>
+                ))}
               </Select>
             </FormField>
           </div>
