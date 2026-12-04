@@ -49,6 +49,8 @@ mosquitto/config/password.txt
 .env
 .env.*
 !.env.example
+!.env.production.example
+backups/
 
 # Temporary agent logs
 .agents/teamwork/

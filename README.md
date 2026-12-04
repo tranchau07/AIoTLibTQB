@@ -91,5 +91,6 @@ curl http://localhost:8080/actuator/health
     │   └── testing-guide.md
     └── 05-operations/
         ├── deployment.md
+        ├── oracle-cloud-free-deploy.md
         └── runbook-and-troubleshooting.md
 ```

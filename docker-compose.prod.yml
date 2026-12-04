@@ -13,15 +13,74 @@
 services:
   backend:
     image: ghcr.io/${GHCR_OWNER:-tranchau07}/aiotlibtqb-backend:${IMAGE_TAG:-latest}
+    ports: !reset []
     environment:
       - ALERT_EMAIL_ENABLED=${ALERT_EMAIL_ENABLED:-false}
       - ALERT_EMAIL_FROM=${ALERT_EMAIL_FROM:-noreply@aiotlibtqb.edu.vn}
       - ALERT_EMAIL_COOLDOWN_MINUTES=${ALERT_EMAIL_COOLDOWN_MINUTES:-30}
       - ALERT_EMAIL_HIGH_ESCALATION_MINUTES=${ALERT_EMAIL_HIGH_ESCALATION_MINUTES:-10}
+      - CORS_ALLOWED_ORIGINS=https://${DOMAIN:?DOMAIN must be set in .env}
+      - SECURITY_RATELIMIT_TRUSTEDPROXIES=172.28.0.10
 
   frontend:
     image: ghcr.io/${GHCR_OWNER:-tranchau07}/aiotlibtqb-frontend:${IMAGE_TAG:-latest}
+    build:
+      args:
+        - NEXT_PUBLIC_API_BASE_URL=https://${DOMAIN:?DOMAIN must be set in .env}/api/v1
+        - NEXT_PUBLIC_WS_URL=wss://${DOMAIN:?DOMAIN must be set in .env}/ws-aiot
+    ports: !reset []
 
   simulator:
     image: ghcr.io/${GHCR_OWNER:-tranchau07}/aiotlibtqb-simulator:${IMAGE_TAG:-latest}
     profiles: ["simulator"]
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: aiot_caddy
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+    environment:
+      - DOMAIN=${DOMAIN:?DOMAIN must be set in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      aiot_app_net:
+        ipv4_address: 172.28.0.10
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 128M
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:2019/config/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  caddy_data:
+    name: aiot_caddy_data
+  caddy_config:
+    name: aiot_caddy_config
+
+networks:
+  aiot_app_net:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+          ip_range: 172.28.0.128/25

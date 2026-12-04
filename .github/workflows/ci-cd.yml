@@ -250,6 +250,8 @@ jobs:
             docker-compose.yml \
             docker-compose.prod.yml \
             .env.example \
+            .env.production.example \
+            deploy \
             mosquitto/config/mosquitto.conf \
             mosquitto/config/acl.conf \
             | ssh "${SSH_OPTS[@]}" "$TARGET" \
