@@ -105,8 +105,17 @@ IMAGE_TAG=sha-<commit-7-ky-tu> docker compose -f docker-compose.yml -f docker-co
 
 ---
 
-## 5. Hạng Mục Hạ Tầng Production Cần Bổ Sung / Missing Production Governance
+## 5. Triển Khai Production Miễn Phí (Oracle Cloud + Caddy HTTPS + Backup)
 
-- `[CẦN BỔ SUNG / TO BE ADDED: Kiến trúc triển khai Production chính thức (tên miền thực tế, Nginx/Traefik Reverse Proxy với chứng chỉ TLS/HTTPS cố định, bật MQTTS :8883 TLS trên Mosquitto).]`
-- `[CẦN BỔ SUNG / TO BE ADDED: Lịch trình Backup / Restore định kỳ cho volume MongoDB (aiot_mongo_data), quy trình nâng cấp không gián đoạn (rolling update) và thông số SLA / RTO / RPO.]`
-- `[CẦN BỔ SUNG / TO BE ADDED: Cấu hình SMTP server chính thức cho tính năng gửi Email cảnh báo (ALERT_EMAIL_ENABLED=true, spring.mail.host/port/username/password).]`
+Hệ thống đã có sẵn bộ cấu hình production một máy chủ (dùng chung cho Oracle Cloud Always Free hoặc mọi VPS Ubuntu):
+
+- **Reverse Proxy & HTTPS tự động**: [`docker-compose.prod.yml`](../../docker-compose.prod.yml) gỡ publish trực tiếp cổng `8080`/`3000` của backend/frontend và bổ sung dịch vụ **`caddy`** ([`deploy/Caddyfile`](../../deploy/Caddyfile)) phục vụ `80`/`443`, tự cấp chứng chỉ Let's Encrypt theo biến `DOMAIN` và định tuyến `/api/*`, `/ws-aiot*` về `backend:8080`, phần còn lại về `frontend:3000`.
+- **Rate-Limit Trusted Proxy**: `caddy` được gán IP tĩnh `172.28.0.10` trên mạng `aiot_app_net` khớp với `SECURITY_RATELIMIT_TRUSTEDPROXIES=172.28.0.10` để bộ giới hạn tần suất đọc đúng IP thật từ `X-Forwarded-For`.
+- **Template & Sinh Secret**: [`.env.production.example`](../../.env.production.example) và [`deploy/generate-env.sh`](../../deploy/generate-env.sh) sinh ngẫu nhiên toàn bộ mật khẩu và `JWT_SECRET` (128 ký tự hex).
+- **Sao lưu & Khôi phục MongoDB**: [`deploy/backup-mongo.sh`](../../deploy/backup-mongo.sh) (hỗ trợ cron hằng ngày và tự xóa bản cũ theo `BACKUP_RETENTION_DAYS`) và [`deploy/restore-mongo.sh`](../../deploy/restore-mongo.sh).
+- **Hướng dẫn chi tiết từng bước cho Oracle Cloud**: xem [oracle-cloud-free-deploy.md](./oracle-cloud-free-deploy.md).
+
+### Hạng mục nâng cao vẫn cần bổ sung khi vận hành quy mô lớn
+- Bật MQTTS (`:8883` TLS) trên Mosquitto nếu kết nối thiết bị ESP32 thật qua Internet công cộng.
+- Cấu hình SMTP server chính thức cho tính năng gửi Email cảnh báo (`ALERT_EMAIL_ENABLED=true`, `spring.mail.host/port/username/password`).
+
