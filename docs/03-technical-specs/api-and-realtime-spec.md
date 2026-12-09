@@ -65,8 +65,8 @@
 | `POST /api/v1/devices/{id}/regenerate-key` | `MANAGE_DEVICES` | Cấp lại `rawApiKey` mới (thu hồi hash cũ). |
 | `PATCH /api/v1/devices/{id}/status` | `MANAGE_DEVICES` | Query `?active=true|false`. |
 | `DELETE /api/v1/devices/{id}` | `ADMIN` | Xóa thiết bị. |
-| `GET /api/v1/devices` | `VIEW_DEVICE_STATUS` hoặc `MANAGE_DEVICES` | `page`, `size`, optional `zoneId`, `roomId`. Tài khoản thiếu `VIEW_ALL_ZONES` bị lọc theo `assignedZones` (`4031 ZONE_ACCESS_DENIED` nếu lọc `zoneId` ngoài quyền). |
-| `GET /api/v1/devices/{id}` | `VIEW_DEVICE_STATUS` hoặc `MANAGE_DEVICES` | Chi tiết trạm đo (bị chặn `4031 ZONE_ACCESS_DENIED` ngoài `assignedZones` nếu thiếu `VIEW_ALL_ZONES`). |
+| `GET /api/v1/devices` | `VIEW_DEVICE_STATUS` hoặc `MANAGE_DEVICES` | `page`, `size`, optional `zoneId`, `roomId`. `DeviceResponse` trả kèm `lastWifiRssi` (`Integer`, dBm), `connectionState`, `lastSeenAt`, `online`. Tài khoản thiếu `VIEW_ALL_ZONES` bị lọc theo `assignedZones` (`4031 ZONE_ACCESS_DENIED` nếu lọc `zoneId` ngoài quyền). |
+| `GET /api/v1/devices/{id}` | `VIEW_DEVICE_STATUS` hoặc `MANAGE_DEVICES` | Chi tiết trạm đo (`DeviceResponse` gồm `lastWifiRssi`; bị chặn `4031 ZONE_ACCESS_DENIED` ngoài `assignedZones` nếu thiếu `VIEW_ALL_ZONES`). |
 | `GET /api/v1/devices/zone/{zoneId}` | `VIEW_DEVICE_STATUS` hoặc `MANAGE_DEVICES` | Danh sách thiết bị theo zone (bị chặn `4031` ngoài `assignedZones` nếu thiếu `VIEW_ALL_ZONES`). |
 | `POST /api/v1/devices/authenticate` | Public *(Rate limit 10/phút)* | `DeviceAuthRequest` (`hardwareId`, `apiKey`) → trả Device JWT `8h`. |
 | `POST /api/v1/devices/{id}/heartbeat` | `WRITE_SENSOR_DATA` hoặc `MANAGE_DEVICES` | Cập nhật `lastSeenAt` thủ công qua HTTP. |
@@ -83,7 +83,7 @@
 ### 2.7. Chuỗi thời gian & Tổng hợp — [`TelemetryController`](../../src/main/java/com/example/AIoTLibTQB/controller/TelemetryController.java) (`/api/v1/telemetry`)
 - **Dữ liệu tổng hợp / thời gian thực — yêu cầu `READ_SENSOR_DATA`** *(không lọc zone vì bản đồ phòng là chỉ số công khai chung thư viện)*:
   - `GET /api/v1/telemetry/device/{deviceId}/latest` & `GET /api/v1/telemetry/room/{roomId}/latest`
-  - `GET /api/v1/telemetry/room/{roomId}/buckets` (`interval`: `15m` | `1h` | `1d`, mặc định `1h`; **bắt buộc** truyền cả `start` và `end` với `start < end`, lỗi `7001 INVALID_TIME_RANGE` nếu thiếu/sai; tối đa `1000` buckets — lỗi `7002`)
+  - `GET /api/v1/telemetry/room/{roomId}/buckets` (`interval`: `15m` | `1h` | `1d`, mặc định `1h`; **bắt buộc** truyền cả `start` và `end` với `start < end`, lỗi `7001 INVALID_TIME_RANGE` nếu thiếu/sai; tối đa `1000` buckets — lỗi `7002`). `BucketDataPoint` tổng hợp `avg`/`min`/`max` cho `comfortScore`, `temp`, `humidity`, `noise`, `pm25`, `lux` và `co2` (`co2Avg`, `co2Min`, `co2Max`).
   - `GET /api/v1/telemetry/overview/summary` → `TelemetrySummaryResponse` (`totalRooms`, `optimalRoomsCount`, `averageComfortScore`, `overallGrade`, `bestRoom`, `attentionRoom`, `worstRoom`).
 - **Dữ liệu chi tiết raw — yêu cầu `READ_SENSOR_DETAIL`** *(kiểm tra `ZoneAccessService` theo `assignedZones`, trả `4031` nếu thiếu `VIEW_ALL_ZONES` và thiết bị/phòng nằm ngoài phân khu)*:
   - `GET /api/v1/telemetry/device/{deviceId}` & `GET /api/v1/telemetry/room/{roomId}` (`start`, `end` chuẩn ISO-8601 UTC; mặc định 1 giờ gần nhất nếu bỏ trống)

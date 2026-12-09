@@ -4,32 +4,33 @@
 
 ---
 
-## 1. Cấu Trúc Thư Mục & 16 Tuyến Trang App Router / Directory Structure & 16 App Router Routes
+## 1. Cấu Trúc Thư Mục & 17 Tuyến Trang App Router / Directory Structure & 17 App Router Routes
 
 ```text
 frontend/src/
 ├── app/
 │   ├── layout.tsx, page.tsx
 │   ├── login/page.tsx                          # Đăng nhập & hiển thị đếm ngược 429
-│   ├── kiosk/page.tsx                          # Public Kiosk không cần login (FE-VIZ-09)
+│   ├── kiosk/page.tsx                          # Public Kiosk không cần login (FE-VIZ-09; KioskClock tách riêng)
 │   └── (protected)/                            # Bọc bảo vệ qua AppShell
 │       ├── dashboard/page.tsx                  # Tổng quan quản lý / overview summary
-│       ├── floorplan/page.tsx                  # Không gian HMI Bản đồ nhiệt 2D (3,461 LOC)
-│       ├── alerts/page.tsx                     # Trung tâm xử lý cảnh báo toàn tòa nhà
-│       ├── rooms/[id]/page.tsx                 # Chi tiết 1 phòng + biểu đồ lịch sử
-│       ├── telemetry-explorer/page.tsx         # Tra cứu & xuất dữ liệu chuỗi thời gian
+│       ├── floorplan/page.tsx                  # Không gian HMI Bản đồ nhiệt 2D (3,349 LOC)
+│       ├── alerts/page.tsx                     # Trung tâm xử lý cảnh báo toàn tòa nhà + gợi ý 1 dòng
+│       ├── rooms/[id]/page.tsx                 # Chi tiết 1 phòng + biểu đồ lịch sử (gồm CO2)
+│       ├── telemetry-explorer/page.tsx         # Tra cứu & xuất CSV dữ liệu chuỗi thời gian (gồm CO2)
 │       ├── profile/page.tsx                    # Hồ sơ cá nhân & đổi mật khẩu
+│       ├── settings/page.tsx                   # Cài đặt âm thanh & ngôn ngữ song ngữ VN/EN
 │       └── admin/                              # Khu vực quản trị
 │           ├── rooms/page.tsx                  # Quản lý phòng & ngưỡng cảnh báo
 │           ├── rooms/[id]/polygon/page.tsx     # Biên tập đa giác CAD & vị trí node
-│           ├── devices/page.tsx                # Quản lý thiết bị IoT
-│           ├── devices/[id]/page.tsx           # Chi tiết trạm & cấp lại API Key
+│           ├── devices/page.tsx                # Quản lý thiết bị IoT (cột Wi-Fi RSSI & lọc sóng yếu < -75 dBm)
+│           ├── devices/[id]/page.tsx           # Chi tiết trạm, thẻ Wi-Fi RSSI & cấp lại API Key
 │           ├── devices/discovery/page.tsx      # Hàng đợi thiết bị mới phát hiện (Auto-Discovery)
 │           ├── users/page.tsx                  # Quản lý tài khoản & assignedZones
 │           └── roles/page.tsx                  # Ma trận vai trò & quyền RBAC
 ├── config/                                     # env.ts, thresholds.ts, floorplan-hmi.config.ts,
 │                                               # furniture-catalog.ts, tqb-floorplan-presets.ts (33 presets)
-├── features/                                   # alert, auth, devices, floorplan (9 UI components), iam, rooms, telemetry
+├── features/                                   # alerts (kèm actionHints.ts), auth, devices, floorplan, iam, rooms, telemetry
 └── lib/
     ├── floorplan/                              # 15 module thuần: coords, polygon, idw, weatherPalette,
     │                                           # clustering, labelLayout, reliability, furnitureGeometry,
@@ -38,7 +39,7 @@ frontend/src/
     ├── http/                                   # client.ts, refresh-queue.ts, error-mapper.ts
     ├── rbac/                                   # capabilities.ts, scope-parser.ts
     ├── realtime/                               # stomp-client.ts (Singleton), use-room-stream.ts
-    └── __tests__/                              # 23 suite kiểm thử Vitest (205 tests + axe-core)
+    └── __tests__/                              # 24 suite kiểm thử Vitest (209 tests + axe-core)
 ```
 
 ---
@@ -62,7 +63,7 @@ frontend/src/
 flowchart LR
     DATA["STOMP 500ms + TimeAnalysis + Furniture 1:100"] --> ANIM["1. Chuyển màu mượt 450ms\n(Giảm hiệu ứng khi Low-FPS / Reduced Motion)"]
     ANIM --> CLIP["2. Cắt khuôn đa giác phòng\n(ctx.save -> boundaryPolygon -> ctx.clip)"]
-    CLIP --> DIFF["3. Khuếch tán không gian 7 lớp\n(Adaptive Gaussian RBF + IDW bậc 2)"]
+    CLIP --> DIFF["3. Khuếch tán không gian 8 lớp\n(Adaptive Gaussian RBF + IDW bậc 2)"]
     DIFF --> OVER["4. Lớp phủ chẩn đoán\n(Data Reliability 4 trạng thái + Vòng xung Alert)"]
     OVER --> FURN["5. Lớp Nội thất tỉ lệ 1:100\n(Độ mờ chỉnh được, ẩn IOT_NODE ở Kiosk)"]
     FURN --> LOD["6. Nền CAD SVG + Thoát Zoom\n(Nhãn LOD 3 cấp + Cụm node + Popover)"]
@@ -76,11 +77,12 @@ flowchart LR
    - `Overview` (`scale < 1.25x`): hiện mã phòng và gom cụm node cảm biến khi khoảng cách `< 44px` (`FLOORPLAN_INTERACTION_CONFIG.clusterRadiusPx`).
    - `Intermediate` (`1.25x <= scale < 1.85x`): hiện pill trạng thái và chỉ số chính; tiếp tục gom cụm khi `scale < 1.55x` (`clusterMaxScale = 1.55`) và tách thành từng node đơn lẻ từ **`scale >= 1.55x`**.
    - `Detail` (`scale >= 1.85x`): bung nhãn chi tiết, hiện bàn đọc/nội thất đầy đủ mà không đè nhãn nhờ thuật toán né va chạm 8 hướng (`computeLabelPlacements`).
-5. **7 Lớp Dữ liệu, Bảng màu Mù màu & 4 Ký hiệu hình học ([`weatherPalette.ts`](../../frontend/src/lib/floorplan/weatherPalette.ts))**:
-   - 7 lớp: `comfortScore`, `noiseAvg`, `temperature`, `humidity`, `lux`, `pm2_5`, `wifiRssi`.
+5. **8 Lớp Dữ liệu, Bảng màu Mù màu & 4 Ký hiệu hình học ([`weatherPalette.ts`](../../frontend/src/lib/floorplan/weatherPalette.ts))**:
+   - 8 lớp: `comfortScore`, `noiseAvg`, `temperature`, `humidity`, `lux`, `pm2_5`, `co2`, `wifiRssi`.
    - Mọi trạng thái luôn kết hợp màu sắc với ký hiệu hình học (`●` Tốt / Bình thường, `▲` Lưu ý, `◆` Cảnh báo, `○` Không dữ liệu) kèm kiểm chứng tương phản WCAG (`getWcagContrastRatio`) và giả lập mù màu (`simulateColorVisionDeficiency`).
 6. **Lớp Độ tin cậy Dữ liệu 4 trạng thái ([`reliability.ts`](../../frontend/src/lib/floorplan/reliability.ts))**: Phân loại điểm lưới và phòng thành `MEASURED` (`fieldPresence >= 0.55`), `INTERPOLATED` (`0.25..0.55`), `BLINDSPOT` (`< 0.25` hoặc offline) và `STALE` (`> 5 phút` không có tin mới).
-7. **Alert Inspector Drawer & Chuyển cảnh báo ([`AlertInspectorDrawer.tsx`](../../frontend/src/features/floorplan/components/AlertInspectorDrawer.tsx), [`alertWorkflow.ts`](../../frontend/src/lib/floorplan/alertWorkflow.ts))**: Panel trượt cho phép xem tuổi sự cố, đề xuất SOP, gán người xử lý, nhập ghi chú và chuyển trạng thái `NEW → ACKNOWLEDGED → IN_PROGRESS → RESOLVED`.
+7. **Alert Inspector Drawer & Gợi ý Hành động 1 Dòng ([`AlertInspectorDrawer.tsx`](../../frontend/src/features/floorplan/components/AlertInspectorDrawer.tsx), [`actionHints.ts`](../../frontend/src/features/alerts/actionHints.ts), [`alertWorkflow.ts`](../../frontend/src/lib/floorplan/alertWorkflow.ts))**: Panel trượt cho phép xem tuổi sự cố, gợi ý hành động 1 dòng cho admin theo loại phòng/chỉ số (đồng bộ cùng `AlertBellPopover` và `/alerts`), gán người xử lý, nhập ghi chú và chuyển trạng thái `NEW → ACKNOWLEDGED → IN_PROGRESS → RESOLVED`.
 8. **Biên tập Nội thất Tỉ lệ 1:100 ([`FurnitureLayerEditor.tsx`](../../frontend/src/features/floorplan/components/FurnitureLayerEditor.tsx), [`furnitureGeometry.ts`](../../frontend/src/lib/floorplan/furnitureGeometry.ts))**: Thư viện mở rộng dạng dữ liệu tại [`furniture-catalog.ts`](../../frontend/src/config/furniture-catalog.ts) (`DESK`, `CHAIR`, `BOOKSHELF`, `COUNTER`, `PC_TERMINAL`, `IOT_NODE`, `DOOR`); hỗ trợ kéo thả, xoay, snap lưới `0.25m`, căn hàng, Undo/Redo, kiểm tra OBB va chạm & biên phòng trước khi `PUT /api/v1/rooms/{id}/furniture`.
 9. **Phân tích Thời gian, Deep Link & Xuất Báo cáo ([`TimeComparisonBar.tsx`](../../frontend/src/features/floorplan/components/TimeComparisonBar.tsx), [`timeAnalysis.ts`](../../frontend/src/lib/floorplan/timeAnalysis.ts), [`deepLink.ts`](../../frontend/src/lib/floorplan/deepLink.ts), [`exportReport.ts`](../../frontend/src/lib/floorplan/exportReport.ts))**: Chế độ `live`, `compare_1h`, `playback`, `typical_day`; đồng bộ tham số URL 2 chiều (`floor`, `roomId`, `deviceId`, `hardwareId`, `alertId`, `layer`, `scale`, `tx`, `ty`, `timeMode`, `hour`, `statusFilter`); xuất ảnh `PNG` và báo cáo `PDF` sẵn sàng trình bày.
-10. **Chế độ Kiosk (`FE-VIZ-09`)**: Trên `/kiosk`, gọi API `/api/v1/public/**`, ẩn toàn bộ `IOT_NODE` qua `filterVisibleFurnitureItems`, không tải `DeviceResponse` và tổng hợp `AnonymousMicroZone` cho sinh viên tìm bàn đọc.
+10. **Chế độ Kiosk (`FE-VIZ-09`)**: Trên `/kiosk`, gọi API `/api/v1/public/**`, ẩn toàn bộ `IOT_NODE` qua `filterVisibleFurnitureItems`, không tải `DeviceResponse` (`EMPTY_DEVICES`), ổn định callback (`handleSelectRoom`), tách riêng [`KioskClock`](../../frontend/src/app/kiosk/page.tsx) (1Hz) để không làm re-render canvas mỗi giây, và tổng hợp `AnonymousMicroZone` (kèm `co2`) cho sinh viên tìm bàn đọc.
+11. **Tối ưu Hiệu năng Render Canvas ([`weatherPalette.ts`](../../frontend/src/lib/floorplan/weatherPalette.ts), [`FloorplanCanvas.tsx`](../../frontend/src/features/floorplan/components/FloorplanCanvas.tsx))**: `HEATMAP_BITMAP_CACHE` (`MAX_HEATMAP_CACHE_ENTRIES = 192` + `EVICTED_CANVAS_POOL`) lưu sẵn offscreen canvas đã pre-bake blur để loại bỏ `putImageData` trong khi pan/zoom; `FloorplanCanvas` bọc `React.memo(FloorplanCanvasInner)` và gom cập nhật `hoverCursorPx` qua `requestAnimationFrame` (`>= 8px` delta & `needsCursorTooltip`).

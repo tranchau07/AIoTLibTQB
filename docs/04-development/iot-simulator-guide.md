@@ -6,9 +6,9 @@
 
 ## 1. Tổng Quan & Cấu Hình Phòng Mẫu / Overview & Sample Topology
 
-**[VI]** `tools/iot-simulator` mô phỏng luồng cảm biến độc lập tương thích 100% với **ESP32-S3 MQTT Contract**, đồng bộ tự động (idempotent) **`4` zones / `14` rooms / `23` thiết bị** chuẩn bản vẽ AutoCAD Thư viện Tạ Quang Bửu từ [`config/rooms.json`](../../tools/iot-simulator/config/rooms.json) lên Backend rồi phát tín hiệu vật lý theo chu kỳ ngày đêm 24h (nhiễu Gauss Box-Muller + đột biến giờ cao điểm).
+**[VI]** `tools/iot-simulator` mô phỏng luồng cảm biến độc lập tương thích 100% với **ESP32-S3 MQTT Contract**, đồng bộ tự động (idempotent) **`4` zones / `14` rooms / `23` thiết bị** chuẩn bản vẽ AutoCAD Thư viện Tạ Quang Bửu từ [`config/rooms.json`](../../tools/iot-simulator/config/rooms.json) lên Backend rồi phát tín hiệu vật lý theo chu kỳ ngày đêm 24h (nhiễu Gauss Box-Muller + đột biến giờ cao điểm, bao gồm chỉ số `co2` trong khoảng `380–1200 ppm` qua [`signalModel.js`](../../tools/iot-simulator/src/signalModel.js)), đồng thời đăng ký `devices/{hardwareId}/command` để nhận lệnh `SET_LED_STATE` (hỗ trợ cả khóa `command`, `action` và `cmd`).
 
-**[EN]** `tools/iot-simulator` simulates hardware telemetry compliant with the ESP32-S3 MQTT specification, idempotently provisioning **`4` zones / `14` rooms / `23` devices** from [`config/rooms.json`](../../tools/iot-simulator/config/rooms.json) and streaming diurnal + Box-Muller Gaussian sensor waveforms.
+**[EN]** `tools/iot-simulator` simulates hardware telemetry compliant with the ESP32-S3 MQTT specification, idempotently provisioning **`4` zones / `14` rooms / `23` devices** from [`config/rooms.json`](../../tools/iot-simulator/config/rooms.json) and streaming diurnal + Box-Muller Gaussian sensor waveforms (including simulated `co2` in `380–1200 ppm` via [`signalModel.js`](../../tools/iot-simulator/src/signalModel.js)), while subscribing to `devices/{hardwareId}/command` for `SET_LED_STATE` (accepting `command`, `action`, or `cmd`).
 
 ### Cài đặt & Biến Môi trường ([`.env.example`](../../tools/iot-simulator/.env.example))
 ```bash
@@ -25,7 +25,7 @@ cp .env.example .env
 | `MQTT_DEVICE_PASSWORD` | `***` | Mật khẩu dùng chung cho node thiết bị dev |
 | `MQTT_USERNAME`, `MQTT_PASSWORD` | `aiot_backend` / `***` | Tài khoản fallback khi tắt per-device auth |
 | `API_BASE_URL`, `ADMIN_USERNAME`, `ADMIN_PASSWORD` | `http://localhost:8080`, `admin`, `***` | Thông tin REST API cho bước `--provision` |
-| `SIM_INTERVAL_MS`, `SIM_SPEED`, `DEFAULT_SCENARIO` | `500`, `1`, `normal` *(Compose: `demo`)* | Chu kỳ phát (ms), hệ số tua nhanh & kịch bản mặc định (`docker-compose.yml` đặt `demo`). |
+| `SIM_INTERVAL_MS`, `SIM_SPEED`, `DEFAULT_SCENARIO` | `500` *(standalone CLI & `tools/iot-simulator/.env.example`)* / `2000` *(`.env.example` gốc & `docker-compose.yml`)* / `5000` *(`Dockerfile`)*, `1`, `normal` *(Compose: `demo`)* | Chu kỳ phát (ms), hệ số tua nhanh & kịch bản mặc định (`docker-compose.yml` đặt `demo`). |
 | `FORCE_REMOTE` | `false` *(Compose: `true`)* | Cho phép kết nối broker ngoài localhost (`docker-compose.yml` đặt `true` để gọi `mosquitto`). |
 
 ---
@@ -64,6 +64,6 @@ cp .env.example .env
 | `demo` | Kịch bản demo liên tục kèm giờ cao điểm ở Zone B & Sảnh | `node src/index.js --provision --scenario demo --speed 30` |
 
 ```bash
-# Chạy unit test nội bộ của simulator / Run simulator unit tests
+# Chạy 8 unit test nội bộ của simulator / Run 8 simulator unit tests
 cd tools/iot-simulator && npm test
 ```

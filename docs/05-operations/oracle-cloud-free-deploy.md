@@ -10,9 +10,9 @@ Internet (TCP 80/443, UDP 443)
         ├── /api/*, /ws-aiot*  ──> aiot_backend:8080  (không publish ra ngoài)
         └── /*                 ──> aiot_frontend:3000 (không publish ra ngoài)
 
-Nội bộ host (chỉ 127.0.0.1):
-  ├── aiot_mongodb:27017  (volume aiot_mongo_data)
-  └── aiot_mosquitto:1883 (chỉ mở ra ngoài khi dùng ESP32 thật, khuyến nghị TLS 8883)
+Nội bộ host / kiểm soát qua tường lửa OCI:
+  ├── aiot_mongodb:27017  (chỉ 127.0.0.1, volume aiot_mongo_data)
+  └── aiot_mosquitto:1883 (mặc định MQTT_BIND_HOST=0.0.0.0; giữ đóng :1883 trên OCI Security List hoặc đặt MQTT_BIND_HOST=127.0.0.1 trong .env nếu chỉ chạy nội bộ)
 ```
 
 ---
@@ -77,6 +77,7 @@ cd ~/aiotlibtqb
   - `simulator`: bật container giả lập cảm biến để có dữ liệu chạy thử (nhớ đảm bảo giao diện thể hiện rõ dữ liệu mô phỏng).
   - `none`: tắt simulator khi chỉ dùng cảm biến thật hoặc muốn tiết kiệm tài nguyên.
 - Script tự sinh ngẫu nhiên toàn bộ mật khẩu và `JWT_SECRET` (128 ký tự hex), lưu `.env` với quyền `600`.
+- `docker-compose.yml` mặc định `MQTT_BIND_HOST=0.0.0.0`, nên nếu không kết nối node ESP32 qua Internet công cộng, hãy giữ đóng cổng `1883` trong OCI Security List (Bước 2) và có thể thêm `MQTT_BIND_HOST=127.0.0.1` vào `.env`.
 - Xem mật khẩu tài khoản quản trị `admin` khởi tạo lần đầu:
   ```bash
   grep INITIAL_ADMIN_PASSWORD .env

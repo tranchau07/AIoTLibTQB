@@ -13,12 +13,12 @@
 | :--- | :--- | :---: | :--- | :--- |
 | **`mongodb`** (`aiot_mongodb`) | `mongo:8.0` | `1.50 CPU` / `1024M` | `aiot_mongo_data` (`/data/db`) | `mongosh db.adminCommand('ping')` (10s) |
 | **`mongo-express`** *(profile `dev/debug`)* | `mongo-express:1.0.2` | `0.50 CPU` / `256M` | — | HTTP `:8081` (15s) |
-| **`mosquitto`** (`aiot_mosquitto`) | `eclipse-mosquitto:2.0` | `0.50 CPU` / `256M` | `aiot_mosquitto_data`, `aiot_mosquitto_log`, bind `mosquitto.conf` & `acl.conf` | `mosquitto_sub $SYS/broker/version` (10s) |
+| **`mosquitto`** (`aiot_mosquitto`) | `eclipse-mosquitto:2.0` | `0.50 CPU` / `256M` | `aiot_mosquitto_data`, `aiot_mosquitto_log`, bind `mosquitto.conf` & `acl.conf` (`${MQTT_BIND_HOST:-0.0.0.0}:1883:1883`) | `mosquitto_sub $SYS/broker/version` (10s) |
 | **`backend`** (`aiot_backend`) | `eclipse-temurin:21-jre-alpine` | `1.50 CPU` / `1024M` | — | `wget http://localhost:8080/actuator/health` (10s) |
 | **`frontend`** (`aiot_frontend`) | `node:20-alpine` (Next standalone) | `1.00 CPU` / `512M` | — | `wget http://127.0.0.1:3000` (15s) |
 | **`simulator`** (`aiot_simulator`) | `node:20-alpine` | `0.50 CPU` / `256M` | — | Chờ `backend` & `mosquitto` healthy |
 
-> **Lưu ý Mosquitto Provisioning:** Khi khởi động, entrypoint trong [`docker-compose.yml`](../../docker-compose.yml) tạo lại `/mosquitto/data/password.txt` cho `aiot_backend`, `admin`, và vòng lặp `26` mã thiết bị mẫu dùng chung `MQTT_DEVICE_PASSWORD`. Khi gắn phần cứng thực địa mới ngoài danh sách này, cần chạy `mosquitto_passwd` bổ sung user `<hardwareId>` và reload Mosquitto (`kill -HUP`).
+> **Lưu ý Mosquitto Provisioning & Bind Port:** [`docker-compose.yml`](../../docker-compose.yml) mở cổng MQTT qua `"${MQTT_BIND_HOST:-0.0.0.0}:1883:1883"` để mạch ESP32 trong LAN kết nối trực tiếp; trên VPS công cộng chỉ chạy cục bộ, đặt `MQTT_BIND_HOST=127.0.0.1` trong `.env`. Khi khởi động, entrypoint trong [`docker-compose.yml`](../../docker-compose.yml) tạo lại `/mosquitto/data/password.txt` cho `aiot_backend`, `admin`, và vòng lặp `26` mã thiết bị mẫu dùng chung `MQTT_DEVICE_PASSWORD`. Khi gắn phần cứng thực địa mới ngoài danh sách này, cần chạy `mosquitto_passwd` bổ sung user `<hardwareId>` và reload Mosquitto (`kill -HUP`).
 
 ---
 

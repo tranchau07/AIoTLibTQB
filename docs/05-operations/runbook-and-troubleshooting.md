@@ -22,8 +22,8 @@ docker compose logs --tail=100 backend mosquitto
 
 ## 2. Quy Trình Xử Lý Chuẩn (SOP) Cho Cảnh Báo *(Chưa triển khai tự động trên backend `AlertSopCatalog` / `recommendedAction`)*
 
-**[VI]** `AlertSopCatalog` và trường `recommendedAction` tự động gắn vào mỗi cảnh báo **hiện chưa triển khai trong mã nguồn** *(bảng dưới đây là tài liệu vận hành tham khảo cho đội trực thư viện; email SMTP và popup cảnh báo hiện dùng thông điệp đo thực tế + ngưỡng)*.  
-**[EN]** Automated `AlertSopCatalog` injection into `Alert.recommendedAction` is **not yet implemented** in code; the table below serves as the operational handbook for library staff:
+**[VI]** `AlertSopCatalog` và trường `recommendedAction` tự động gắn vào mỗi cảnh báo **hiện chưa triển khai trên backend**; tuy nhiên Frontend đã hiển thị gợi ý hành động 1 dòng cho quản trị viên qua [`actionHints.ts`](../../frontend/src/features/alerts/actionHints.ts) trên chuông cảnh báo, drawer và trang `/alerts` *(bảng dưới đây là tài liệu vận hành tham khảo cho đội trực thư viện; email SMTP dùng thông điệp đo thực tế + ngưỡng)*.  
+**[EN]** Automated `AlertSopCatalog` injection into `Alert.recommendedAction` is **not yet implemented** in backend, while Frontend renders 1-line admin action hints via [`actionHints.ts`](../../frontend/src/features/alerts/actionHints.ts) across the alert bell, drawer, and `/alerts` page; the table below serves as the operational handbook for library staff:
 
 | `metricType` / `AlertType` | Phạm vi / Scope | Hướng dẫn xử lý tham khảo / Reference SOP Action |
 | :--- | :--- | :--- |
@@ -32,6 +32,7 @@ docker compose logs --tail=100 backend mosquitto
 | `NOISE_PEAK` | `STUDY_ROOM` / `BOOK_STORAGE` / `CIRCULATION_HALL` | Tuần tra nhắc nhở trật tự (phòng đọc); kiểm tra bốc xếp/kệ sắt (kho); điều tiết luồng quầy thủ tục (sảnh). |
 | `NOISE_AVG` | `STUDY_ROOM` / `BOOK_STORAGE` / `CIRCULATION_HALL` | Đề nghị bạn đọc chuyển phòng học nhóm Tầng 5 (phòng đọc); kiểm tra quạt cơ khí (kho); mở thêm quầy hỗ trợ (sảnh). |
 | `TEMPERATURE` | `BOOK_STORAGE` / `STUDY_ROOM` / `CIRCULATION_HALL` | Kiểm tra Precision AC (kho); hạ setpoint FCU/AHU `-1.5°C` & kéo rèm (phòng đọc); kiểm tra rèm chắn gió air curtain (sảnh). |
+| `CO2` | Mọi phòng / All rooms | Mở thông gió cấp khí tươi hoặc giảm mật độ ngồi để hạ nồng độ CO₂ (`actionHints.ts`; backend chưa kích hoạt cảnh báo ngưỡng tự động cho CO₂). |
 | `PM2_5` (`AIR_UNHEALTHY`) | Mọi phòng / All rooms | Tăng quạt cấp khí tươi lọc HEPA (AHU), hạn chế mở cửa sổ trực tiếp ra mặt đường Giải Phóng – Trần Đại Nghĩa. |
 | `DEVICE_OFFLINE` | Mọi thiết bị / All devices | Kiểm tra nguồn 5V DC của ESP32, cường độ sóng Wi-Fi RSSI và kết nối MQTT Broker. |
 | `SENSOR_MALFUNCTION` | Mọi thiết bị / All devices | Kiểm tra dây tín hiệu I2C/UART và hiệu chuẩn/thay thế module cảm biến gửi giá trị lỗi ngoài dải liên tục. |
@@ -62,5 +63,5 @@ docker compose logs --tail=100 backend mosquitto
 ## 4. Tổng Hợp Các Thông Tin Cần Bổ Sung Ngoài Mã Nguồn / Missing Organizational Knowledge
 
 - `[CẦN BỔ SUNG / TO BE ADDED: Quy trình phân công trực ca (On-call Roster), kênh liên hệ leo thang khẩn cấp ngoài phần mềm (Hotline Bảo vệ / Ban quản lý tòa nhà Tạ Quang Bửu).]`
-- `[CẦN BỔ SUNG / TO BE ADDED: Lịch bảo trì & hiệu chuẩn (Calibration SOP) định kỳ cho các module phần cứng SPS30, SHT31, INMP441, BH1750 ngoài thực địa.]`
+- `[CẦN BỔ SUNG / TO BE ADDED: Lịch bảo trì & hiệu chuẩn (Calibration SOP) định kỳ cho các module phần cứng SPS30, SHT31, SCD40 (CO₂), INMP441, BH1750 ngoài thực địa.]`
 - `[CẦN BỔ SUNG / TO BE ADDED: Quy trình kiểm tra & thay mới nguồn pin/adapter và cập nhật firmware OTA (khi kênh devices/{id}/command được kích hoạt ở pha sau).]`

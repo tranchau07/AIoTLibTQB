@@ -30,6 +30,7 @@
 | `JWT_ISSUER` | `AIoTLibTQB.com` | Claim `iss` trong JWT. | [`application.yaml`](../../src/main/resources/application.yaml) |
 | `INITIAL_ADMIN_PASSWORD` | Bắt buộc ở `prod`; non-prod sinh ngẫu nhiên nếu trống | Mật khẩu tài khoản `admin` khởi tạo lần đầu. | [`ApplicationInitConfig`](../../src/main/java/com/example/AIoTLibTQB/configuration/ApplicationInitConfig.java) |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | Danh sách Origin phân cách dấu phẩy cho CORS & STOMP. | [`SecurityConfig`](../../src/main/java/com/example/AIoTLibTQB/configuration/SecurityConfig.java), [`WebSocketConfig`](../../src/main/java/com/example/AIoTLibTQB/configuration/WebSocketConfig.java) |
+| `MQTT_BIND_HOST` | `0.0.0.0` | Địa chỉ bind cổng `:1883` của Mosquitto trên host (`.env.example` & `docker-compose.yml`; đặt `127.0.0.1` nếu chỉ cho kết nối cục bộ). | [`docker-compose.yml`](../../docker-compose.yml) |
 | `MQTT_BROKER_URL`, `MQTT_CLIENT_ID`, `MQTT_USERNAME`, `MQTT_PASSWORD` | `tcp://localhost:1883`, `aiot_backend_consumer`, `aiot_backend` | Kết nối Mosquitto Broker. | [`MqttProperties`](../../src/main/java/com/example/AIoTLibTQB/configuration/MqttProperties.java) |
 | `MQTT_TELEMETRY_TOPIC`, `MQTT_STATUS_TOPIC` | `devices/+/telemetry`, `devices/+/status` | Wildcard MQTT topic đăng ký. | [`application.yaml`](../../src/main/resources/application.yaml) |
 | `ALERT_EMAIL_ENABLED` | `false` | Bật/tắt gửi Email SMTP cho `CRITICAL` & leo thang `HIGH` *(chưa có trong `.env.example`)*. | [`AlertEmailNotificationService`](../../src/main/java/com/example/AIoTLibTQB/service/AlertEmailNotificationService.java) |
@@ -38,7 +39,7 @@
 | `security.rate-limit.trusted-proxies` | *(empty — chỉ tin loopback mặc định)* | Danh sách IP Reverse Proxy được tin cậy đọc header `X-Forwarded-For`. | [`RateLimitFilter`](../../src/main/java/com/example/AIoTLibTQB/configuration/RateLimitFilter.java) |
 | `NEXT_PUBLIC_API_BASE_URL` | `http://localhost:8080/api/v1` | Endpoint REST cho Frontend; nếu để trống, trình duyệt tự nối `${window.location.origin}/api/v1`, còn SSR fallback về `http://localhost:8080/api/v1`. | [`frontend/src/config/env.ts`](../../frontend/src/config/env.ts) |
 | `NEXT_PUBLIC_WS_URL` | `ws://localhost:8080/ws-aiot` | Endpoint STOMP; nếu để trống, trình duyệt tự nối `${ws\|wss}://${window.location.host}/ws-aiot`, còn SSR fallback về `ws://localhost:8080/ws-aiot`. | [`frontend/src/config/env.ts`](../../frontend/src/config/env.ts) |
-| `SIM_INTERVAL_MS` | `500` (`docker-compose`) / `5000` (`.env.example`) | Chu kỳ phát Simulator *(lưu ý đồng bộ biến này về `500` khi chạy Docker).* | [`docker-compose.yml`](../../docker-compose.yml) |
+| `SIM_INTERVAL_MS` | `2000` (`docker-compose.yml` & `.env.example`) / `500` (`tools/iot-simulator/.env.example`) / `5000` (`Dockerfile` & `.env.production.example`) | Chu kỳ phát Simulator (ms). | [`docker-compose.yml`](../../docker-compose.yml) |
 
 ---
 

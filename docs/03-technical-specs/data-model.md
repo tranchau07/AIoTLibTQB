@@ -1,6 +1,6 @@
 # Mô Hình Dữ Liệu & Kiến Trúc MongoDB 8.0 / Data Model & MongoDB Schema
 
-> **Cơ sở kiểm chứng / Verified From:** `18` lớp trong [`document/`](../../src/main/java/com/example/AIoTLibTQB/document) và `8` enums trong [`enums/`](../../src/main/java/com/example/AIoTLibTQB/enums) (`9` collections thực tế trên MongoDB `8.0`).
+> **Cơ sở kiểm chứng / Verified From:** `19` lớp trong [`document/`](../../src/main/java/com/example/AIoTLibTQB/document) và `8` enums trong [`enums/`](../../src/main/java/com/example/AIoTLibTQB/enums) (`9` collections thực tế trên MongoDB `8.0`).
 
 ---
 
@@ -63,6 +63,7 @@ erDiagram
         string roomId
         double posX
         double posY
+        int lastWifiRssi
         string connectionState
         instant lastSeenAt
     }
@@ -102,7 +103,7 @@ erDiagram
   - `metadata` (`TelemetryMetadata`): `deviceId`, `hardwareId`, `roomId`
   - `acoustics` (`AcousticMetrics`): `noiseAvg` (`dBA`), `noisePeak` (`dBA`)
   - `airQuality` (`AirQualityMetrics`): `pm1_0`, `pm2_5`, `pm4_0`, `pm10` (`µg/m³`)
-  - `environment` (`EnvironmentMetrics`): `temperature` (`°C`), `humidity` (`%RH`), `lux` (`Lux`)
+  - `environment` (`EnvironmentMetrics`): `temperature` (`°C`), `humidity` (`%RH`), `lux` (`Lux`), `co2` (`ppm`)
   - `comfortScore` (`ComfortScoreRecord`): `overall`, `grade`, `acousticScore`, `airScore`, `thermalScore`, `lightScore`
   - `wifiRssi` (`Integer`, `dBm`)
 
@@ -116,8 +117,8 @@ erDiagram
 | **`invalidated_tokens`** | [`InvalidatedToken`](../../src/main/java/com/example/AIoTLibTQB/document/InvalidatedToken.java) | `expiryTime` (`expireAfter="0s"`) | `id` = JWT ID (`jti`); tự xóa tại thời điểm token hết hạn kết hợp job `02:00` hàng ngày. |
 | **`rooms`** | [`Room`](../../src/main/java/com/example/AIoTLibTQB/document/Room.java) | `code` (unique) | `floor`, `capacity`, `targetComfortScore`, `boundaryPolygon` (`List<Point2D>`), `type` (`RoomType`), `thresholds` (`RoomThresholdConfig`), `createdAt`, `updatedAt`. |
 | **`room_furniture_layouts`** | [`RoomFurnitureLayout`](../../src/main/java/com/example/AIoTLibTQB/document/RoomFurnitureLayout.java) | `roomId` (unique) | **`@Version Long version`** (Optimistic Locking), `items` (`List<FurnitureItemDoc>`), `updatedBy`, `updatedAt`, `auditHistory` (`List<FurnitureAuditEntry>`). |
-| **`devices`** | [`Device`](../../src/main/java/com/example/AIoTLibTQB/document/Device.java) | `hardwareId` (unique), `idx_active_lastseen`, indexed `zoneId`, `roomId` | `apiKeyHash` (BCrypt 10), `posX`/`posY` `[0.0, 1.0]`, `deviceType`, `location`, `firmwareVersion`, `isActive`, `connectionState` (`ONLINE`/`OFFLINE`), `lastSeenAt`, `lastOfflineAt`. |
-| **`alerts`** | [`Alert`](../../src/main/java/com/example/AIoTLibTQB/document/Alert.java) | `idx_alert_device_type_status`, `idx_alert_hardware_type_status`, `idx_alert_status_started`, `idx_alert_zone_status_started` | **`@Version Long version`**, `metricType`, `severity` (`LOW..CRITICAL`), `severityRank` (`1..4`), `status` (`AlertStatus`), `workflowStatus` (`AlertWorkflowStatus`), `assignedTo`, `handlingNote`, `inProgressAt`, `currentValue`, `threshold` *(trường `recommendedAction` SOP chưa triển khai)*. |
+| **`devices`** | [`Device`](../../src/main/java/com/example/AIoTLibTQB/document/Device.java) | `hardwareId` (unique), `idx_active_lastseen`, indexed `zoneId`, `roomId` | `apiKeyHash` (BCrypt 10), `posX`/`posY` `[0.0, 1.0]`, `deviceType`, `location`, `firmwareVersion`, `lastWifiRssi` (`Integer`, dBm, cập nhật tiết chế `30s` trên gói tươi), `isActive`, `connectionState` (`ONLINE`/`OFFLINE`), `lastSeenAt`, `lastOfflineAt`. |
+| **`alerts`** | [`Alert`](../../src/main/java/com/example/AIoTLibTQB/document/Alert.java) | `idx_alert_device_type_status`, `idx_alert_hardware_type_status`, `idx_alert_status_started`, `idx_alert_zone_status_started` | **`@Version Long version`**, `metricType`, `severity` (`LOW..CRITICAL`), `severityRank` (`1..4`), `status` (`AlertStatus`), `workflowStatus` (`AlertWorkflowStatus`), `assignedTo`, `handlingNote`, `inProgressAt`, `currentValue`, `threshold` *(trường `recommendedAction` SOP chưa triển khai backend; Frontend hiển thị gợi ý hành động 1 dòng qua [`actionHints.ts`](../../frontend/src/features/alerts/actionHints.ts))*. |
 
 ### 2.3. Ràng Buộc Nội Thất 1:100 (`FurnitureItemDoc` & `FurnitureAuditEntry`)
 

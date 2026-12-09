@@ -43,10 +43,10 @@ sequenceDiagram
 
     Note over API,Mail: Cảnh báo CRITICAL mở hoặc HIGH > 10 phút chưa ACK
     API->>Mail: Trigger email mở sự cố (cooldown phòng 30p)
-    Mail-->>M: Gửi Email [KHẨN CẤP / LEO THANG] kèm hướng dẫn SOP
+    Mail-->>M: Gửi Email [KHẨN CẤP / LEO THANG] kèm giá trị đo & ngưỡng
 
     M->>UI: Mở phòng cảnh báo trên Bản đồ / Cây Tầng->Phòng
-    UI-->>M: Hiển thị mức độ, giá trị đo, ngưỡng & SOP đề xuất
+    UI-->>M: Hiển thị mức độ, giá trị đo, ngưỡng & gợi ý hành động 1 dòng (actionHints)
     M->>UI: Chọn "Tiếp nhận" (ACKNOWLEDGED) + giao kỹ thuật viên + ghi chú
     UI->>API: PATCH /api/v1/alerts/{id}/workflow
     API->>DB: Kiểm tra quyền Zone + lưu trạng thái (retry optimistic lock)

@@ -1,10 +1,11 @@
 # Hướng Dẫn Kiểm Thử & Nghiệm Thu / Testing & Verification Guide
 
 > **Tình trạng kiểm chứng / Verified Test Totals:**
-> - **Backend Maven Tests:** `35` lớp kiểm thử / `307` test cases — **PASSED** (`./mvnw test`)
+> - **Backend Maven Tests:** `35` lớp kiểm thử / `312` test cases — **PASSED** (`./mvnw test`)
 > - **Frontend Typecheck:** `npx tsc --noEmit` — **PASSED (0 errors)**
-> - **Frontend Vitest + A11y (`axe-core`):** `23` test files / `205` test cases — **PASSED** (`npm test`)
+> - **Frontend Vitest + A11y (`axe-core`):** `24` test files / `209` test cases — **PASSED** (`npm test`)
 > - **Frontend Production Build:** `next build` (`output: 'standalone'`) — **PASSED**
+> - **IoT Simulator Tests:** `8` unit tests — **PASSED** (`cd tools/iot-simulator && npm test`)
 > - **CI/CD Status:** Đã thiết lập pipeline GitHub Actions tại [`.github/workflows/ci-cd.yml`](../../.github/workflows/ci-cd.yml) — tự động chạy kiểm thử Backend (`./mvnw test`), Frontend (`typecheck`, `vitest`, `next build`) và Simulator (`npm test`) trên mọi Pull Request & push `main`.
 
 ---
@@ -13,7 +14,7 @@
 
 ### Lệnh chạy / Commands
 ```bash
-# Chạy toàn bộ 35 test classes (307 tests)
+# Chạy toàn bộ 35 test classes (312 tests)
 ./mvnw test
 
 # Chạy một class cụ thể (ví dụ kiểm tra Alert hoặc Telemetry)
@@ -34,29 +35,30 @@
 ```bash
 cd frontend
 npm run typecheck    # Kiểm tra kiểu TypeScript nghiêm ngặt (tsc --noEmit)
-npm test             # Chạy 23 Vitest files / 205 tests
+npm test             # Chạy 24 Vitest files / 209 tests
 npm run build        # Kiểm tra đóng gói Next.js standalone cho Docker
 ```
 
-### Danh mục 23 Test Files trong [`frontend/src/`](../../frontend/src)
+### Danh mục 24 Test Files trong [`frontend/src/`](../../frontend/src)
 0. `lib/rbac/__tests__/capabilities.test.ts` & `features/zones/__tests__/default-zone.test.ts` — Phân quyền thuần permission (`VIEW_ALL_ZONES`, `EDIT_FURNITURE`) & suy dẫn phân khu chuẩn (`defaultZoneForRoom`).
-1. `core-standard.test.ts` — Core HTTP envelope, RBAC `CapabilityMatrix`, error mapping, formatters.
+1. `core-standard.test.ts` — Core HTTP envelope, RBAC `CapabilityMatrix`, error mapping, formatters, `8` lớp dữ liệu heatmap.
 2. `floorplan-manager-layout.test.tsx` — Bố cục max-space cho Quản lý, Dải tóm tắt lọc bản đồ, đồng bộ responsive.
 3. `floor-room-tree.test.tsx` — Cây điều hướng WAI-ARIA Tree View (`↑↓←→`, `Home`/`End`, tìm kiếm, đồng bộ 2 chiều).
 4. `furniture-editor.test.tsx` — Kéo thả/xoay/snap `0.25m`, SAT OBB va chạm, ranh giới phòng, Undo/Redo, Kiosk ẩn `IOT_NODE`.
 5. `semantic-zoom-declutter.test.tsx` — 3 cấp Semantic Zoom, gom cụm node `< 44px`, chống đè nhãn.
-6. `heatmap-color-transition.test.tsx` — Chuyển màu 450ms, Reduced Motion, Low-FPS fallback, bảng màu mù màu & WCAG contrast.
+6. `heatmap-color-transition.test.tsx` — Chuyển màu 450ms (`8` lớp heatmap gồm `co2`), Reduced Motion, Low-FPS fallback, bảng màu mù màu & WCAG contrast.
 7. `data-reliability.test.tsx` — 4 trạng thái `MEASURED / INTERPOLATED / BLINDSPOT / STALE`.
 8. `alert-display-unit.test.tsx`, `alert-map-workflow.test.tsx`, `alert-ux-polish.test.tsx`, `alert-zone-isolation.test.tsx` — Inspector Drawer, workflow 4 bước, phân quyền zone, `axe-core` A11y scan.
 9. `time-deeplink-export.test.tsx` — So sánh `-1h`, Playback, Typical Day, Deep Link 2 chiều, Export PNG/PDF.
 10. `step4-acceptance.test.tsx` — Bộ test nghiệm thu đầu-cuối (kết hợp kiểm toán `axe-core` A11y cho màn hình `/floorplan`).
+11. `i18n.test.ts`, `layout-streamline.test.tsx`, `phase5-pages.test.tsx`, `phase6-floorplan-kiosk.test.tsx`, `phase6-fixes-and-perf.test.tsx` *(gợi ý hành động 1 dòng, heatmap bitmap cache, bộ lọc `weak-wifi` RSSI, cách ly render `KioskClock`)*, `phase7-auxiliary-pages.test.tsx`, `room-creation.test.tsx`, `sensor-meter-coords.test.tsx`, `streamlined-alert-workflow.test.tsx`.
 
 ---
 
 ## 3. Kiểm Thử Simulator & Nghiệm Thu Thực Địa / Simulator Tests & E2E Acceptance Criteria
 
 ```bash
-# Chạy unit test của IoT Simulator
+# Chạy 8 unit test của IoT Simulator
 cd tools/iot-simulator && npm test
 ```
 

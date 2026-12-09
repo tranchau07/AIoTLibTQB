@@ -71,7 +71,7 @@ Tài liệu này là **storyboard chi tiết từng bước** dùng cho buổi q
 | STT | Thao tác thực hiện | Kết quả mong đợi hiển thị | Lời thoại gợi ý |
 | :---: | :--- | :--- | :--- |
 | 1 | Mở `/floorplan?floor=3` | Bản đồ kiến trúc nền trắng hiển thị rõ đa giác phòng, trạm cảm biến và lớp nhiệt `Tiện nghi` | "Bản đồ tầng 2D kết hợp bản vẽ kiến trúc CAD và lớp nội suy nhiệt theo thời gian thực." |
-| 2 | Chuyển lần lượt qua `Nhiệt độ`, `Độ ồn`, `PM2,5`, rồi về `Điểm tiện nghi` | Màu heatmap, đơn vị trên chú giải và giá trị tại từng phòng cập nhật tương ứng | "Người vận hành theo dõi độc lập từng thông số âm học, nhiệt ẩm và bụi mịn." |
+| 2 | Chuyển lần lượt qua `Nhiệt độ`, `Độ ồn`, `PM2,5`, `CO₂`, rồi về `Điểm tiện nghi` | Màu heatmap, đơn vị trên chú giải và giá trị tại từng phòng cập nhật tương ứng | "Người vận hành theo dõi độc lập từng thông số âm học, nhiệt ẩm, bụi mịn và CO₂." |
 | 3 | Bật/tắt nút `Chỉ vùng vượt ngưỡng`, `Độ tin cậy dữ liệu`, `Nền CAD` | Bản đồ tô nổi vùng vượt ngưỡng hoặc hiển thị nhãn độ tin cậy đo/nội suy/mù cảm biến | "Chế độ Độ tin cậy giúp nhận biết vùng đo trực tiếp và điểm mù thiếu cảm biến." |
 | 4 | Chọn phòng `TQB_301` → mở bảng chi tiết bên phải → bấm nút `Nội thất` | Mở trình `FurnitureLayerEditor` và phóng to vào phòng P.301 | "Hệ thống cho phép bố trí nội thất 1:100 theo đúng kích thước thực mét." |
 | 5 | Thêm `Ghế đơn` từ danh mục → bấm `Lưu bố cục` → bấm `Xong nội thất` → nhấn `Esc` | Gửi `PUT /rooms/{id}/furniture`, tăng phiên bản lưu và nhấn `Esc` đưa zoom về `1.00x` | "Mỗi thay đổi bố cục đều kiểm tra va chạm và lưu lịch sử phiên bản chống ghi đè." |
@@ -85,9 +85,9 @@ Tài liệu này là **storyboard chi tiết từng bước** dùng cho buổi q
 
 | STT | Thao tác thực hiện | Kết quả mong đợi hiển thị | Lời thoại gợi ý |
 | :---: | :--- | :--- | :--- |
-| 1 | Quan sát bảng cảnh báo trên `/alerts` | Hiển thị đúng đơn vị (`dBA`, `°C`, `%RH`, `µg/m³`) và `Mất kết nối` cho node offline | "Mọi cảnh báo đều chuẩn hóa đơn vị đo lường và phân biệt rõ sự cố mất kết nối thiết bị." |
+| 1 | Quan sát bảng cảnh báo trên `/alerts` | Hiển thị đúng đơn vị (`dBA`, `°C`, `%RH`, `µg/m³`), gợi ý hành động 1 dòng cho cảnh báo đang mở và `Mất kết nối` cho node offline | "Mọi cảnh báo đều chuẩn hóa đơn vị đo lường, gợi ý hành động nhanh cho quản trị viên và phân biệt rõ sự cố mất kết nối thiết bị." |
 | 2 | Lọc theo `Loại sự cố = Vượt ngưỡng ồn` và `Trạng thái = Đang phát`, sau đó đặt lại | Danh sách lọc chính xác theo tiêu chí | "Bộ lọc đơn hàng giúp khoanh vùng nhanh sự cố đang phát sinh." |
-| 3 | Bấm `Tiếp nhận` trên cảnh báo P.301 → bấm `Xử lý` để mở Drawer chi tiết | Trạng thái chuyển sang đã tiếp nhận (`ACKNOWLEDGED`); Drawer hiển thị đầy đủ chỉ số, cảm biến | "Quy trình khép kín gồm Tiếp nhận, ghi chú hướng xử lý và đóng sự cố." |
+| 3 | Bấm `Tiếp nhận` trên cảnh báo P.301 → bấm `Xử lý` để mở Drawer chi tiết | Trạng thái chuyển sang đã tiếp nhận (`ACKNOWLEDGED`); Drawer hiển thị đầy đủ chỉ số, cảm biến và gợi ý hành động xử lý | "Quy trình khép kín gồm Tiếp nhận, gợi ý hành động nhanh, ghi chú hướng xử lý và đóng sự cố." |
 | 4 | Nhập ghi chú xử lý → bấm `Lưu ghi chú` → chọn nhãn kết luận nhanh | Đóng sự cố (`RESOLVED`), hiển thị toast thành công và cập nhật số lượng chưa xử lý | "Các nhãn kết luận nhanh giúp thống kê nguyên nhân sự cố chuẩn xác." |
 | 5 | Mở chi tiết cảnh báo khác và bấm `Xem trên bản đồ` | Chuyển đúng sang `/floorplan` đúng tầng, phòng và lớp chỉ số tương ứng | "Liên kết sâu cho phép nhảy thẳng từ sự cố tới đúng vị trí cảm biến trên bản đồ." |
 
@@ -100,9 +100,9 @@ Tài liệu này là **storyboard chi tiết từng bước** dùng cho buổi q
 
 | STT | Thao tác thực hiện | Kết quả mong đợi hiển thị | Lời thoại gợi ý |
 | :---: | :--- | :--- | :--- |
-| 1 | Truy cập `/rooms/room-301` | Hiển thị đồng hồ điểm tiện nghi, 4 điểm thành phần (Nhiệt ẩm, Âm học, Không khí, Ánh sáng) và thông số chi tiết | "Trang chi tiết phòng tổng hợp toàn diện 4 nhóm tiêu chí đánh giá môi trường đọc." |
-| 2 | Cuộn xuống xem biểu đồ xu hướng 24 giờ & danh sách cảnh báo tại phòng | Biểu đồ Min–Max–Avg hiển thị rõ ràng, không đè chữ | "Biểu đồ theo bucket giúp đánh giá biến động theo từng khung giờ trong ngày." |
-| 3 | Chuyển sang `/telemetry-explorer`, chọn `Phòng đọc = TQB_301`, mốc nhanh `24 giờ` → bấm `Tra cứu` | Bảng dữ liệu thô (`raw`) hiển thị thời gian, thiết bị, nhiệt độ, độ ẩm, độ ồn, PM2.5, RSSI | "Cán bộ kỹ thuật có thể tra cứu từng gói tin thô phục vụ đối chiếu và kiểm định." |
+| 1 | Truy cập `/rooms/room-301` | Hiển thị đồng hồ điểm tiện nghi, 4 điểm thành phần (Nhiệt ẩm, Âm học, Không khí, Ánh sáng) và thông số chi tiết gồm `CO₂ (ppm)` | "Trang chi tiết phòng tổng hợp toàn diện 4 nhóm tiêu chí đánh giá môi trường đọc và nồng độ CO₂." |
+| 2 | Cuộn xuống xem biểu đồ xu hướng 24 giờ & danh sách cảnh báo tại phòng | Biểu đồ Min–Max–Avg hiển thị rõ ràng (bao gồm chuỗi `CO₂`), không đè chữ | "Biểu đồ theo bucket giúp đánh giá biến động theo từng khung giờ trong ngày." |
+| 3 | Chuyển sang `/telemetry-explorer`, chọn `Phòng đọc = TQB_301`, mốc nhanh `24 giờ` → bấm `Tra cứu` | Bảng dữ liệu thô (`raw`) hiển thị thời gian, thiết bị, nhiệt độ, độ ẩm, độ ồn, PM2.5, CO₂ (ppm), RSSI | "Cán bộ kỹ thuật có thể tra cứu từng gói tin thô phục vụ đối chiếu và kiểm định." |
 | 4 | Bấm nút `Xuất CSV` | Tải xuống file `.csv` UTF-8 và hiển thị toast xác nhận số bản ghi đã xuất | "Dữ liệu tra cứu được xuất nhanh ra CSV phục vụ lập báo cáo." |
 
 **Tiêu chí Đạt**: Biểu đồ render rõ; tra cứu dữ liệu trả về bảng đầy đủ cột; nút `Xuất CSV` tải file sạch có BOM UTF-8.
@@ -132,8 +132,8 @@ Tài liệu này là **storyboard chi tiết từng bước** dùng cho buổi q
 | :---: | :--- | :--- | :--- |
 | 1 | Vào `/admin/devices/discovery` | Thấy thiết bị mới `ESP32-NEW-T4-09` vừa kết nối kèm RSSI & số gói tin | "Các trạm ESP32 mới kết nối MQTT được tự động đưa vào hàng chờ cấp phát." |
 | 2 | Bấm `Cấp phát` → chọn phòng `TQB_402`, đặt tên thiết bị → bấm `Xác nhận cấp phát` | Mở modal `OneTimeKeyDialog` hiển thị API Key 1 lần; chỉ cho đóng sau khi tick `Tôi đã lưu khóa` | "API Key chỉ hiển thị đúng một lần nhằm bảo mật chứng thực phần cứng." |
-| 3 | Vào `/admin/devices`, thử gõ tìm kiếm `T3-01` rồi bấm `Đặt lại` | Lọc tức thì theo tên/mã phần cứng | "Người quản trị dễ dàng tra cứu hàng loạt trạm cảm biến theo phòng hoặc trạng thái." |
-| 4 | Vào chi tiết `/admin/devices/dev-301`, sửa tên thiết bị & bấm `Lưu thay đổi` | Toast xác nhận lưu thành công; sơ đồ `RoomSensorPositionPicker` hiển thị tọa độ đặt cảm biến | "Có thể chỉnh sửa thông tin trạm và trực quan hóa vị trí lắp đặt theo mét thực tế." |
+| 3 | Vào `/admin/devices`, thử lọc `Sóng Wi-Fi yếu (< -75 dBm)`, gõ tìm kiếm `T3-01` rồi bấm `Đặt lại` | Hiển thị cột `Wi-Fi (dBm)` và lọc tức thì theo cường độ sóng hoặc tên/mã phần cứng | "Người quản trị dễ dàng tra cứu hàng loạt trạm cảm biến theo phòng, trạng thái hoặc chất lượng sóng Wi-Fi." |
+| 4 | Vào chi tiết `/admin/devices/dev-301`, kiểm tra thẻ `Wi-Fi RSSI`, sửa tên thiết bị & bấm `Lưu thay đổi` | Toast xác nhận lưu thành công; thẻ tóm tắt hiển thị `Wi-Fi RSSI` và sơ đồ `RoomSensorPositionPicker` hiển thị tọa độ đặt cảm biến | "Có thể theo dõi cường độ sóng Wi-Fi, chỉnh sửa thông tin trạm và trực quan hóa vị trí lắp đặt theo mét thực tế." |
 | 5 | Bấm `Cấp lại API Key` → xác nhận `Cấp khóa mới` → tick xác nhận lưu; thử bấm `Tạm ngưng` / `Kích hoạt` | Khóa cũ bị vô hiệu hóa, khóa mới sinh 1 lần; trạng thái hoạt động chuyển đổi tương ứng | "Hỗ trợ xoay vòng khóa API an toàn và tạm ngưng thiết bị khi bảo trì." |
 
 **Tiêu chí Đạt**: Modal API Key khóa nút `Đóng` tới khi người dùng tick xác nhận; thiết bị đã cấp phát biến mất khỏi danh sách chờ và xuất hiện ở `/admin/devices`.

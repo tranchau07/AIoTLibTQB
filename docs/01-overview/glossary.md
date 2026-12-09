@@ -9,12 +9,12 @@
 
 | Thuật ngữ / Term | Giải thích Tiếng Việt | English Definition |
 | :--- | :--- | :--- |
-| **Vi khí hậu (Microclimate)** | Tập hợp các thông số vật lý môi trường trong nhà ảnh hưởng trực tiếp tới sức khỏe con người và tuổi thọ sách: nhiệt độ (`°C`), độ ẩm (`%RH`), ánh sáng (`Lux`) và bụi mịn (`PM`). | Indoor environmental conditions affecting occupant comfort and collection preservation: temperature (`°C`), humidity (`%RH`), illuminance (`Lux`), and particulate matter (`PM`). |
+| **Vi khí hậu (Microclimate)** | Tập hợp các thông số vật lý môi trường trong nhà ảnh hưởng trực tiếp tới sức khỏe con người và tuổi thọ sách: nhiệt độ (`°C`), độ ẩm (`%RH`), nồng độ `CO₂` (`ppm`), ánh sáng (`Lux`) và bụi mịn (`PM`). | Indoor environmental conditions affecting occupant comfort and collection preservation: temperature (`°C`), humidity (`%RH`), `CO₂` (`ppm`), illuminance (`Lux`), and particulate matter (`PM`). |
 | **LCS (Library Comfort Score)** | Chỉ số tiện nghi tổng hợp thang `0–100` (5 hạng: `Platinum`, `Gold`, `Silver`, `Bronze`, `Poor`), tính theo **Nguyên lý Thùng gỗ Liebig** để yếu tố tệ nhất kéo điểm chung xuống thay vì bù trừ tuyến tính. | Composite comfort index (`0–100`, graded `Platinum..Poor`) calculated via a non-linear **Liebig bottleneck formula** so one severe flaw cannot be masked by averages. |
 | **Vùng mù cảm biến (Blindspot)** | Khu vực trên mặt bằng phòng có mật độ phủ cảm biến dưới ngưỡng (`fieldPresence < 0.25`) hoặc trạm phụ trách bị `OFFLINE`, khiến số liệu hiển thị không còn đo trực tiếp. | Spatial sub-area in a room where sensor coverage falls below threshold (`fieldPresence < 0.25`) or stations go `OFFLINE`, marked in diagnostic overlays. |
 | **Chống rung cảnh báo (Anti-Flapping / Hysteresis)** | Cơ chế yêu cầu chỉ số phải vượt ngưỡng liên tục trong `30s` (`PENDING → FIRING`) và hạ dưới ngưỡng an toàn trừ dải deadband liên tục `60s` (`RESOLVED`) để tránh bật/tắt cảnh báo liên tục. | State-machine debouncing requiring `30s` sustained breach (`PENDING → FIRING`) and `60s` recovery within a deadband before auto-resolving alerts. |
 | **Snooze cảnh báo (Tạm hoãn sau đóng)** | Khi người dùng đóng cảnh báo thủ công, hệ thống tạm chặn không mở lại cùng cảnh báo đó trong thời gian chọn (`0–240` phút, mặc định `15` phút). | Temporary suppression window (`0–240` minutes, default `15m`) applied after manual alert resolution to prevent immediate re-triggering. |
-| **SOP (Standard Operating Procedure)** | Hướng dẫn thao tác chuẩn theo loại phòng và chỉ số *(tài liệu vận hành; tự động gắn `AlertSopCatalog` / `recommendedAction` ở backend hiện chưa triển khai)*. | Standardized remediation instructions by metric and room profile (operational handbook; automatic `AlertSopCatalog` / `recommendedAction` backend attachment not yet implemented). |
+| **SOP (Standard Operating Procedure)** | Hướng dẫn thao tác chuẩn theo loại phòng và chỉ số *(tự động gắn `AlertSopCatalog` / `recommendedAction` ở backend hiện chưa triển khai; Frontend hiển thị gợi ý hành động 1 dòng qua `actionHints.ts`)*. | Standardized remediation instructions by metric and room profile (automatic backend `AlertSopCatalog` / `recommendedAction` not yet implemented; Frontend displays 1-line action hints via `actionHints.ts`). |
 | **Ẩn danh Bàn đọc (`FE-VIZ-09`)** | Quy tắc bảo mật trên trang `/kiosk` và tài khoản `USER/VIEWER`: ẩn mã trạm phần cứng (`hardwareId`, trạng thái online/offline, nút cảm biến) và chỉ hiển thị phân khu bàn đọc ẩn danh. | Privacy/security rule on `/kiosk` and `USER/VIEWER` views: hides hardware IDs, device status, and `IOT_NODE` furniture items while keeping anonymous study bays visible. |
 
 ---
@@ -43,6 +43,7 @@
 | **Nhiệt độ / Temperature** | `°C` | Độ Celsius; dải hợp lệ `[0.0, 60.0]`. |
 | **Độ ẩm / Relative Humidity** | `%RH` | Phần trăm thang `0.0–100.0`. |
 | **Độ rọi sáng / Illuminance (`lux`)** | `Lux` (`lx`) | Dải hợp lệ `[0.0, 65535.0]`. |
+| **Nồng độ CO₂ / Carbon Dioxide (`co2`)** | `ppm` | `@JsonAlias({"CO2", "co2_ppm"})`; dải hợp lệ `[300.0, 5000.0]` (`trackOutOfBounds = false`). |
 | **Tín hiệu Wi-Fi (`wifi_rssi`)** | `dBm` | Số nguyên âm (thực tế thường `-90` đến `-30` dBm). |
 | **Thời gian trao đổi API / API Timestamp** | `ISO-8601 UTC` | Chuỗi UTC từ REST/STOMP; tầng UI chuyển sang múi giờ `Asia/Ho_Chi_Minh`. |
 | **Hệ tọa độ Bản đồ 2D / 2D CAD Coordinates** | Chuẩn hóa `[0.0, 1.0]` & Mét (`m`) | Gốc `(0.0, 0.0)` ở góc trên-trái mặt bằng tỷ lệ `76.0m × 57.2m` (`aspect = 57.2 / 76.0`); kích thước nội thất lưu bằng mét thực (`widthM × depthM`). |

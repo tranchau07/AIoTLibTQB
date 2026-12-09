@@ -1,6 +1,6 @@
 # Kiến Trúc Backend (Spring Boot & Java 21) / Backend Architecture
 
-> **Cơ sở kiểm chứng / Verified From:** [`src/main/java/com/example/AIoTLibTQB/`](../../src/main/java/com/example/AIoTLibTQB) — `11` lớp cấu hình, `10` controllers, `27` tệp service, `18` document/sub-document models, `50` mã lỗi trong `ErrorCode`.
+> **Cơ sở kiểm chứng / Verified From:** [`src/main/java/com/example/AIoTLibTQB/`](../../src/main/java/com/example/AIoTLibTQB) — `11` lớp cấu hình, `10` controllers, `30` tệp service, `19` document/sub-document models, `50` mã lỗi trong `ErrorCode`.
 
 ---
 
@@ -13,9 +13,9 @@ src/main/java/com/example/AIoTLibTQB/
 │                                      # StompChannelInterceptor, CustomJwtDecoder, ApplicationInitConfig,
 │                                      # AlertConfiguration, ZoneProperties (+ MqttProperties)
 ├── controller/                        # 10 REST Controllers (/api/v1/*)
-├── document/                          # 9 MongoDB @Document + 9 embedded/geometric records
+├── document/                          # 9 MongoDB @Document + 10 embedded/geometric records
 ├── dto/
-│   ├── mqtt/                          # TelemetryPayload, StatusPayload
+│   ├── mqtt/                          # TelemetryPayload, StatusPayload, DeviceCommandPayload
 │   ├── request/                       # 19 Bean-validated request DTOs
 │   └── response/                      # 19 ApiResponse / PageResponse / Domain DTOs
 ├── enums/                             # AlertSeverity, AlertStatus, AlertType, AlertWorkflowStatus,
@@ -23,7 +23,7 @@ src/main/java/com/example/AIoTLibTQB/
 ├── exception/                         # AppException, GlobalExceptionHandler
 ├── mapper/                            # 3 MapStruct mappers (User, Role, Permission; Room & Device build thủ công)
 ├── repository/                        # Spring Data MongoDB repositories
-└── service/                           # 27 business, caching, ingestion, scoring, alert, zone & watchdog classes
+└── service/                           # 30 business, caching, ingestion, scoring, alert, zone & watchdog classes
 ```
 
 ---
@@ -34,16 +34,16 @@ src/main/java/com/example/AIoTLibTQB/
 
 **[EN]** All MQTT frames arriving on `devices/+/telemetry` and `devices/+/status` execute on **Java 21 Virtual Threads** (`MqttConfig`) and flow through [`MqttMessageDispatcherService`](../../src/main/java/com/example/AIoTLibTQB/service/MqttMessageDispatcherService.java):
 
-1. **Regex Routing & Anti-Spoofing**: Khớp `^devices/([^/]+)/telemetry$` hoặc `status`; từ chối ngay nếu `hardwareId` trong payload khác `{hardwareId}` trên MQTT topic.
+1. **Regex Routing & Anti-Spoofing**: Khớp `^devices/([^/]+)/telemetry$` hoặc `status`; từ chối ngay nếu `hardwareId` trong payload khác `{hardwareId}` trên MQTT topic. [`TelemetryPayload`](../../src/main/java/com/example/AIoTLibTQB/dto/mqtt/TelemetryPayload.java) gắn `@JsonIgnoreProperties(ignoreUnknown = true)` nên bỏ qua an toàn các trường mở rộng chưa hỗ trợ.
 2. **Zero-DB-Hit Device Lookup & Auto-Discovery**: Tra cứu thiết bị qua `DeviceMetadataCache` (Caffeine); nếu chưa tồn tại, đẩy vào `DiscoveredDeviceService` (cache 10 phút) để chờ Admin/Thủ thư duyệt thay vì tạo rác DB; bỏ qua nếu thiết bị `isActive == false`.
-3. **Device Recovery & Throttled `lastSeenAt`**:
+3. **Device Recovery & Throttled `lastSeenAt` / `lastWifiRssi`**:
    - Nếu thiết bị nằm trong danh sách offline RAM (`DeviceWatchdogService`), khôi phục tức thời `ONLINE` và tự đóng cảnh báo `DEVICE_OFFLINE`.
-   - Cập nhật trường `lastSeenAt` vào MongoDB chỉ chạy tối đa 1 lần / **`30s`** / thiết bị nhờ `lastSeenThrottleCache` (Caffeine `10,000` entries).
-4. **3-Layer Sanitizer ([`TelemetrySanitizerService`](../../src/main/java/com/example/AIoTLibTQB/service/TelemetrySanitizerService.java))**:
-   - **Lớp 1 — Giới hạn vật lý**: Kẹp/loại bỏ giá trị ngoài ngưỡng: đầu vào chính `noise ∈ [30, 130]` *(aliases `sound`/`db`/`dBA`; hoặc fallback tương thích ngược `noiseAvg ∈ [30, 110]` / `noisePeak ∈ [30, 130]`)*, `PM ∈ [0, 1000]`, `temp ∈ [0, 60]`, `humidity ∈ [0, 100]`, `lux ∈ [0, 65535]`.
-   - **Lớp 2 — Cửa sổ trượt âm học & Forward-fill 30s**: Khi nhận `noise`, `NoiseSlidingWindow` (`30s`, tối đa `1,000` mẫu/thiết bị) tính `noiseAvg` (trần `110.0`) và `noisePeak = max(noise, noiseAvg)`; tự bù giá trị gần nhất trong vòng `30s` khi thiếu trường cảm biến tạm thời (**ngoại trừ `noisePeak` không bao giờ forward-fill** để tránh kéo dài cảnh báo giả).
-   - **Lớp 3 — Timestamp & Guard**: Tự phân giải Unix epoch giây (10 số) hoặc mili-giây (13 số), hoặc fallback `Instant.now()`; hủy gói tin nếu toàn bộ chỉ số rỗng sau làm sạch. Theo dõi `RawValidationTracker` để báo cảnh báo `SENSOR_MALFUNCTION` nếu cảm biến gửi sai liên tục.
-5. **MongoDB Write Semaphore**: Ghi vào `telemetry_records` qua `Semaphore(30, true)` (timeout `3000ms`, luôn giải phóng trong `finally`) nhằm tránh cạn kiệt connection pool khi thiết bị đồng loạt burst.
+   - Cập nhật `lastSeenAt` và (nếu gói tươi `!isStalePacket`) `lastWifiRssi` vào MongoDB tối đa 1 lần / **`30s`** / thiết bị nhờ `lastSeenThrottleCache` (Caffeine `10,000` entries).
+4. **3-Layer Sanitizer ([`TelemetrySanitizerService`](../../src/main/java/com/example/AIoTLibTQB/service/TelemetrySanitizerService.java)) & Stale Packet Handling**:
+   - **Lớp 1 — Giới hạn vật lý**: Kẹp/loại bỏ giá trị ngoài ngưỡng: đầu vào chính `noise ∈ [30, 130]` *(aliases `sound`/`db`/`dBA`; hoặc fallback tương thích ngược `noiseAvg ∈ [30, 110]` / `noisePeak ∈ [30, 130]`)*, `PM ∈ [0, 1000]`, `temp ∈ [0, 60]`, `humidity ∈ [0, 100]`, `lux ∈ [0, 65535]`, `co2 ∈ [300, 5000]` ppm *(kiểm tra im lặng `trackOutOfBounds = false`, không kích hoạt `SENSOR_MALFUNCTION`)*.
+   - **Lớp 2 — Cửa sổ trượt âm học & Forward-fill 30s**: Khi nhận `noise`, `NoiseSlidingWindow` (`30s`, tối đa `1,000` mẫu/thiết bị) tính `noiseAvg` (trần `110.0`) và `noisePeak = max(noise, noiseAvg)`; tự bù giá trị gần nhất trong vòng `30s` khi thiếu trường cảm biến tạm thời (**ngoại trừ `noisePeak` không bao giờ forward-fill** để tránh kéo dài cảnh báo giả). Với gói trễ `isStalePacket` (`> 60s`), gọi `sanitize(..., updateLiveCaches = false)` để không làm nhiễu `fieldCache`/`noiseWindowCache` và bỏ qua đánh giá cảnh báo.
+   - **Lớp 3 — Timestamp & Guard**: Tự phân giải Unix epoch giây (10 số) hoặc mili-giây (13 số), kẹp mốc `< 2020-01-01` hoặc vượt tương lai `> 60s` về `Instant.now()`; hủy gói tin nếu toàn bộ chỉ số rỗng sau làm sạch. Theo dõi `RawValidationTracker` để báo cảnh báo `SENSOR_MALFUNCTION` nếu cảm biến (ngoại trừ `env.co2`) gửi sai liên tục.
+5. **MongoDB Write Semaphore & Monotonic Latest Cache**: Ghi vào `telemetry_records` qua `Semaphore(30, true)` (timeout `3000ms`, luôn giải phóng trong `finally`) nhằm tránh cạn kiệt connection pool khi thiết bị đồng loạt burst. Với gói tươi (`!isStalePacket`), cập nhật [`LatestTelemetryCacheImpl`](../../src/main/java/com/example/AIoTLibTQB/service/LatestTelemetryCacheImpl.java) qua `cache.compute` kiểm tra đơn điệu theo `timestamp` để gói cũ không ghi đè dữ liệu mới.
 
 ---
 
@@ -93,14 +93,15 @@ $$\text{bottleneckRatio} = \operatorname{clamp}\left(\frac{S_{\min}}{S_{\text{we
 | [`AlertEmailNotificationService#scanUnacknowledgedHighAlerts`](../../src/main/java/com/example/AIoTLibTQB/service/AlertEmailNotificationService.java) | `60,000ms` (`60s`) | Leo thang email cho các cảnh báo `HIGH` vẫn ở trạng thái `FIRING` quá `high-escalation-minutes` (`10 phút`). |
 | [`AuthenticationService#cleanExpiredTokens`](../../src/main/java/com/example/AIoTLibTQB/service/AuthenticationService.java) | Cron `0 0 2 * * ?` (`02:00` hàng ngày) | Dọn phụ trợ các JWT hết hạn trong `invalidated_tokens` (song song TTL index `expireAfter="0s"`). |
 
-### 4.2. Luật Cảnh Báo FSM & Leo Thang Email / Alert FSM & Email Escalation
+### 4.2. Luật Cảnh Báo FSM, Lệnh LED & Leo Thang Email / Alert FSM, LED Commands & Email Escalation
 - **Ngưỡng & Anti-Flapping ([`AlertRuleEngine`](../../src/main/java/com/example/AIoTLibTQB/service/AlertRuleEngine.java))**:
-  - Thời gian xác nhận: `PENDING_WINDOW = 30s`; Thời gian hồi phục: `HYSTERESIS_WINDOW = 60s`.
+  - Thời gian xác nhận: `PENDING_WINDOW = 30s` (`NOISE_TIER1_LED_WINDOW = 60s` với cảnh báo `NOISE_EXCEEDED` tại `STUDY_ROOM` & `CIRCULATION_HALL`); Thời gian hồi phục: `HYSTERESIS_WINDOW = 60s`.
   - Xung ồn đỉnh kép (`NOISE_PEAK`): kích hoạt **tức thời (`CRITICAL`)** nếu `noisePeak >= 85.0 dBA`; hoặc `HIGH` nếu `3` xung vượt `noisePeakMax` trong vòng `60s` (giãn cách xung tối thiểu `3s`).
   - Deadbands hồi phục: Âm học `2.0 dBA`, Nhiệt độ `0.8 °C`, Độ ẩm `2.0 %RH`, `PM2.5` `5.0 µg/m³`.
   - Chống rung Offline `30s` (`OFFLINE_FLAP_WINDOW`), tự đóng metric stale sau `2 phút` (`STALE_METRIC_RESOLVE_WINDOW`), và Snooze mặc định `15 phút` (`0–240 phút`) sau khi đóng thủ công.
-  - Tự động đọc cấu hình ngưỡng riêng từng phòng từ `RoomThresholdConfig` (cache Caffeine `10 phút`; tự động gắn hướng dẫn SOP qua `AlertSopCatalog` hiện chưa triển khai).
-  - Bất biến Threading: Toàn bộ tính trạng FSM nằm trong `fsmMap.compute(...)` thuần RAM; thao tác DB (`alertRepository.save`) và STOMP (`realtimePublisher.publishAlert`) luôn chạy **bên ngoài lock** để tránh ghim Virtual Threads.
+  - Tự động đọc cấu hình ngưỡng riêng từng phòng từ `RoomThresholdConfig` (cache Caffeine `10 phút`; Backend chưa triển khai `AlertSopCatalog`, trong khi Frontend hiển thị gợi ý hành động 1 dòng qua [`actionHints.ts`](../../frontend/src/features/alerts/actionHints.ts)).
+  - Điều khiển LED cục bộ qua [`DeviceCommandPublisherImpl`](../../src/main/java/com/example/AIoTLibTQB/service/DeviceCommandPublisherImpl.java): phát lệnh `"SET_LED_STATE"` (`WARN_PULSE`, `CRITICAL_BLINK`, `STAFF_DISPATCHED`, `NORMAL`) tới `devices/{hardwareId}/command` (`QoS = 1`, `retained = false`, chống trùng trạng thái qua `lastSentLedStates`).
+  - Bất biến Threading: Toàn bộ tính trạng FSM nằm trong `fsmMap.compute(...)` thuần RAM; thao tác DB (`alertRepository.save`), MQTT outbound và STOMP (`realtimePublisher.publishAlert`) luôn chạy **bên ngoài lock** để tránh ghim Virtual Threads.
 - **Email SMTP Escalation ([`AlertEmailNotificationService`](../../src/main/java/com/example/AIoTLibTQB/service/AlertEmailNotificationService.java))**:
   - Kích hoạt khi `app.alert.email.enabled=true` và có `JavaMailSender`.
   - Gửi email mở sự cố tức thì cho `CRITICAL`; gửi nhắc leo thang cho `HIGH` quá `10 phút` chưa ACK; gửi email `[ĐÃ KHẮC PHỤC - RESOLVED]` khi đóng sự cố.
