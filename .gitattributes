@@ -1,5 +1,9 @@
 * text=auto
 *.sh text eol=lf
+*.conf text eol=lf
+deploy/Caddyfile text eol=lf
+deploy/logrotate-aiot-backup text eol=lf
+deploy/mongo-init/*.js text eol=lf
 mvnw text eol=lf
 *.cmd text eol=crlf
 *.bat text eol=crlf

@@ -43,9 +43,20 @@ replay_pid*
 
 # Sensitive Configuration & Credentials
 mosquitto/config/password.txt
+deploy/certs/
 *.secret
 *.pem
 *.key
+*.crt
+*.cer
+*.csr
+*.p12
+*.pfx
+*.jks
+id_rsa*
+id_ed25519*
+*.archive.gz
+*.archive.gz.*
 .env
 .env.*
 !.env.example

@@ -7,17 +7,31 @@ x-logging: &default-logging
 services:
 
   mongodb:
-    image: mongo:8.0
+    image: mongo:8.0@sha256:c64925bc6136f6046740ea268a9d0e6a989121bbc4bb788c944520005c368fb6
     container_name: aiot_mongodb
     restart: unless-stopped
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.4"]
+    stop_grace_period: 30s
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:-root}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-CHANGE_ME_LOCAL_DEV_MONGO}
       MONGO_INITDB_DATABASE: ${MONGO_DATABASE:-aiot_identity_db}
+      MONGO_APP_USERNAME: ${MONGO_APP_USERNAME:-aiot_app}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:-}
     ports:
       - "127.0.0.1:27017:27017"
     volumes:
       - mongo_data:/data/db
+      - ./deploy/mongo-init:/docker-entrypoint-initdb.d:ro
     networks:
       - aiot_db_net
     logging: *default-logging
@@ -26,6 +40,7 @@ services:
         limits:
           cpus: "1.50"
           memory: 1024M
+          pids: 256
     healthcheck:
       test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
       interval: 10s
@@ -38,6 +53,11 @@ services:
     container_name: aiot_mongo_express
     profiles: ["dev", "debug"]
     restart: unless-stopped
+    stop_grace_period: 15s
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       mongodb:
         condition: service_healthy
@@ -57,48 +77,83 @@ services:
         limits:
           cpus: "0.50"
           memory: 256M
+          pids: 128
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8081 || exit 1"]
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8081 || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 3
 
   mosquitto:
-    image: eclipse-mosquitto:2.0
+    image: eclipse-mosquitto:2.0@sha256:6a332cc7a8dbe011cbc076180cbb76b37c6f0f55809682ea08e7980ef0112ad9
     container_name: aiot_mosquitto
     restart: unless-stopped
+    stop_grace_period: 15s
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
     entrypoint:
       - "/bin/sh"
       - "-c"
       - |
+        set -eu
+        umask 077
         PASSWD_FILE="/mosquitto/data/password.txt"
         ACL_FILE="/mosquitto/data/acl.conf"
-        mkdir -p /mosquitto/data /mosquitto/log
-        : > "$$PASSWD_FILE"
-        cp /mosquitto/config/acl.conf "$$ACL_FILE"
+        mkdir -p /mosquitto/data
+        touch "$$PASSWD_FILE"
+        sed -e "s|^user aiot_backend$$|user $${MQTT_USERNAME:-aiot_backend}|g" \
+            -e "s|^user admin$$|user $${MQTT_ADMIN_USERNAME:-admin}|g" \
+            /mosquitto/config/acl.conf > "$$ACL_FILE"
+        upsert_mqtt_user() {
+          U="$$1"
+          P="$$2"
+          TMP_IN="$$(mktemp /tmp/mqin.XXXXXX)"
+          TMP_OUT="$$(mktemp /tmp/mqout.XXXXXX)"
+          printf '%s:%s\n' "$$U" "$$P" > "$$TMP_IN"
+          chmod 0600 "$$TMP_IN"
+          mosquitto_passwd -U "$$TMP_IN"
+          awk -F: -v target="$$U" '$$1 != target' "$$PASSWD_FILE" > "$$TMP_OUT"
+          cat "$$TMP_IN" >> "$$TMP_OUT"
+          mv "$$TMP_OUT" "$$PASSWD_FILE"
+          rm -f "$$TMP_IN"
+        }
+        upsert_mqtt_user "$${MQTT_USERNAME:-aiot_backend}" "$${MQTT_PASSWORD:-CHANGE_ME_LOCAL_DEV_MQTT}"
+        upsert_mqtt_user "$${MQTT_ADMIN_USERNAME:-admin}" "$${MQTT_ADMIN_PASSWORD:-CHANGE_ME_LOCAL_DEV_ADMIN}"
+        if [ "$${SEED_DEMO_MQTT_DEVICES:-false}" = "true" ]; then
+          DEV_PASS="$${MQTT_DEVICE_PASSWORD:-$${MQTT_PASSWORD:-CHANGE_ME_LOCAL_DEV_MQTT}}"
+          for DEV_ID in ESP32S3_ZONE_A_001 ESP32_ROOM_101 ESP32_ROOM_102 ESP32_ROOM_102_B ESP32_STORAGE_201 ESP32_STORAGE_201_B ESP32_STORAGE_201_C ESP32_HALL_001_A ESP32_HALL_001_B ESP32_HALL_001_C ESP32_TQB_301_NW ESP32_TQB_301_NE ESP32_TQB_301_CTR ESP32_TQB_301_DOOR ESP32_TQB_302_QUIET ESP32_TQB_302_WIN ESP32_TQB_303_QUIET ESP32_TQB_306_ARC ESP32_TQB_501_NE ESP32_TQB_501_CTR ESP32_TQB_506_GRP ESP32_TQB_508_GRP ESP32_TQB_509_GRP; do
+            upsert_mqtt_user "$$DEV_ID" "$$DEV_PASS"
+          done
+        fi
+        if [ -d /mosquitto/certs ] && [ -f /mosquitto/certs/server.crt ]; then
+          mkdir -p /mosquitto/data/certs
+          cp /mosquitto/certs/ca.crt /mosquitto/certs/server.crt /mosquitto/certs/server.key /mosquitto/data/certs/
+          chmod 0644 /mosquitto/data/certs/ca.crt /mosquitto/data/certs/server.crt
+          chmod 0600 /mosquitto/data/certs/server.key
+        fi
+        chown -R mosquitto:mosquitto /mosquitto/data 2>/dev/null || true
         chmod 0700 "$$PASSWD_FILE" "$$ACL_FILE"
-        mosquitto_passwd -b "$$PASSWD_FILE" "$${MQTT_USERNAME:-aiot_backend}" "$${MQTT_PASSWORD:-CHANGE_ME_LOCAL_DEV_MQTT}"
-        mosquitto_passwd -b "$$PASSWD_FILE" "$${MQTT_ADMIN_USERNAME:-admin}" "$${MQTT_ADMIN_PASSWORD:-CHANGE_ME_LOCAL_DEV_ADMIN}"
-        DEV_PASS="$${MQTT_DEVICE_PASSWORD:-$${MQTT_PASSWORD:-CHANGE_ME_LOCAL_DEV_MQTT}}"
-        for DEV_ID in ESP32S3_ZONE_A_001 ESP32_ROOM_101 ESP32_ROOM_101_CTR ESP32_ROOM_101_DOOR ESP32_ROOM_102 ESP32_ROOM_102_B ESP32_ROOM_102_C ESP32_STORAGE_201 ESP32_STORAGE_201_B ESP32_STORAGE_201_C ESP32_HALL_001_A ESP32_HALL_001_B ESP32_HALL_001_C ESP32_TQB_301_NW ESP32_TQB_301_NE ESP32_TQB_301_CTR ESP32_TQB_301_DOOR ESP32_TQB_302_QUIET ESP32_TQB_302_WIN ESP32_TQB_303_QUIET ESP32_TQB_306_ARC ESP32_TQB_501_NE ESP32_TQB_501_CTR ESP32_TQB_506_GRP ESP32_TQB_508_GRP ESP32_TQB_509_GRP; do
-          mosquitto_passwd -b "$$PASSWD_FILE" "$$DEV_ID" "$$DEV_PASS"
-        done
-        chown -R mosquitto:mosquitto /mosquitto/data /mosquitto/log 2>/dev/null || true
-        chmod 0700 "$$PASSWD_FILE" "$$ACL_FILE"
-        exec /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf
+        exec /usr/sbin/mosquitto -c "$${MQTT_CONFIG_FILE:-/mosquitto/config/mosquitto.conf}"
     environment:
+      SEED_DEMO_MQTT_DEVICES: ${SEED_DEMO_MQTT_DEVICES:-false}
       MQTT_USERNAME: ${MQTT_USERNAME:-aiot_backend}
       MQTT_PASSWORD: ${MQTT_PASSWORD:-CHANGE_ME_LOCAL_DEV_MQTT}
       MQTT_ADMIN_USERNAME: ${MQTT_ADMIN_USERNAME:-admin}
       MQTT_ADMIN_PASSWORD: ${MQTT_ADMIN_PASSWORD:-CHANGE_ME_LOCAL_DEV_ADMIN}
       MQTT_DEVICE_PASSWORD: ${MQTT_DEVICE_PASSWORD:-CHANGE_ME_LOCAL_DEV_DEVICE}
     ports:
-      - "${MQTT_BIND_HOST:-0.0.0.0}:1883:1883"
+      - "${MQTT_BIND_HOST:-127.0.0.1}:1883:1883"
     volumes:
       - ./mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./mosquitto/config/acl.conf:/mosquitto/config/acl.conf:ro
       - mosquitto_data:/mosquitto/data
-      - mosquitto_log:/mosquitto/log
     networks:
       - aiot_app_net
     logging: *default-logging
@@ -107,8 +162,9 @@ services:
         limits:
           cpus: "0.50"
           memory: 256M
+          pids: 128
     healthcheck:
-      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -p 1883 -u \"$${MQTT_USERNAME:-aiot_backend}\" -P \"$${MQTT_PASSWORD:-CHANGE_ME_LOCAL_DEV_MQTT}\" -t '$$SYS/broker/version' -C 1 -W 3 >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 1883 || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -120,20 +176,37 @@ services:
       dockerfile: Dockerfile
     container_name: aiot_backend
     restart: unless-stopped
+    stop_grace_period: 35s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       mongodb:
         condition: service_healthy
       mosquitto:
         condition: service_healthy
     environment:
-      - MONGO_URI=mongodb://${MONGO_ROOT_USERNAME:-root}:${MONGO_ROOT_PASSWORD:-CHANGE_ME_LOCAL_DEV_MONGO}@mongodb:27017/${MONGO_DATABASE:-aiot_identity_db}?authSource=admin
-      - JWT_SECRET=${JWT_SECRET:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      - SPRING_PROFILES_ACTIVE=${SPRING_PROFILES_ACTIVE:-dev}
+      - MONGO_URI=mongodb://${MONGO_ROOT_USERNAME:-root}:${MONGO_ROOT_PASSWORD:-CHANGE_ME_LOCAL_DEV_MONGO}@mongodb:27017/${MONGO_DATABASE:-aiot_identity_db}?authSource=admin&serverSelectionTimeoutMS=5000&connectTimeoutMS=5000&socketTimeoutMS=15000
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set in .env or environment}
       - MQTT_BROKER_URL=tcp://mosquitto:1883
       - MQTT_CLIENT_ID=aiot_backend_consumer
       - MQTT_USERNAME=${MQTT_USERNAME:-aiot_backend}
       - MQTT_PASSWORD=${MQTT_PASSWORD:-CHANGE_ME_LOCAL_DEV_MQTT}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       - INITIAL_ADMIN_PASSWORD=${INITIAL_ADMIN_PASSWORD:-CHANGE_ME_LOCAL_DEV_ADMIN}
+      - ALERT_EMAIL_ENABLED=${ALERT_EMAIL_ENABLED:-false}
+      - ALERT_EMAIL_FROM=${ALERT_EMAIL_FROM:-noreply@aiotlibtqb.edu.vn}
+      - ALERT_EMAIL_COOLDOWN_MINUTES=${ALERT_EMAIL_COOLDOWN_MINUTES:-30}
+      - ALERT_EMAIL_HIGH_ESCALATION_MINUTES=${ALERT_EMAIL_HIGH_ESCALATION_MINUTES:-10}
+      - SPRING_MAIL_HOST=${SPRING_MAIL_HOST:-}
+      - SPRING_MAIL_PORT=${SPRING_MAIL_PORT:-587}
+      - SPRING_MAIL_USERNAME=${SPRING_MAIL_USERNAME:-}
+      - SPRING_MAIL_PASSWORD=${SPRING_MAIL_PASSWORD:-}
     ports:
       - "8080:8080"
     healthcheck:
@@ -151,21 +224,32 @@ services:
         limits:
           cpus: "1.50"
           memory: 1024M
+          pids: 256
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        - NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8080/api/v1}
-        - NEXT_PUBLIC_WS_URL=${NEXT_PUBLIC_WS_URL:-ws://localhost:8080/ws-aiot}
+        - NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL:-}
+        - NEXT_PUBLIC_WS_URL=${NEXT_PUBLIC_WS_URL:-}
     container_name: aiot_frontend
     restart: unless-stopped
+    stop_grace_period: 15s
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/.next/cache
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       backend:
         condition: service_healthy
     environment:
       - PORT=3000
+      - INTERNAL_BACKEND_URL=http://backend:8080
     ports:
       - "3000:3000"
     healthcheck:
@@ -182,13 +266,24 @@ services:
         limits:
           cpus: "1.00"
           memory: 512M
+          pids: 128
 
   simulator:
+    profiles: ["simulator"]
     build:
       context: ./tools/iot-simulator
       dockerfile: Dockerfile
     container_name: aiot_simulator
+    command: ["node", "src/index.js", "--provision", "--create-only"]
     restart: unless-stopped
+    stop_grace_period: 15s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       backend:
         condition: service_healthy
@@ -199,12 +294,18 @@ services:
       - MQTT_PER_DEVICE_AUTH=${MQTT_PER_DEVICE_AUTH:-true}
       - MQTT_DEVICE_PASSWORD=${MQTT_DEVICE_PASSWORD:-CHANGE_ME_LOCAL_DEV_DEVICE}
       - API_BASE_URL=http://backend:8080
-      - ADMIN_USERNAME=${MQTT_ADMIN_USERNAME:-admin}
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
       - ADMIN_PASSWORD=${INITIAL_ADMIN_PASSWORD:-CHANGE_ME_LOCAL_DEV_ADMIN}
       - DEFAULT_SCENARIO=${DEFAULT_SCENARIO:-demo}
       - SIM_INTERVAL_MS=${SIM_INTERVAL_MS:-2000}
       - SIM_SPEED=${SIM_SPEED:-1}
-      - FORCE_REMOTE=${FORCE_REMOTE:-true}
+      - FORCE_REMOTE=${FORCE_REMOTE:-false}
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     networks:
       - aiot_app_net
     logging: *default-logging
@@ -213,14 +314,13 @@ services:
         limits:
           cpus: "0.50"
           memory: 256M
+          pids: 128
 
 volumes:
   mongo_data:
     name: aiot_mongo_data
   mosquitto_data:
     name: aiot_mosquitto_data
-  mosquitto_log:
-    name: aiot_mosquitto_log
 
 networks:
   aiot_db_net:

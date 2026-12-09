@@ -1,11 +1,42 @@
+{
+	email {$ACME_EMAIL}
+}
+
 {$DOMAIN} {
 	encode zstd gzip
+
+	log {
+		output stdout
+		format json
+	}
+
+	request_body {
+		max_size 1MB
+	}
+
+	header {
+		defer
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: wss:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		-Server
+		-X-Powered-By
+	}
+
+	@actuator path /actuator /actuator/*
+	handle @actuator {
+		respond 404
+	}
 
 	handle /api/* {
 		reverse_proxy backend:8080
 	}
 
-	handle /ws-aiot* {
+	@ws_aiot path /ws-aiot /ws-aiot/*
+	handle @ws_aiot {
 		reverse_proxy backend:8080
 	}
 

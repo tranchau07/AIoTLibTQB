@@ -9,6 +9,12 @@ tools
 target
 mosquitto
 *.md
+*.pdf
+backups
+demo
+deploy
+docker-compose*.yml
+AIoTLibTQB_Postman_Collection.json
 .idea
 *.iml
 .env
@@ -16,4 +22,13 @@ mosquitto
 *.secret
 *.pem
 *.key
+*.crt
+*.cer
+*.csr
+*.p12
+*.pfx
+*.jks
+id_rsa*
+id_ed25519*
+*.archive.gz*
 *.log
