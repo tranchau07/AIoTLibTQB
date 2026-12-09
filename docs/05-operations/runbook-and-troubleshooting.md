@@ -8,9 +8,9 @@
 
 | Endpoint | Quyền / Auth | Mục đích kiểm tra / Purpose |
 | :--- | :---: | :--- |
-| `GET /actuator/health` | Public *(chi tiết khi có auth: `when_authorized`)* | Trạng thái sống của Backend, kết nối MongoDB & đĩa. |
-| `GET /actuator/info` | Public | Thông tin ứng dụng Spring Boot. |
-| `GET /actuator/metrics` | Authenticated | Các bộ đếm JVM, heap, HTTP requests, Executor Virtual Threads. |
+| `GET /actuator/health` | Nội bộ container *(Caddy chặn `/actuator` & `/actuator/*` trả `404` ra Internet; chi tiết `when_authorized`)* | Trạng thái sống của Backend, kết nối MongoDB, đĩa và `MqttHealthIndicator` (kết nối MQTT Broker). |
+| `GET /actuator/info` | Nội bộ container *(chặn bởi Caddy ngoài Internet)* | Thông tin ứng dụng Spring Boot. |
+| `GET /actuator/metrics`, `/actuator/prometheus` | `ROLE_ADMIN` *(chỉ nội bộ / tunnel quản trị)* | Các bộ đếm JVM, heap, HTTP requests, Executor Virtual Threads và metric Prometheus. |
 
 ```bash
 # Kiểm tra nhanh toàn cụm Docker / Quick container health inspection
@@ -31,7 +31,7 @@ docker compose logs --tail=100 backend mosquitto
 | `HUMIDITY_LOW` | `BOOK_STORAGE` | Kiểm tra hệ thống bù ẩm, giảm lưu lượng gió khô HVAC để tránh giòn gãy sợi giấy cổ (`< 45%RH`). |
 | `NOISE_PEAK` | `STUDY_ROOM` / `BOOK_STORAGE` / `CIRCULATION_HALL` | Tuần tra nhắc nhở trật tự (phòng đọc); kiểm tra bốc xếp/kệ sắt (kho); điều tiết luồng quầy thủ tục (sảnh). |
 | `NOISE_AVG` | `STUDY_ROOM` / `BOOK_STORAGE` / `CIRCULATION_HALL` | Đề nghị bạn đọc chuyển phòng học nhóm Tầng 5 (phòng đọc); kiểm tra quạt cơ khí (kho); mở thêm quầy hỗ trợ (sảnh). |
-| `TEMPERATURE` | `BOOK_STORAGE` / `STUDY_ROOM` / `CIRCULATION_HALL` | Kiểm tra Precision AC (kho); hạ setpoint FCU/AHU `-1.5°C` & kéo rèm (phòng đọc); kiểm tra rèm chắn gió air curtain (sảnh). |
+| `TEMPERATURE` / `TEMPERATURE_LOW` | `BOOK_STORAGE` / `STUDY_ROOM` / `CIRCULATION_HALL` | Kiểm tra Precision AC (kho); hạ hoặc tăng setpoint FCU/AHU; kiểm tra rèm chắn gió air curtain (sảnh). |
 | `CO2` | Mọi phòng / All rooms | Mở thông gió cấp khí tươi hoặc giảm mật độ ngồi để hạ nồng độ CO₂ (`actionHints.ts`; backend chưa kích hoạt cảnh báo ngưỡng tự động cho CO₂). |
 | `PM2_5` (`AIR_UNHEALTHY`) | Mọi phòng / All rooms | Tăng quạt cấp khí tươi lọc HEPA (AHU), hạn chế mở cửa sổ trực tiếp ra mặt đường Giải Phóng – Trần Đại Nghĩa. |
 | `DEVICE_OFFLINE` | Mọi thiết bị / All devices | Kiểm tra nguồn 5V DC của ESP32, cường độ sóng Wi-Fi RSSI và kết nối MQTT Broker. |
@@ -49,13 +49,13 @@ docker compose logs --tail=100 backend mosquitto
 | # | Triệu chứng / Symptom | Nguyên nhân gốc / Root Cause | Cách khắc phục / Resolution |
 | :---: | :--- | :--- | :--- |
 | **1** | **Backend lỗi kết nối MongoDB khi khởi động** | Service `aiot_mongodb` chưa healthy hoặc sai `MONGO_ROOT_*` / trùng cổng `27017` trên host. | Kiểm tra `docker compose ps`, đối chiếu `.env` và tắt dịch vụ `mongod` local chiếm cổng `27017`. |
-| **2** | **Backend hoặc ESP32 bị Mosquitto từ chối (`rc = 5`)** | Sai `MQTT_USERNAME`/`PASSWORD`, bật `MQTT_PER_DEVICE_AUTH=true` nhưng thiết bị không dùng `username == hardwareId`, hoặc device mới chưa có trong `password.txt`. | Đảm bảo `username == hardwareId`; chạy `mosquitto_passwd` trên container `mosquitto` hoặc `docker compose restart mosquitto`. |
-| **3** | **Backend từ chối khởi động ở profile `prod`** | Thiếu `INITIAL_ADMIN_PASSWORD` hoặc `JWT_SECRET < 64` ký tự (`ApplicationInitConfig`). | Bổ sung đủ `JWT_SECRET` ($\ge 64$ chars) và `INITIAL_ADMIN_PASSWORD` trong môi trường `prod`. |
+| **2** | **Backend hoặc ESP32 bị Mosquitto từ chối (`rc = 5`)** | Sai `MQTT_USERNAME`/`PASSWORD`, thiết bị chưa có trong `password.txt` (khi `SEED_DEMO_MQTT_DEVICES=false`), hoặc thiết bị đã bị thu hồi quyền. | Đảm bảo `username == hardwareId` và kết nối đúng cổng **MQTTS `:8883`** ở prod; dùng `./deploy/mqtt-device-user.sh add <hardwareId>` (hoặc truyền `MQTT_DEVICE_PASSWORD_INPUT` qua env để tránh lộ trên `ps`, dùng `revoke <hardwareId> --kick` để thu hồi và ngắt phiên ngay). |
+| **3** | **Backend từ chối khởi động ở profile `prod`** | Thiếu `INITIAL_ADMIN_PASSWORD`, `JWT_SECRET < 64` ký tự hoặc còn giá trị placeholder `CHANGE_ME` (`ApplicationInitConfig`). | Bổ sung đủ `JWT_SECRET` ($\ge 64$ chars), `INITIAL_ADMIN_PASSWORD` và thay toàn bộ placeholder `CHANGE_ME` bằng `./deploy/generate-env.sh`. |
 | **4** | **Quản lý phân khu / KTV không thấy cảnh báo hoặc bị `4031` trên thiết bị** | Tài khoản thiếu quyền `VIEW_ALL_ZONES` và chưa được gán `assignedZones` trong MongoDB (`ZoneAccessService` lọc theo `assignedZones`, trống sẽ trả rỗng/`4031`). | Đăng nhập bằng tài khoản có `MANAGE_USERS` (`ADMIN`) → `/admin/users` → gán `assignedZones` chuẩn (`ZONE_A`, `ZONE_B`, `ZONE_C`, `ZONE_HALL`) hoặc gán `VIEW_ALL_ZONES`. |
 | **5** | **UI mất Realtime WebSocket & hiện badge polling 15s** | Token hết hạn, sai `NEXT_PUBLIC_WS_URL` hoặc thiếu origin trong `CORS_ALLOWED_ORIGINS`. | Cập nhật `CORS_ALLOWED_ORIGINS` khớp URL trình duyệt, kiểm tra `/ws-aiot` qua reverse proxy hỗ trợ HTTP `Upgrade: websocket`. |
-| **6** | **HTTP `429` (`4029: TOO_MANY_REQUESTS`)** | Vượt ngưỡng Bucket4j (`10 req/phút` ở Auth hoặc `60 req/phút` ở `/api/v1/public/**`), hoặc qua proxy nhưng chưa khai báo `security.rate-limit.trusted-proxies` khiến mọi user dùng chung IP proxy. | Đợi hết `Retry-After` (UI `/login` tự đếm ngược); thêm IP của Nginx/Traefik vào `security.rate-limit.trusted-proxies`. |
+| **6** | **HTTP `429` (`4029: TOO_MANY_REQUESTS`)** | Vượt ngưỡng Bucket4j (`10 req/phút` ở Auth hoặc `60 req/phút` ở `/api/v1/public/**`, `/ws-aiot/**`), hoặc qua proxy nhưng chưa khai báo `security.rate-limit.trusted-proxies` (hỗ trợ CIDR như `172.28.0.10/32`). | Đợi hết `Retry-After` (UI `/login` tự đếm ngược); thêm IP/CIDR của proxy vào `security.rate-limit.trusted-proxies`. |
 | **7** | **Lưu bố trí nội thất báo lỗi `5007` hoặc `5008`** | `5007` (`409`): người khác đã lưu phiên bản mới hơn (`@Version` mismatch); `5008` (`400`): vật thể nằm ngoài `boundaryPolygon` hoặc 2 vật cản (`DESK`, `BOOKSHELF`...) chồng lấn SAT. | `5007`: tải lại layout mới nhất của phòng; `5008`: di chuyển/thu nhỏ vật thể vào trong đường bao và tách rời nhau. |
-| **8** | **Bản đồ hiển thị "Dữ liệu cũ (STALE)" (> 5 phút) nhưng mạch vẫn đang bật** | Mạch gửi giá trị ngoài dải vật lý (VD `noise = 0` hoặc `noise_avg = 0`) bị Sanitizer hủy toàn bộ, hoặc sai tên topic/anti-spoofing `hardware_id`. | Theo dõi log `MqttMessageDispatcherService` & kiểm tra checklist 5 lỗi trong [IoT Protocol Spec](../03-technical-specs/iot-hardware-protocol.md). |
+| **8** | **Bản đồ hiển thị "Dữ liệu cũ (STALE)" (> 2 phút) nhưng mạch vẫn đang bật** | Mạch gửi giá trị ngoài dải vật lý (VD `noise = 0` hoặc `noise_avg = 0`) bị Sanitizer hủy toàn bộ, đồng hồ NTP lệch, hoặc sai tên topic/anti-spoofing `hardware_id`. | Theo dõi log `MqttMessageDispatcherService` & kiểm tra checklist 6 lỗi trong [IoT Protocol Spec](../03-technical-specs/iot-hardware-protocol.md). |
 | **9** | **Simulator báo `Safety Guard Rejection`** | Kết nối MQTT broker ngoài loopback mà chưa cho phép. | Thêm `--force-remote` hoặc đặt `FORCE_REMOTE=true`. |
 
 ---
@@ -63,5 +63,5 @@ docker compose logs --tail=100 backend mosquitto
 ## 4. Tổng Hợp Các Thông Tin Cần Bổ Sung Ngoài Mã Nguồn / Missing Organizational Knowledge
 
 - `[CẦN BỔ SUNG / TO BE ADDED: Quy trình phân công trực ca (On-call Roster), kênh liên hệ leo thang khẩn cấp ngoài phần mềm (Hotline Bảo vệ / Ban quản lý tòa nhà Tạ Quang Bửu).]`
-- `[CẦN BỔ SUNG / TO BE ADDED: Lịch bảo trì & hiệu chuẩn (Calibration SOP) định kỳ cho các module phần cứng SPS30, SHT31, SCD40 (CO₂), INMP441, BH1750 ngoài thực địa.]`
+- `[CẦN BỔ SUNG / TO BE ADDED: Lịch bảo trì & hiệu chuẩn (Calibration SOP) định kỳ cho các module phần cứng Sharp GP2Y1014 / SPS30, SHT31, SCD40 (CO₂), INMP441, BH1750 ngoài thực địa.]`
 - `[CẦN BỔ SUNG / TO BE ADDED: Quy trình kiểm tra & thay mới nguồn pin/adapter và cập nhật firmware OTA (khi kênh devices/{id}/command được kích hoạt ở pha sau).]`

@@ -9,10 +9,10 @@
 1. **Mặt phẳng API Biên & HTTP ([`SecurityConfig`](../../src/main/java/com/example/AIoTLibTQB/configuration/SecurityConfig.java) & [`RateLimitFilter`](../../src/main/java/com/example/AIoTLibTQB/configuration/RateLimitFilter.java))**:
    - Stateless JWT Resource Server, CORS khóa chặt theo `${cors.allowed-origins}` (`allowCredentials = true`, header `Authorization`, `Content-Type`).
    - Giới hạn tần suất Bucket4j + Caffeine (`maximumSize = 10,000`, hết hạn sau `10 phút` không hoạt động):
-     - **`10 req/phút/IP`**: `POST /api/v1/auth/login`, `/refresh`, `/introspect`, `POST /api/v1/devices/authenticate`, `POST /api/v1/users`.
-     - **`60 req/phút/IP`**: Toàn bộ `/api/v1/public/**`.
-     - Khi vượt giới hạn trả HTTP `429` (mã `4029 TOO_MANY_REQUESTS`) kèm header `Retry-After`. Header `X-Forwarded-For` chỉ được tin cậy khi `remoteAddr` là loopback hoặc nằm trong `${security.rate-limit.trusted-proxies}` *(chống giả mạo IP)*.
-   - **Tuyến đường công khai**: `OPTIONS /**`, `/actuator/health`, `/actuator/info`, 6 `POST` public endpoints trên, `GET /api/v1/public/**`, và `/ws-aiot/**` *(kiểm soát tiếp ở STOMP interceptor)*.
+      - **`10 req/phút/IP`**: `POST /api/v1/auth/login`, `/refresh`, `/introspect`, `/logout`, `POST /api/v1/devices/authenticate`, `POST /api/v1/users`.
+      - **`60 req/phút/IP`**: `/api/v1/public/**` và `/ws-aiot/**`.
+      - Khi vượt giới hạn trả HTTP `429` (mã `4029 TOO_MANY_REQUESTS`) kèm header `Retry-After`. Header `X-Forwarded-For` được duyệt từ phải sang trái và chỉ tin cậy khi `remoteAddr` khớp loopback hoặc CIDR trong `${security.rate-limit.trusted-proxies}` *(chống giả mạo IP)*.
+    - **Tuyến đường công khai**: `OPTIONS /**`, `/actuator/health`, `/actuator/info`, 5 `POST` auth/device endpoints (`/login`, `/introspect`, `/logout`, `/refresh`, `/devices/authenticate`), `GET /api/v1/public/**`, và `/ws-aiot/**` *(kiểm soát tiếp ở STOMP interceptor; `POST /api/v1/users` yêu cầu `MANAGE_USERS`)*.
 
 2. **Mặt phẳng Danh tính & Phiên JWT (`HS512` & Refresh Token Rotation)**:
    - Thuật toán ký: `HMAC-SHA512` (yêu cầu `${JWT_SECRET}` tối thiểu **64 ký tự**).
@@ -27,7 +27,7 @@
 
 3. **Mặt phẳng IoT & WebSocket STOMP**:
    - **Mosquitto Broker ACL ([`acl.conf`](../../mosquitto/config/acl.conf))**: `allow_anonymous false`. Tài khoản thiết bị đăng nhập với `username = hardwareId` bị khóa bởi `pattern write devices/%u/telemetry`, `pattern write devices/%u/status`, `pattern read devices/%u/command`.
-    - **STOMP (`StompChannelInterceptor`)**: `CONNECT` đòi JWT hợp lệ trừ khi client gửi `X-Public-Kiosk: true` *(khi đó chỉ được subscribe `/topic/public/rooms/*`)*. Kênh `/topic/alerts` yêu cầu đồng thời `VIEW_ALERTS` + `VIEW_ALL_ZONES`; kênh `/topic/zones/{zoneId}/alerts` (`^/topic/zones/[^/]+/alerts$`) yêu cầu `VIEW_ALERTS` kèm kiểm tra `ZoneAccessService` theo `assignedZones` (trừ khi có `VIEW_ALL_ZONES`). Kênh `/topic/rooms/*` yêu cầu quyền `READ_SENSOR_DATA` và không phải `DEVICE`; mọi frame **`SEND` tới `/topic/*` từ client đều bị từ chối**.
+    - **STOMP (`StompChannelInterceptor`)**: `CONNECT` đòi JWT hợp lệ trừ khi client gửi `X-Public-Kiosk: true` *(khi đó chỉ được subscribe `/topic/public/rooms/*` với phòng công khai, không phải `BOOK_STORAGE` hoặc `publicVisible=false`)*. Kênh `/topic/alerts` yêu cầu đồng thời `VIEW_ALERTS` + `VIEW_ALL_ZONES`; kênh `/topic/zones/{zoneId}/alerts` yêu cầu `VIEW_ALERTS` + `ZoneAccessService`; kênh `/topic/rooms/{roomId}/telemetry` yêu cầu `READ_SENSOR_DATA`, không phải `DEVICE` và kiểm tra `ZoneAccessService#canAccessRoom`; các topic ngoài whitelist bị từ chối mặc định (deny-by-default), và mọi frame **`SEND` tới `/topic/*` từ client đều bị từ chối**.
 
 ---
 
@@ -54,7 +54,7 @@
 | `VIEW_ALL_ZONES` | ✅ | ✅ | — | — | — | — | — | Truy cập toàn bộ phân khu không phụ thuộc `assignedZones` |
 | `EDIT_FURNITURE` | ✅ | ✅ | — | ✅ | — | — | — | Chỉnh sửa bố trí nội thất 1:100 |
 
-> **Lưu ý kiểm chứng / Code Note:** Việc kiểm tra quyền tại Backend `@PreAuthorize`, `ZoneAccessService`, `StompChannelInterceptor` và Frontend `capabilities.ts` dựa hoàn toàn vào **Permission** (không fallback theo tên Role `ADMIN`/`LIBRARIAN`/`ZONE_MANAGER`/`MAINTENANCE`/`USER` ngoại trừ thao tác phá hủy `DELETE /rooms/{id}` và `DELETE /devices/{id}` vẫn yêu cầu `ADMIN`, và `ADMIN` được khóa bắt buộc giữ `MANAGE_ROLES` + `MANAGE_USERS` — mã lỗi `2009`). Khi khởi động ở profile `prod` / `production`, nếu thiếu `INITIAL_ADMIN_PASSWORD`, `ApplicationInitConfig` sẽ ném `IllegalStateException` và dừng ứng dụng ngay; ở môi trường non-prod, nếu bỏ trống biến này sẽ tự sinh mật khẩu ngẫu nhiên 16 ký tự và in 1 lần ra log console.
+> **Lưu ý kiểm chứng / Code Note:** Việc kiểm tra quyền tại Backend `@PreAuthorize`, `ZoneAccessService`, `StompChannelInterceptor` và Frontend `capabilities.ts` dựa hoàn toàn vào **Permission** (không fallback theo tên Role ngoại trừ thao tác phá hủy `DELETE /rooms/{id}` và `DELETE /devices/{id}` vẫn yêu cầu `ADMIN`, và `ADMIN` được khóa giữ `MANAGE_ROLES` + `MANAGE_USERS` — mã lỗi `2009`). Trên profile `prod` (`app.seed.sync-existing-roles=false`), không ghi đè role/permission đã tồn tại trong DB khi khởi động lại. Mọi profile ngoài `dev`/`local`/`test` (bao gồm cả profile rỗng — fail-closed) sẽ dừng ứng dụng với `IllegalStateException` nếu thiếu `INITIAL_ADMIN_PASSWORD`.
 
 ---
 
@@ -67,5 +67,5 @@
 | :--- | :--- | :--- | :--- |
 | [`AlertServiceImpl`](../../src/main/java/com/example/AIoTLibTQB/service/AlertServiceImpl.java) | Có quyền **`VIEW_ALL_ZONES`** *(mặc định `ADMIN`, `LIBRARIAN`)* | Mọi tài khoản thiếu `VIEW_ALL_ZONES` (`ZONE_MANAGER`, `MAINTENANCE`, `VIEWER`...) | Đọc `/alerts` & `/unread-count` trả rỗng (`__none__`); gọi `acknowledge` / `resolve` / `workflow` ngoài zone bị chặn `4031`. |
 | [`DeviceService`](../../src/main/java/com/example/AIoTLibTQB/service/DeviceService.java) | Có quyền **`VIEW_ALL_ZONES`** *(ở `getAll`, `getById`, `getByZone`)* | Mọi tài khoản đọc thiết bị thiếu `VIEW_ALL_ZONES` (`ZONE_MANAGER`, `MAINTENANCE`...) | Chỉ trả các thiết bị thuộc `assignedZones` hoặc ném `4031 ZONE_ACCESS_DENIED`. |
-| [`TelemetryService`](../../src/main/java/com/example/AIoTLibTQB/service/TelemetryService.java) | `latest`, `buckets`, `summary`: chỉ kiểm tra `READ_SENSOR_DATA` *(không lọc zone)*<br>Raw history (`/device/{id}`, `/room/{id}`): kiểm tra `READ_SENSOR_DETAIL` + **`VIEW_ALL_ZONES`** | Mọi tài khoản đọc raw history thiếu `VIEW_ALL_ZONES` (`ZONE_MANAGER`...) | Kiểm tra `device.getZoneId()` trong `assignedZones` trên endpoint raw (chặn `4031` nếu ngoài quyền). |
+| [`TelemetryService`](../../src/main/java/com/example/AIoTLibTQB/service/TelemetryService.java) & [`TelemetryController`](../../src/main/java/com/example/AIoTLibTQB/controller/TelemetryController.java) | Có **`READ_SENSOR_DATA`** + **`VIEW_ALL_ZONES`** (và `READ_SENSOR_DETAIL` cho raw history `<= 24h`) | Mọi endpoint `latest`, `buckets`, `overview/summary`, và raw history thiếu `VIEW_ALL_ZONES` | Kiểm tra `ZoneAccessService#assertDevice` / `assertRoom` và lọc `/overview/summary` theo `ZoneScope` (chặn `4031`). |
 | [`AlertEmailNotificationService`](../../src/main/java/com/example/AIoTLibTQB/service/AlertEmailNotificationService.java) | User active có email + quyền **`VIEW_ALL_ZONES`** | User active thiếu `VIEW_ALL_ZONES` | Chỉ gửi email cảnh báo khi `assignedZones` chứa `alert.zoneId`. |

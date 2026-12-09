@@ -6,35 +6,34 @@
 
 ## 1. Kiến Trúc Container & Giới Hạn Tài Nguyên / Docker Compose Topology & Resource Limits
 
-**[VI]** Hệ thống dùng Docker Compose gồm `5` dịch vụ chạy mặc định + `1` dịch vụ gỡ lỗi tùy chọn (`--profile dev` / `debug`), chuẩn hóa quay vòng log (`json-file`, `max-size: 10m`, `max-file: 3`), container non-root (`appuser`, `nextjs`, `node`) và JVM flag `-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0`.  
-**[EN]** The stack runs `5` default services + `1` optional debug UI (`--profile dev` / `debug`), enforcing `json-file` log rotation (`10m × 3`), non-root container users (`appuser`, `nextjs`, `node`), and container-aware JVM memory limits (`MaxRAMPercentage=75.0`).
+**[VI]** Hệ thống dùng Docker Compose gồm `5` dịch vụ chạy mặc định + `1` dịch vụ gỡ lỗi tùy chọn (`--profile dev` / `debug`), chuẩn hóa quay vòng log (`json-file`, `max-size: 10m`, `max-file: 3`), container non-root (`appuser`, `nextjs`, `node`) và JVM flag `-XX:+UseContainerSupport -XX:MaxRAMPercentage=60.0 -XX:MaxMetaspaceSize=160m -XX:+ExitOnOutOfMemoryError`.  
+**[EN]** The stack runs `5` default services + `1` optional debug UI (`--profile dev` / `debug`), enforcing `json-file` log rotation (`10m × 3`), non-root container users (`appuser`, `nextjs`, `node`), and container-aware JVM memory limits (`MaxRAMPercentage=60.0`, `MaxMetaspaceSize=160m`, `ExitOnOutOfMemoryError`).
 
 | Service (`container_name`) | Base Image | CPU / RAM Limit | Volumes / Persistent Data | Healthcheck |
 | :--- | :--- | :---: | :--- | :--- |
-| **`mongodb`** (`aiot_mongodb`) | `mongo:8.0` | `1.50 CPU` / `1024M` | `aiot_mongo_data` (`/data/db`) | `mongosh db.adminCommand('ping')` (10s) |
-| **`mongo-express`** *(profile `dev/debug`)* | `mongo-express:1.0.2` | `0.50 CPU` / `256M` | — | HTTP `:8081` (15s) |
-| **`mosquitto`** (`aiot_mosquitto`) | `eclipse-mosquitto:2.0` | `0.50 CPU` / `256M` | `aiot_mosquitto_data`, `aiot_mosquitto_log`, bind `mosquitto.conf` & `acl.conf` (`${MQTT_BIND_HOST:-0.0.0.0}:1883:1883`) | `mosquitto_sub $SYS/broker/version` (10s) |
+| **`mongodb`** (`aiot_mongodb`) | `mongo:8.0` (`--wiredTigerCacheSizeGB 0.4`) | `1.50 CPU` / `1024M` | `aiot_mongo_data` (`/data/db`) | `mongosh db.adminCommand('ping')` (10s) |
+| **`mongo-express`** *(profile `dev/debug`)* | `mongo-express:1.0.2` | `0.50 CPU` / `256M` | — | `nc -z 127.0.0.1 8081` (15s) |
+| **`mosquitto`** (`aiot_mosquitto`) | `eclipse-mosquitto:2.0` | `0.50 CPU` / `256M` | `aiot_mosquitto_data`, bind `mosquitto.conf` (dev) hoặc `mosquitto.prod.conf` + `certs/mqtt` (prod MQTTS `:8883`) & `acl.conf` | Dev: `mosquitto_sub $SYS/broker/version` (10s); Prod: `nc -z 127.0.0.1 1883 && nc -z 127.0.0.1 8883` |
 | **`backend`** (`aiot_backend`) | `eclipse-temurin:21-jre-alpine` | `1.50 CPU` / `1024M` | — | `wget http://localhost:8080/actuator/health` (10s) |
-| **`frontend`** (`aiot_frontend`) | `node:20-alpine` (Next standalone) | `1.00 CPU` / `512M` | — | `wget http://127.0.0.1:3000` (15s) |
-| **`simulator`** (`aiot_simulator`) | `node:20-alpine` | `0.50 CPU` / `256M` | — | Chờ `backend` & `mosquitto` healthy |
+| **`frontend`** (`aiot_frontend`) | `node:22-alpine` (Next standalone) | `1.00 CPU` / `512M` | — | `wget http://127.0.0.1:3000` (15s) |
+| **`simulator`** (`aiot_simulator`) | `node:22-alpine` | `0.50 CPU` / `256M` | — | `kill -0 1` (15s), chờ `backend` & `mosquitto` healthy |
 
-> **Lưu ý Mosquitto Provisioning & Bind Port:** [`docker-compose.yml`](../../docker-compose.yml) mở cổng MQTT qua `"${MQTT_BIND_HOST:-0.0.0.0}:1883:1883"` để mạch ESP32 trong LAN kết nối trực tiếp; trên VPS công cộng chỉ chạy cục bộ, đặt `MQTT_BIND_HOST=127.0.0.1` trong `.env`. Khi khởi động, entrypoint trong [`docker-compose.yml`](../../docker-compose.yml) tạo lại `/mosquitto/data/password.txt` cho `aiot_backend`, `admin`, và vòng lặp `26` mã thiết bị mẫu dùng chung `MQTT_DEVICE_PASSWORD`. Khi gắn phần cứng thực địa mới ngoài danh sách này, cần chạy `mosquitto_passwd` bổ sung user `<hardwareId>` và reload Mosquitto (`kill -HUP`).
+> **Lưu ý Mosquitto Provisioning & Bind Port:** [`docker-compose.yml`](../../docker-compose.yml) mặc định bind `"${MQTT_BIND_HOST:-127.0.0.1}:1883:1883"` (đặt `MQTT_BIND_HOST=0.0.0.0` chỉ khi test ESP32 trong LAN dev). Ở [`docker-compose.prod.yml`](../../docker-compose.prod.yml), Mosquitto khóa plaintext `:1883` trong loopback nội bộ container, chỉ mở **MQTTS TLS 1.2/1.3** trên `${MQTTS_BIND_HOST:-0.0.0.0}:8883:8883` và đặt `SEED_DEMO_MQTT_DEVICES=${SEED_DEMO_MQTT_DEVICES:-false}` (chỉ seed 23 node demo khi bật simulator). Khi gắn phần cứng thực địa mới, dùng [`deploy/mqtt-device-user.sh`](../../deploy/mqtt-device-user.sh) (`add`, `rotate`, `revoke --kick`, `list`).
 
 ---
 
 ## 2. Lưu Ý Quan Trọng Khi Build Frontend Cho Môi Trường Khác Localhost / Build-Time Public URLs
 
-- Trong [`frontend/Dockerfile`](../../frontend/Dockerfile) và [`docker-compose.yml`](../../docker-compose.yml), hai biến `NEXT_PUBLIC_API_BASE_URL` (mặc định `http://localhost:8080/api/v1`) và `NEXT_PUBLIC_WS_URL` (mặc định `ws://localhost:8080/ws-aiot`) được nhúng ở giai đoạn **`ARG` / `builder` (`npm run build`)**.
-- Nếu triển khai qua Reverse Proxy cùng tên miền hoặc qua Unified Gateway (`:4000`), cần truyền tường minh giá trị rỗng (`NEXT_PUBLIC_API_BASE_URL=""` và `NEXT_PUBLIC_WS_URL=""` — hoặc URL công khai đích) trong `.env` trước khi chạy `docker compose up -d --build frontend` để trình duyệt tự nối `${window.location.origin}/api/v1` và `${ws|wss}://${window.location.host}/ws-aiot` thay vì gọi về `localhost:8080` của máy khách.
+- Trong [`frontend/Dockerfile`](../../frontend/Dockerfile) và [`docker-compose.yml`](../../docker-compose.yml), hai biến `NEXT_PUBLIC_API_BASE_URL` và `NEXT_PUBLIC_WS_URL` mặc định để **rỗng (`""`)** ở giai đoạn **`ARG` / `builder` (`npm run build`)** để trình duyệt tự nối relative origin (`/api/v1` và `/ws-aiot`), còn SSR proxy qua `INTERNAL_BACKEND_URL` (mặc định `http://backend:8080` trong Compose).
 
 ---
 
 ## 3. Chia Sẻ Public Web Nhanh Qua Cloudflare Tunnel / Cloudflare Quick Tunnel (`:4000`)
 
 ```text
-[Remote Browser] --(HTTPS/WSS)--> [Cloudflare Edge] --> [cloudflared] --> [gateway.js :4000]
-                                                                            ├── /api/*, /ws-*, /actuator/* --> Backend (:8080)
-                                                                            └── /*                         --> Frontend (:3000)
+[Remote Browser] --(HTTPS/WSS)--> [Cloudflare Edge] --> [cloudflared] --> [gateway.js 127.0.0.1:4000]
+                                                                            ├── /api/*, /ws-* --> Backend (:8080)
+                                                                            └── /*            --> Frontend (:3000)
 ```
 
 **[VI]** [`tools/cloudflared/gateway.js`](../../tools/cloudflared/gateway.js) hợp nhất Backend (`:8080`) và Frontend (`:3000`) qua cổng duy nhất **`:4000`** (hỗ trợ cả HTTP và `upgrade` WebSocket thô TCP) để phát nhanh bản demo ra Internet mà không cần tên miền riêng hay mở port modem.  
@@ -62,13 +61,14 @@
 > **Tệp cấu hình / Workflow Files:** [`.github/workflows/ci-cd.yml`](../../.github/workflows/ci-cd.yml), [`docker-compose.prod.yml`](../../docker-compose.prod.yml).
 
 ```text
-[PR / Push main] ─► CI (Backend ./mvnw test │ Frontend typecheck+vitest+build │ Simulator npm test)
+[PR / Push main] ─► Secret Scan (Gitleaks) + CI (Backend ./mvnw test │ Frontend lint+typecheck+vitest+npm audit+build │ Simulator npm audit+npm test)
                         │
-                        ▼ (chỉ trên push main hoặc workflow_dispatch)
-                 Build & Push 3 Docker images lên ghcr.io (tag :sha-<7> & :latest)
+                        ▼ (chỉ trên push main hoặc workflow_dispatch; kiểm tra NEXT_PUBLIC_* không chứa localhost)
+                 Build & Push 3 Docker images đa kiến trúc (amd64/arm64) lên ghcr.io (:sha-<7> & :latest) + Trivy image scan
                         │
-                        ▼ (tự động bỏ qua nếu chưa khai báo VPS_HOST / VPS_USER / VPS_SSH_KEY)
-                 SSH Deploy lên VPS (sync compose + mosquitto config, docker compose pull & up --no-build, kiểm tra healthcheck)
+                        ▼ (GitHub Environment: production; bỏ qua nếu chưa khai báo VPS_HOST / VPS_USER / VPS_SSH_KEY)
+                 SSH Deploy lên VPS (StrictHostKeyChecking=yes, sync compose/deploy/mosquitto, backup image tag cũ,
+                 ./deploy/up.sh, smoke test HTTPS & /actuator/* -> 404, tự động rollback nếu lỗi)
 ```
 
 ### Biến & Secrets cần cấu hình trên GitHub (`Settings -> Secrets and variables -> Actions`)
@@ -80,18 +80,20 @@
 | `VPS_USER` | **Secret / Variable** | Khi bật VPS deploy | Tài khoản Linux trên VPS (nằm trong group `docker`). |
 | `VPS_PORT` | **Variable / Secret** | Tùy chọn *(mặc định `22`)* | Cổng SSH của VPS. |
 | `VPS_DEPLOY_PATH` | **Variable / Secret** | Tùy chọn *(mặc định `~/aiotlibtqb`)* | Thư mục triển khai chứa `.env` trên VPS. |
-| `VPS_SSH_KNOWN_HOSTS` | **Secret / Variable** | Khuyến nghị | Kết quả `ssh-keyscan -H <VPS_HOST>` để bật `StrictHostKeyChecking=yes`. |
-| `VPS_ENABLE_SIMULATOR` | **Variable** | Tùy chọn *(mặc định `false`)* | Đặt `true` để bật `--profile simulator` trên môi trường demo/staging. |
-| `NEXT_PUBLIC_API_BASE_URL` | **Variable** | Tùy chọn *(mặc định rỗng `""`)* | Để trống nếu dùng Reverse Proxy cùng tên miền; hoặc đặt URL public API (vd `https://api.example.com/api/v1`). |
-| `NEXT_PUBLIC_WS_URL` | **Variable** | Tùy chọn *(mặc định rỗng `""`)* | Để trống nếu dùng Reverse Proxy cùng tên miền; hoặc đặt URL WebSocket (vd `wss://api.example.com/ws-aiot`). |
+| `VPS_SSH_KNOWN_HOSTS` | **Secret / Variable** | **Bắt buộc** khi bật VPS deploy | Kết quả `ssh-keyscan -H <VPS_HOST>` (`StrictHostKeyChecking=yes`; pipeline từ chối deploy nếu thiếu). |
+| `VPS_ENABLE_SIMULATOR` | **Variable** | Tùy chọn *(mặc định `false`)* | Đặt `true` để bật `--profile simulator` và `SEED_DEMO_MQTT_DEVICES=true` trên môi trường demo/staging. |
+| `NEXT_PUBLIC_API_BASE_URL` | **Variable** | Tùy chọn *(mặc định rỗng `""`)* | Để trống nếu dùng Reverse Proxy cùng tên miền; hoặc đặt URL public API (cấm `localhost`/`127.0.0.1`). |
+| `NEXT_PUBLIC_WS_URL` | **Variable** | Tùy chọn *(mặc định rỗng `""`)* | Để trống nếu dùng Reverse Proxy cùng tên miền; hoặc đặt URL WebSocket `wss://` (cấm `localhost`/`127.0.0.1`). |
 
 ### Chuẩn bị VPS lần đầu (One-Time Bootstrap)
-1. Cài Docker Engine (`24+`) & Docker Compose plugin (`v2.20+`), thêm user deploy vào group `docker`.
-2. Tạo thư mục triển khai và tệp `.env` chứa secret thật (**CI/CD không bao giờ ghi đè `.env`**):
+1. Cài Docker Engine (`24+`) & Docker Compose plugin (`v2.24.0+`, bắt buộc để hỗ trợ `!reset`), thêm user deploy vào group `docker`.
+2. Tạo thư mục triển khai và sinh tệp `.env` chứa secret thật (**CI/CD không bao giờ ghi đè `.env`**):
    ```bash
    mkdir -p ~/aiotlibtqb && cd ~/aiotlibtqb
-   # Copy .env.example (hoặc tạo thủ công) rồi đặt JWT_SECRET (>= 64 ký tự), MONGO_ROOT_PASSWORD, MQTT_*, INITIAL_ADMIN_PASSWORD, CORS_ALLOWED_ORIGINS
-   nano .env
+   # Dùng ./deploy/generate-env.sh <domain> [simulator|none] [acme-email] (từ .env.production.example)
+   # hoặc tạo thủ công với JWT_SECRET (>= 64 ký tự), MONGO_*, MQTT_*, INITIAL_ADMIN_PASSWORD, BACKUP_ENCRYPTION_KEY
+   ./deploy/generate-env.sh aiotlib.duckdns.org none ops@example.edu.vn
+   ./deploy/generate-mqtt-certs.sh aiotlib.duckdns.org
    ```
 3. Thêm public key tương ứng với `VPS_SSH_KEY` vào `~/.ssh/authorized_keys` trên VPS.
 4. Push lên nhánh `main` (hoặc bấm **Run workflow** tại tab Actions) để tự động build, push GHCR và deploy.
@@ -109,13 +111,14 @@ IMAGE_TAG=sha-<commit-7-ky-tu> docker compose -f docker-compose.yml -f docker-co
 
 Hệ thống đã có sẵn bộ cấu hình production một máy chủ (dùng chung cho Oracle Cloud Always Free hoặc mọi VPS Ubuntu):
 
-- **Reverse Proxy & HTTPS tự động**: [`docker-compose.prod.yml`](../../docker-compose.prod.yml) gỡ publish trực tiếp cổng `8080`/`3000` của backend/frontend và bổ sung dịch vụ **`caddy`** ([`deploy/Caddyfile`](../../deploy/Caddyfile)) phục vụ `80`/`443`, tự cấp chứng chỉ Let's Encrypt theo biến `DOMAIN` và định tuyến `/api/*`, `/ws-aiot*` về `backend:8080`, phần còn lại về `frontend:3000`.
-- **Rate-Limit Trusted Proxy**: `caddy` được gán IP tĩnh `172.28.0.10` trên mạng `aiot_app_net` khớp với `SECURITY_RATELIMIT_TRUSTEDPROXIES=172.28.0.10` để bộ giới hạn tần suất đọc đúng IP thật từ `X-Forwarded-For`.
-- **Template & Sinh Secret**: [`.env.production.example`](../../.env.production.example) và [`deploy/generate-env.sh`](../../deploy/generate-env.sh) sinh ngẫu nhiên toàn bộ mật khẩu và `JWT_SECRET` (128 ký tự hex).
-- **Sao lưu & Khôi phục MongoDB**: [`deploy/backup-mongo.sh`](../../deploy/backup-mongo.sh) (hỗ trợ cron hằng ngày và tự xóa bản cũ theo `BACKUP_RETENTION_DAYS`) và [`deploy/restore-mongo.sh`](../../deploy/restore-mongo.sh).
+- **Reverse Proxy & HTTPS tự động**: [`docker-compose.prod.yml`](../../docker-compose.prod.yml) gỡ publish trực tiếp cổng `8080`/`3000` của backend/frontend và bổ sung dịch vụ **`caddy`** ([`deploy/Caddyfile`](../../deploy/Caddyfile)) phục vụ `80`/`443`, tự cấp chứng chỉ Let's Encrypt theo `DOMAIN`/`ACME_EMAIL`, chặn công khai `/actuator` & `/actuator/*` trả `404`, giới hạn `request_body max_size 1MB`, và định tuyến `/api/*`, `/ws-aiot`, `/ws-aiot/*` về `backend:8080`, phần còn lại về `frontend:3000`.
+- **Rate-Limit Trusted Proxy**: `caddy` được gán IP tĩnh `172.28.0.10` trên mạng `aiot_app_net` khớp với `SECURITY_RATE_LIMIT_TRUSTED_PROXIES=172.28.0.10/32` để bộ giới hạn tần suất đọc đúng IP thật từ `X-Forwarded-For`.
+- **Template, Secret & MQTTS TLS**: [`.env.production.example`](../../.env.production.example), [`deploy/generate-env.sh`](../../deploy/generate-env.sh) và [`deploy/generate-mqtt-certs.sh`](../../deploy/generate-mqtt-certs.sh) sinh ngẫu nhiên toàn bộ mật khẩu, `JWT_SECRET` (128 ký tự hex), `BACKUP_ENCRYPTION_KEY` và chứng chỉ MQTTS `:8883` (TLS 1.2/1.3).
+- **Sao lưu mã hóa & Khôi phục MongoDB + DR**: [`deploy/backup-mongo.sh`](../../deploy/backup-mongo.sh) (mã hóa AES-256-CBC/age, kèm DR bundle cho cấu hình/chứng chỉ Mosquitto, hỗ trợ đẩy offsite qua `BACKUP_RCLONE_REMOTE` và tự dọn theo `BACKUP_RETENTION_DAYS`), [`deploy/install-backup-cron.sh`](../../deploy/install-backup-cron.sh) (cài cron non-root + `logrotate`), và [`deploy/restore-mongo.sh`](../../deploy/restore-mongo.sh).
 - **Hướng dẫn chi tiết từng bước cho Oracle Cloud**: xem [oracle-cloud-free-deploy.md](./oracle-cloud-free-deploy.md).
 
 ### Hạng mục nâng cao vẫn cần bổ sung khi vận hành quy mô lớn
-- Bật MQTTS (`:8883` TLS) trên Mosquitto nếu kết nối thiết bị ESP32 thật qua Internet công cộng.
-- Cấu hình SMTP server chính thức cho tính năng gửi Email cảnh báo (`ALERT_EMAIL_ENABLED=true`, `spring.mail.host/port/username/password`).
+- Nâng cấp xác thực MQTTS từ server-auth TLS + username/password lên **mTLS** (`require_certificate true`, chứng chỉ client riêng cho từng ESP32) nếu cần mức định danh thiết bị bằng phần cứng/PKI.
+- Cấu hình SMTP server chính thức cho tính năng gửi Email cảnh báo (`ALERT_EMAIL_ENABLED=true`, `SPRING_MAIL_HOST/PORT/USERNAME/PASSWORD`).
+- Cấu hình lưu trữ sao lưu offsite tự động (`BACKUP_RCLONE_REMOTE`) ra S3/Object Storage hoặc Google Drive tách khỏi VPS.
 

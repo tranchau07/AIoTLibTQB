@@ -30,7 +30,7 @@
 ### 2.2. Người dùng — [`UserController`](../../src/main/java/com/example/AIoTLibTQB/controller/UserController.java) (`/api/v1/users`)
 | Method & Path | Quyền / Auth (`UserService`) | Chi tiết / Notes |
 | :--- | :--- | :--- |
-| `POST /api/v1/users` | Public *(Rate limit 10/phút)* | `UserCreationRequest`: `username` `>= 6`, `password` `8..72`, `phone`, `email`; `roles` & `assignedZones` chỉ có hiệu lực khi caller có quyền `MANAGE_USERS` (khách tự đăng ký bị gắn `USER` và `assignedZones` rỗng); mọi phần tử trong `assignedZones` phải thuộc `app.zone.definitions` (`3009`). |
+| `POST /api/v1/users` | `MANAGE_USERS` *(Rate limit 10/phút)* | `UserCreationRequest`: `username` `>= 6`, `password` `8..72`, `phone`, `@Email email`, `roles`, `assignedZones` (kiểm tra `3009`). |
 | `GET /api/v1/users` | `MANAGE_USERS` | `page`, `size`, `sortBy` *(whitelist: `username`, `createdAt`, `email`)*, `sortDir`. Trả `PageResponse<UserResponse>`. |
 | `GET /api/v1/users/myInfo` | Authenticated | Trả thông tin tài khoản hiện tại. |
 | `POST /api/v1/users/change-password` | Authenticated | `PasswordChangeRequest`: `oldPassword`, `newPassword` (`8..72`). Thu hồi token cũ qua `credentialsUpdatedAt`. |
@@ -69,7 +69,7 @@
 | `GET /api/v1/devices/{id}` | `VIEW_DEVICE_STATUS` hoặc `MANAGE_DEVICES` | Chi tiết trạm đo (`DeviceResponse` gồm `lastWifiRssi`; bị chặn `4031 ZONE_ACCESS_DENIED` ngoài `assignedZones` nếu thiếu `VIEW_ALL_ZONES`). |
 | `GET /api/v1/devices/zone/{zoneId}` | `VIEW_DEVICE_STATUS` hoặc `MANAGE_DEVICES` | Danh sách thiết bị theo zone (bị chặn `4031` ngoài `assignedZones` nếu thiếu `VIEW_ALL_ZONES`). |
 | `POST /api/v1/devices/authenticate` | Public *(Rate limit 10/phút)* | `DeviceAuthRequest` (`hardwareId`, `apiKey`) → trả Device JWT `8h`. |
-| `POST /api/v1/devices/{id}/heartbeat` | `WRITE_SENSOR_DATA` hoặc `MANAGE_DEVICES` | Cập nhật `lastSeenAt` thủ công qua HTTP. |
+| `POST /api/v1/devices/{id}/heartbeat` | `WRITE_SENSOR_DATA` *(chủ sở hữu `deviceId` nếu dùng `DEVICE` JWT)* | Cập nhật `lastSeenAt` qua HTTP (yêu cầu `device.isActive=true`). |
 
 ### 2.6. Cảnh báo & Workflow — [`AlertController`](../../src/main/java/com/example/AIoTLibTQB/controller/AlertController.java) (`/api/v1/alerts`)
 | Method & Path | Quyền / Auth | Chi tiết / Notes |
@@ -81,15 +81,15 @@
 | `PATCH /api/v1/alerts/{id}/workflow` | `ACKNOWLEDGE_ALERT` hoặc `MANAGE_ALERT_CONFIG` | `AlertWorkflowUpdateRequest` (`workflowStatus`: `NEW/ACKNOWLEDGED/IN_PROGRESS/RESOLVED`, `assignedTo`, `handlingNote`, `snoozeMinutes`). |
 
 ### 2.7. Chuỗi thời gian & Tổng hợp — [`TelemetryController`](../../src/main/java/com/example/AIoTLibTQB/controller/TelemetryController.java) (`/api/v1/telemetry`)
-- **Dữ liệu tổng hợp / thời gian thực — yêu cầu `READ_SENSOR_DATA`** *(không lọc zone vì bản đồ phòng là chỉ số công khai chung thư viện)*:
+- **Dữ liệu tổng hợp / thời gian thực — yêu cầu `READ_SENSOR_DATA` + kiểm tra `ZoneAccessService`**:
   - `GET /api/v1/telemetry/device/{deviceId}/latest` & `GET /api/v1/telemetry/room/{roomId}/latest`
-  - `GET /api/v1/telemetry/room/{roomId}/buckets` (`interval`: `15m` | `1h` | `1d`, mặc định `1h`; **bắt buộc** truyền cả `start` và `end` với `start < end`, lỗi `7001 INVALID_TIME_RANGE` nếu thiếu/sai; tối đa `1000` buckets — lỗi `7002`). `BucketDataPoint` tổng hợp `avg`/`min`/`max` cho `comfortScore`, `temp`, `humidity`, `noise`, `pm25`, `lux` và `co2` (`co2Avg`, `co2Min`, `co2Max`).
-  - `GET /api/v1/telemetry/overview/summary` → `TelemetrySummaryResponse` (`totalRooms`, `optimalRoomsCount`, `averageComfortScore`, `overallGrade`, `bestRoom`, `attentionRoom`, `worstRoom`).
-- **Dữ liệu chi tiết raw — yêu cầu `READ_SENSOR_DETAIL`** *(kiểm tra `ZoneAccessService` theo `assignedZones`, trả `4031` nếu thiếu `VIEW_ALL_ZONES` và thiết bị/phòng nằm ngoài phân khu)*:
-  - `GET /api/v1/telemetry/device/{deviceId}` & `GET /api/v1/telemetry/room/{roomId}` (`start`, `end` chuẩn ISO-8601 UTC; mặc định 1 giờ gần nhất nếu bỏ trống)
+  - `GET /api/v1/telemetry/room/{roomId}/buckets` (`interval`: `15m` | `1h` | `1d`, mặc định `1h`; **bắt buộc** truyền cả `start` và `end` với `start < end`, lỗi `7001`; tối đa `1000` buckets — lỗi `7002`).
+  - `GET /api/v1/telemetry/overview/summary` → `TelemetrySummaryResponse` (lọc theo `ZoneScope` và ngưỡng `Room.targetComfortScore`).
+- **Dữ liệu chi tiết raw — yêu cầu `READ_SENSOR_DETAIL` + `ZoneAccessService`**:
+  - `GET /api/v1/telemetry/device/{deviceId}` & `GET /api/v1/telemetry/room/{roomId}` (`start`, `end` ISO-8601 UTC; giới hạn tối đa `24h` và `2000` bản ghi/truy vấn).
 
 ### 2.8. Cổng Công Khai Kiosk & Actuator — [`PublicController`](../../src/main/java/com/example/AIoTLibTQB/controller/PublicController.java) (`/api/v1/public`, `/actuator`)
-- Public GET *(Rate limit `60 req/phút/IP`)*:
+- Public GET *(Rate limit `60 req/phút/IP`, ẩn hoàn toàn phòng `BOOK_STORAGE` hoặc `publicVisible=false`)*:
   - `GET /api/v1/public/rooms?floor=` → `List<PublicRoomStatusResponse>`
   - `GET /api/v1/public/rooms/{id}/latest` → `PublicRoomStatusResponse`
   - `GET /api/v1/public/rooms/{id}/furniture` → `RoomFurnitureResponse` *(`PublicController` truy vấn trực tiếp `roomFurnitureLayoutRepository`, lọc bỏ item `IOT_NODE`, đặt `auditHistory = []` và không gán `updatedBy`)*

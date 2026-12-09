@@ -5,14 +5,15 @@ Tài liệu này hướng dẫn từng bước đưa **AIoTLibTQB** lên máy ch
 ## Kiến trúc sau khi deploy
 
 ```text
-Internet (TCP 80/443, UDP 443)
-  └── aiot_caddy (172.28.0.10, TLS Let's Encrypt)
-        ├── /api/*, /ws-aiot*  ──> aiot_backend:8080  (không publish ra ngoài)
-        └── /*                 ──> aiot_frontend:3000 (không publish ra ngoài)
+Internet (TCP 80/443, UDP 443, TCP 8883 MQTTS)
+  ├── aiot_caddy (172.28.0.10, TLS Let's Encrypt)
+  │     ├── /actuator, /actuator/*   ──> 404 (chặn công khai)
+  │     ├── /api/*, /ws-aiot, /ws-aiot/* ──> aiot_backend:8080 (không publish ra ngoài)
+  │     └── /*                       ──> aiot_frontend:3000 (không publish ra ngoài)
+  └── aiot_mosquitto:8883            (MQTTS TLS 1.2/1.3, cổng 1883 khóa nội bộ container)
 
-Nội bộ host / kiểm soát qua tường lửa OCI:
-  ├── aiot_mongodb:27017  (chỉ 127.0.0.1, volume aiot_mongo_data)
-  └── aiot_mosquitto:1883 (mặc định MQTT_BIND_HOST=0.0.0.0; giữ đóng :1883 trên OCI Security List hoặc đặt MQTT_BIND_HOST=127.0.0.1 trong .env nếu chỉ chạy nội bộ)
+Nội bộ Docker (không publish ra host):
+  └── aiot_mongodb:27017       (mạng aiot_db_net internal: true, volume aiot_mongo_data)
 ```
 
 ---
@@ -22,19 +23,20 @@ Nội bộ host / kiểm soát qua tường lửa OCI:
 1. Đăng ký/đăng nhập tài khoản **Oracle Cloud Free Tier** (cần thẻ thanh toán để xác minh, không trừ phí khi dùng tài nguyên gắn nhãn *Always Free*).
 2. Vào **Compute → Instances → Create instance**:
    - **Image**: Ubuntu `24.04` (hoặc `22.04`) Minimal/Standard.
-   - **Shape**: chọn **Ampere** (`VM.Standard.A1.Flex`), gán `2 OCPU` và `12 GB RAM` (hoặc tối đa `4 OCPU / 24 GB RAM` trong hạn mức Always Free). Nếu gặp lỗi *Out of capacity*, đổi **Availability Domain** hoặc thử lại sau vài giờ.
+   - **Shape**: chọn **Ampere** (`VM.Standard.A1.Flex`), gán tối thiểu `2 OCPU` và `6–12 GB RAM` (tổng giới hạn bộ nhớ 5 service Production là `2944M`; **không** chạy Production trên AMD Micro `1 GB RAM` do rủi ro OOM/swap thrashing). Nếu gặp lỗi *Out of capacity*, đổi **Availability Domain** hoặc thử lại sau vài giờ.
    - **Networking**: chọn VCN mặc định, bật **Assign a public IPv4 address**.
    - **Add SSH keys**: tải xuống file private key (`.key`) để đăng nhập SSH.
 3. Sau khi VM ở trạng thái **Running**, ghi lại **Public IPv4 Address**.
 
-## Bước 2: Mở cổng 80 và 443 trên Oracle Cloud Console
+## Bước 2: Mở cổng 80, 443 và 8883 trên Oracle Cloud Console
 
 1. Tại trang chi tiết VM, bấm vào tên **Subnet** → bấm vào **Default Security List**.
-2. Bấm **Add Ingress Rules** và thêm 3 rule sau (Source CIDR: `0.0.0.0/0`):
-   - **TCP** port `80` (HTTP — phục vụ xác thực Let's Encrypt và chuyển hướng sang HTTPS).
-   - **TCP** port `443` (HTTPS + WebSocket `wss://`).
-   - **UDP** port `443` (HTTP/3 QUIC cho Caddy, tùy chọn).
-3. **Không** mở cổng `8080`, `3000`, `27017` hay `1883` ra `0.0.0.0/0`.
+2. Bấm **Add Ingress Rules** và thêm các rule sau:
+   - **TCP** port `80` (`0.0.0.0/0` — xác thực Let's Encrypt và chuyển hướng HTTPS).
+   - **TCP** port `443` (`0.0.0.0/0` — HTTPS + WebSocket `wss://`).
+   - **UDP** port `443` (`0.0.0.0/0` — HTTP/3 QUIC cho Caddy, tùy chọn).
+   - **TCP** port `8883` (khuyến nghị giới hạn Source CIDR về IP mạng thư viện — MQTTS TLS 1.2/1.3 cho thiết bị ESP32).
+3. **Tuyệt đối không** mở cổng `8080`, `3000`, `27017` hay plaintext `1883` ra ngoài.
 
 ## Bước 3: Trỏ tên miền miễn phí (DuckDNS)
 
@@ -62,30 +64,35 @@ chmod +x deploy/*.sh
 ```
 
 > [!IMPORTANT]
-> Ubuntu image của Oracle có sẵn rule `REJECT` trong `iptables`, nên script `setup-oracle-ubuntu.sh` sẽ chèn rule mở TCP 80/443 và UDP 443 phía trước rule `REJECT` rồi lưu lại bằng `netfilter-persistent`.
+> Ubuntu image của Oracle có sẵn rule `REJECT` trong `iptables`, nên script `setup-oracle-ubuntu.sh` cài Docker Engine + Docker Compose plugin (`v2.24.0+`, bắt buộc cho `!reset`), chèn rule mở TCP 80/443/8883 và UDP 443 phía trước rule `REJECT` rồi lưu lại bằng `netfilter-persistent`.
 > Sau khi chạy xong, **đăng xuất SSH (`exit`) và đăng nhập lại** để user `ubuntu` nhận quyền nhóm `docker`.
 
 ## Bước 5: Sinh file `.env` production an toàn
 
 ```bash
 cd ~/aiotlibtqb
-./deploy/generate-env.sh aiotlibtqb.duckdns.org simulator
+./deploy/generate-env.sh aiotlibtqb.duckdns.org none ops@example.edu.vn
 ```
 
-- Thay `aiotlibtqb.duckdns.org` bằng tên miền thật của bạn.
-- Tham số thứ hai:
-  - `simulator`: bật container giả lập cảm biến để có dữ liệu chạy thử (nhớ đảm bảo giao diện thể hiện rõ dữ liệu mô phỏng).
-  - `none`: tắt simulator khi chỉ dùng cảm biến thật hoặc muốn tiết kiệm tài nguyên.
-- Script tự sinh ngẫu nhiên toàn bộ mật khẩu và `JWT_SECRET` (128 ký tự hex), lưu `.env` với quyền `600`.
-- `docker-compose.yml` mặc định `MQTT_BIND_HOST=0.0.0.0`, nên nếu không kết nối node ESP32 qua Internet công cộng, hãy giữ đóng cổng `1883` trong OCI Security List (Bước 2) và có thể thêm `MQTT_BIND_HOST=127.0.0.1` vào `.env`.
+- Tham số 1: tên miền thật của bạn (`aiotlibtqb.duckdns.org`).
+- Tham số 2:
+  - `none` *(khuyến nghị cho production)*: tắt simulator và đặt `SEED_DEMO_MQTT_DEVICES=false`.
+  - `simulator`: bật container giả lập cảm biến và tự đặt `SEED_DEMO_MQTT_DEVICES=true` để có dữ liệu chạy thử (nhớ đảm bảo giao diện thể hiện rõ dữ liệu mô phỏng).
+- Tham số 3 *(tùy chọn)*: `[acme-email]` dùng đăng ký thông báo gia hạn chứng chỉ Let's Encrypt (mặc định `admin@<DOMAIN>`).
+- Script tự sinh ngẫu nhiên toàn bộ mật khẩu, `JWT_SECRET` (128 ký tự hex) và `BACKUP_ENCRYPTION_KEY`, lưu `.env` với quyền `600`.
+- Sinh chứng chỉ TLS nội bộ (CA 10 năm + Server Cert) cho MQTTS cổng `8883` (chỉ chạy 1 lần trước lần khởi chạy đầu tiên):
+  ```bash
+  ./deploy/generate-mqtt-certs.sh aiotlibtqb.duckdns.org
+  ```
+  *(Nhúng tệp `deploy/certs/mqtt/ca.crt` vào firmware ESP32-S3 để xác thực MQTTS.)*
 - Xem mật khẩu tài khoản quản trị `admin` khởi tạo lần đầu:
   ```bash
   grep INITIAL_ADMIN_PASSWORD .env
   ```
 
-## Bước 6: Build và khởi chạy hệ thống
+## Bước 6: Kéo ảnh đa kiến trúc và khởi chạy hệ thống
 
-Trên VM ARM64 (`VM.Standard.A1.Flex`), build trực tiếp tại máy chủ để dùng image native `arm64` (nhanh và ổn định, đồng thời nhúng đúng `DOMAIN` vào bundle frontend):
+CI/CD đã build ảnh đa kiến trúc (`linux/amd64,linux/arm64`) trên GHCR và để rỗng `NEXT_PUBLIC_*` (dùng same-origin qua Caddy). Khởi chạy bằng lệnh:
 
 ```bash
 cd ~/aiotlibtqb
@@ -93,7 +100,7 @@ cd ~/aiotlibtqb
 ```
 
 > [!NOTE]
-> `docker-compose.prod.yml` cũng tương thích với ảnh dựng sẵn từ GHCR (`docker compose -f docker-compose.yml -f docker-compose.prod.yml pull && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build`) khi triển khai trên máy chủ `amd64`.
+> Script `deploy/up.sh` tự động chờ MongoDB `healthy`, khởi tạo user `aiot_app` (`ensure-mongo-app-user.sh`) và tạo `@TimeSeries` `telemetry_records` (TTL 90 ngày) cùng toàn bộ 20 index (`ensure-mongo-schema.sh`). Nếu cần build trực tiếp trên máy chủ thay vì pull GHCR, truyền thêm cờ `./deploy/up.sh --local-build`.
 
 Kiểm tra trạng thái các container và chứng chỉ HTTPS:
 ```bash
@@ -107,7 +114,7 @@ Mở trình duyệt truy cập `https://aiotlibtqb.duckdns.org`:
 - Kiểm tra `/floorplan` cập nhật realtime (WebSocket đi qua `wss://<DOMAIN>/ws-aiot`).
 - Kiểm tra cổng `8080` và `3000` không thể truy cập trực tiếp từ bên ngoài.
 
-## Bước 7: Cài lịch sao lưu MongoDB hằng ngày
+## Bước 7: Cài lịch sao lưu MongoDB mã hóa hằng ngày & DR offsite
 
 Chạy thử sao lưu một lần ngay sau khi hệ thống chạy ổn định:
 ```bash
@@ -116,17 +123,21 @@ cd ~/aiotlibtqb
 ls -lh backups/
 ```
 
-Thêm cron chạy lúc 02:00 mỗi ngày (tự giữ lại `BACKUP_RETENTION_DAYS=7` ngày gần nhất):
+> [!TIP]
+> `backup-mongo.sh` tự mã hóa bản dump bằng `BACKUP_ENCRYPTION_KEY` (`.archive.gz.enc` hoặc `.archive.gz.age`), tạo thêm gói DR cấu hình/chứng chỉ Mosquitto và có thể đẩy tự động ra Object Storage/S3/Google Drive nếu cấu hình `BACKUP_RCLONE_REMOTE` trong `.env`.
+
+Cài lịch cron non-root hằng ngày (`02:00`, giữ `BACKUP_RETENTION_DAYS=7` ngày) kèm quay vòng log `logrotate`:
 ```bash
-(crontab -l 2>/dev/null; echo "0 2 * * * /home/ubuntu/aiotlibtqb/deploy/backup-mongo.sh >> /home/ubuntu/aiotlibtqb/backups/cron.log 2>&1") | crontab -
+./deploy/install-backup-cron.sh
 crontab -l
 ```
 
-### Khôi phục dữ liệu từ bản sao lưu
+### Khôi phục dữ liệu từ bản sao lưu đã mã hóa
 ```bash
 cd ~/aiotlibtqb
-./deploy/restore-mongo.sh backups/mongo-aiot_identity_db-<YYYYMMDD-HHMMSS>.archive.gz
+./deploy/restore-mongo.sh backups/mongo-aiot_identity_db-<YYYYMMDD-HHMMSS>.archive.gz.enc
 ```
+*(Nếu dùng `age`, truyền file `.archive.gz.age`; đặt `BACKUP_ENCRYPTION_KEY` khớp với lúc sao lưu trong `.env`.)*
 
 ## Cập nhật phiên bản mới
 
@@ -141,6 +152,6 @@ git pull origin main
 | Triệu chứng | Nguyên nhân & cách xử lý |
 | :--- | :--- |
 | Caddy không xin được chứng chỉ TLS | Kiểm tra DNS đã trỏ đúng IP công khai chưa (`getent hosts <DOMAIN>`), và đã mở TCP 80/443 ở cả **Oracle Security List** lẫn `iptables` trên VM. |
-| Frontend báo lỗi CORS hoặc gọi nhầm `localhost:8080` | `NEXT_PUBLIC_*` là build-arg. Chạy lại `./deploy/up.sh` (có `--build`) sau khi sửa `DOMAIN` trong `.env`. |
-| Quá giới hạn đăng nhập 429 cho mọi người dùng | Kiểm tra `aiot_caddy` đang dùng đúng IP `172.28.0.10` (`docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' aiot_caddy`) khớp với `SECURITY_RATELIMIT_TRUSTEDPROXIES=172.28.0.10`. |
-| Muốn bật/tắt simulator sau khi đã chạy | Sửa `COMPOSE_PROFILES=simulator` (hoặc để trống `COMPOSE_PROFILES=`) trong `.env`, sau đó chạy lại `./deploy/up.sh`. |
+| Frontend báo lỗi CORS hoặc gọi nhầm `localhost:8080` | Kiểm tra GitHub Variables `NEXT_PUBLIC_API_BASE_URL` và `NEXT_PUBLIC_WS_URL` đang để rỗng (same-origin qua Caddy), sau đó kéo ảnh mới hoặc chạy `./deploy/up.sh --local-build`. |
+| Quá giới hạn đăng nhập 429 cho mọi người dùng | Kiểm tra `aiot_caddy` đang dùng đúng IP `172.28.0.10` (`docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' aiot_caddy`) khớp với `SECURITY_RATE_LIMIT_TRUSTED_PROXIES=172.28.0.10/32`. |
+| Muốn bật/tắt simulator sau khi đã chạy | Sửa đồng bộ `COMPOSE_PROFILES=simulator` + `SEED_DEMO_MQTT_DEVICES=true` (hoặc để trống `COMPOSE_PROFILES=` + `SEED_DEMO_MQTT_DEVICES=false`) trong `.env`, sau đó chạy lại `./deploy/up.sh`. |

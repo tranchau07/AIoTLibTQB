@@ -1,6 +1,6 @@
 # Kịch bản Quay Nghiệm thu Hệ thống AIoTLibTQB (10 Clip Chức năng)
 
-Tài liệu này là **storyboard chi tiết từng bước** dùng cho buổi quay video nghiệm thu hoặc trình bày trực tiếp trước hội đồng, bao phủ **toàn bộ 17 màn hình** của hệ thống **AIoTLibTQB** (Thư viện Tạ Quang Bửu). Tài liệu đồng bộ hoàn toàn với bộ công cụ quay tự động tại [tools/acceptance-recorder/](file:///home/antigravity/tranchau07/AIoTLibTQB/tools/acceptance-recorder/README.md).
+Tài liệu này là **storyboard chi tiết từng bước** dùng cho buổi quay video nghiệm thu hoặc trình bày trực tiếp trước hội đồng, bao phủ **toàn bộ 17 màn hình** của hệ thống **AIoTLibTQB** (Thư viện Tạ Quang Bửu). Tài liệu đồng bộ hoàn toàn với bộ công cụ quay tự động tại [tools/acceptance-recorder/](../../tools/acceptance-recorder/README.md).
 
 ---
 
