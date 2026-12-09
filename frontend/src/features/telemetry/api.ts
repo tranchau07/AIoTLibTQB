@@ -15,24 +15,66 @@ export const telemetryApi = {
       `/telemetry/room/${encodeURIComponent(roomId)}/latest`
     ),
 
+  getRoomsLatest: async (
+    roomIds?: readonly string[],
+    options?: { signal?: AbortSignal }
+  ): Promise<Record<string, TelemetryResponse | null>> => {
+    const cleanIds = (roomIds ?? []).filter((id) => id && !id.startsWith('PRESET_'));
+    const query =
+      cleanIds.length > 0
+        ? `?roomIds=${encodeURIComponent(cleanIds.join(','))}`
+        : '';
+    try {
+      return await httpClient.get<Record<string, TelemetryResponse | null>>(
+        `/telemetry/rooms/latest${query}`,
+        { signal: options?.signal }
+      );
+    } catch (err) {
+      const isAbort =
+        err instanceof Error && err.name === 'AbortError';
+      const httpStatus =
+        err && typeof err === 'object' && 'httpStatus' in err
+          ? (err as { httpStatus?: number }).httpStatus
+          : undefined;
+      const shouldFallback =
+        !isAbort &&
+        cleanIds.length > 0 &&
+        (httpStatus === 404 || httpStatus === undefined);
+      if (!shouldFallback) {
+        throw err;
+      }
+      const entries = await Promise.all(
+        cleanIds.map(async (id) => {
+          const val = await telemetryApi.getRoomLatest(id);
+          return [id, val] as const;
+        })
+      );
+      return Object.fromEntries(entries);
+    }
+  },
+
   getDeviceLatest: (deviceId: string) =>
     httpClient.get<TelemetryResponse | null>(
       `/telemetry/device/${encodeURIComponent(deviceId)}/latest`
     ),
 
-  getRoomBuckets: (params: {
-    roomId: string;
-    interval: BucketInterval;
-    start: string;
-    end: string;
-  }) => {
+  getRoomBuckets: (
+    params: {
+      roomId: string;
+      interval: BucketInterval;
+      start: string;
+      end: string;
+    },
+    options?: { signal?: AbortSignal }
+  ) => {
     const search = new URLSearchParams({
       interval: params.interval,
       start: params.start,
       end: params.end,
     });
     return httpClient.get<TelemetryBucketResponse>(
-      `/telemetry/room/${encodeURIComponent(params.roomId)}/buckets?${search.toString()}`
+      `/telemetry/room/${encodeURIComponent(params.roomId)}/buckets?${search.toString()}`,
+      { signal: options?.signal }
     );
   },
 

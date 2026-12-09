@@ -137,9 +137,10 @@ export function escapeCsvCell(
   value: string | number | null | undefined
 ): string {
   if (value === null || value === undefined) return '';
+  if (typeof value === 'number' && !Number.isFinite(value)) return '';
   let str = String(value);
   const startsWithFormulaTrigger =
-    /^[=+\-@\t\r]/.test(str) && !/^-\d+(\.\d+)?$/.test(str);
+    /^\s*[=+\-@|\t\r]/.test(str) && !/^\s*-\d+(\.\d+)?$/.test(str);
   if (startsWithFormulaTrigger) {
     str = `'${str}`;
   }

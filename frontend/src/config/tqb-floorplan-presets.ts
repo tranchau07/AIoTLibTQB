@@ -2100,14 +2100,7 @@ export function resolveRoomPreset(
 
   const lowerName = room.name.toLowerCase();
   const byName = floorPresets.find(
-    (p) =>
-      p.name.toLowerCase() === lowerName ||
-      (lowerName.includes('multimedia') &&
-        p.name.toLowerCase().includes('multimedia')) ||
-      (lowerName.includes('sảnh') && p.name.toLowerCase().includes('sảnh')) ||
-      (lowerName.includes('truyền thống') &&
-        p.name.toLowerCase().includes('truyền thống')) ||
-      (lowerName.includes('nhập') && p.name.toLowerCase().includes('nhập'))
+    (p) => p.name.toLowerCase() === lowerName
   );
   if (byName) return byName;
 
@@ -2122,14 +2115,7 @@ export function resolveRoomPolygon(
   const existing = room.boundaryPolygon;
 
   if (existing && existing.length >= 3) {
-    const isLegacySeedBox =
-      existing.length === 4 &&
-      ['ROOM_001', 'ROOM_101', 'ROOM_102', 'ROOM_201', 'ROOM_301', 'ROOM_302'].includes(
-        room.code.trim().toUpperCase()
-      );
-    if (!isLegacySeedBox) {
-      return existing;
-    }
+    return existing;
   }
 
   if (preset) {
@@ -2148,17 +2134,21 @@ export function synthesizeAnonymousMicroZones(
   roomTelemetry: TelemetryResponse | null | undefined,
   indexOnFloor = 0
 ): readonly AnonymousMicroZone[] {
+  if (!roomTelemetry || roomTelemetry.isSynthetic) {
+    return [];
+  }
+
   const preset = resolveRoomPreset(room, indexOnFloor);
   const polygon = resolveRoomPolygon(room, indexOnFloor);
 
-  const baseTemp = roomTelemetry?.environment?.temperature ?? 23.2;
-  const baseHum = roomTelemetry?.environment?.humidity ?? 54.0;
-  const baseLux = roomTelemetry?.environment?.lux ?? 380;
-  const baseCo2 = roomTelemetry?.environment?.co2 ?? 540;
-  const basePm25 = roomTelemetry?.airQuality?.pm2_5 ?? 16.0;
-  const baseNoise = roomTelemetry?.acoustics?.noiseAvg ?? 41.5;
-  const baseRssi = roomTelemetry?.wifiRssi ?? -58;
-  const baseComfort = roomTelemetry?.comfortScore?.overall ?? 84;
+  const baseTemp = roomTelemetry.environment?.temperature ?? 23.2;
+  const baseHum = roomTelemetry.environment?.humidity ?? 54.0;
+  const baseLux = roomTelemetry.environment?.lux ?? 380;
+  const baseCo2 = roomTelemetry.environment?.co2 ?? 540;
+  const basePm25 = roomTelemetry.airQuality?.pm2_5 ?? 16.0;
+  const baseNoise = roomTelemetry.acoustics?.noiseAvg ?? 41.5;
+  const baseRssi = roomTelemetry.wifiRssi ?? -58;
+  const baseComfort = roomTelemetry.comfortScore?.overall ?? 84;
 
   if (preset && preset.readingBays.length > 0) {
     return preset.readingBays.map((bay) => {

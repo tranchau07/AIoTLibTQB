@@ -1,5 +1,7 @@
 import { create } from 'zustand';
+import { authApi } from '@/features/auth/api';
 import { registerAuthTokenAccessor } from '@/lib/http/client';
+import { defaultRefreshCoordinator } from '@/lib/http/refresh-queue';
 import {
   buildCapabilities,
   type CapabilityMatrix,
@@ -195,5 +197,28 @@ stompManager.configure(
   () => ({
     hasAllZones: useAuthStore.getState().capabilities.hasAllZones,
     assignedZones: useAuthStore.getState().user?.assignedZones ?? [],
-  })
+  }),
+  async () => {
+    const currentRefresh = useAuthStore.getState().refreshToken;
+    if (!currentRefresh) {
+      useAuthStore.getState().clearSession();
+      return false;
+    }
+    try {
+      const refreshed = await defaultRefreshCoordinator.executeRefresh(() =>
+        authApi.refresh({ token: currentRefresh })
+      );
+      useAuthStore
+        .getState()
+        .setTokens(
+          refreshed.token,
+          refreshed.refreshToken,
+          useAuthStore.getState().isKioskSession
+        );
+      return true;
+    } catch {
+      useAuthStore.getState().clearSession();
+      return false;
+    }
+  }
 );

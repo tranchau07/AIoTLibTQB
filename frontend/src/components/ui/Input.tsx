@@ -52,7 +52,7 @@ export interface InputProps
 }
 
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  function Input({ hasError = false, className = '', ...rest }, ref) {
+  function InputInner({ hasError = false, className = '', ...rest }, ref) {
     return (
       <input
         ref={ref}
@@ -74,7 +74,7 @@ export interface TextareaProps
 }
 
 export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
-  function Textarea({ hasError = false, className = '', ...rest }, ref) {
+  function TextareaInner({ hasError = false, className = '', ...rest }, ref) {
     return (
       <textarea
         ref={ref}

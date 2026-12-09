@@ -88,7 +88,7 @@ export default function AdminRolesPage() {
     }
   }, [rolesQuery.data]);
 
-  const roles = rolesQuery.data ?? [];
+  const roles = useMemo(() => rolesQuery.data ?? [], [rolesQuery.data]);
   const permissions = permissionsQuery.data ?? [];
 
   const dirtyRoleNames = useMemo(() => {

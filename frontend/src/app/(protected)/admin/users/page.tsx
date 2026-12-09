@@ -66,8 +66,11 @@ export default function AdminUsersPage() {
   const [page, setPage] = useState(0);
   const pageSize = 10;
 
-  const usersQuery = useUsersQuery({ page, size: pageSize });
-  const rolesQuery = useRolesQuery(capabilities.canManageUsers);
+  const usersQuery = useUsersQuery(
+    { page, size: pageSize },
+    capabilities.canManageUsers
+  );
+  const rolesQuery = useRolesQuery(capabilities.canManageRoles);
   const zonesQuery = useZonesQuery(capabilities.canManageUsers);
   const zoneOptions = (zonesQuery.data ?? []).map((z) => ({
     id: z.id,

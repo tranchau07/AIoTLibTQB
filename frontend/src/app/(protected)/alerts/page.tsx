@@ -53,6 +53,7 @@ import { formatDateTime } from '@/lib/format/datetime';
 import { formatThresholdComparison } from '@/lib/format/metrics';
 import { parseRoomDisplay } from '@/lib/format/roomDisplay';
 import { ApiError } from '@/lib/http/error-mapper';
+import { useStompConnectionState } from '@/lib/realtime/use-room-stream';
 import type { AlertResponse, AlertStatus, AlertType } from '@/types/api';
 
 const PAGE_SIZE = 10;
@@ -87,6 +88,7 @@ function isAlertValueExceeding(alert: AlertResponse): boolean {
 
 export default function AlertsCenterPage() {
   const capabilities = useAuthStore((s) => s.capabilities);
+  const stompConnected = useStompConnectionState();
   const { locale, t } = useI18n();
   const { pushToast, audioMuted, setAudioMuted } = useToast();
 
@@ -97,7 +99,11 @@ export default function AlertsCenterPage() {
   const [page, setPage] = useState<number>(0);
   const [detailAlertId, setDetailAlertId] = useState<string | null>(null);
 
-  const unreadCountQuery = useUnreadAlertsCountQuery(capabilities.canViewAlerts);
+  const fallbackPollingMs = stompConnected ? (false as const) : 15000;
+  const unreadCountQuery = useUnreadAlertsCountQuery(
+    capabilities.canViewAlerts,
+    fallbackPollingMs
+  );
   const roomsQuery = useRoomsQuery(
     { page: 0, size: 100 },
     capabilities.canViewAlerts
@@ -120,7 +126,11 @@ export default function AlertsCenterPage() {
     [selectedRoomId, selectedType, selectedStatus, sortBy, page]
   );
 
-  const alertsQuery = useAlertsQuery(filterParams, capabilities.canViewAlerts);
+  const alertsQuery = useAlertsQuery(
+    filterParams,
+    capabilities.canViewAlerts,
+    fallbackPollingMs
+  );
   const updateWorkflowMutation = useUpdateAlertWorkflowMutation();
 
   const rooms = useMemo(

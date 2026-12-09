@@ -1,4 +1,8 @@
-import type { HeatmapLayerMetric } from '@/config/thresholds';
+import {
+  evaluateMetricStatus,
+  resolveRoomThresholds,
+  type HeatmapLayerMetric,
+} from '@/config/thresholds';
 import type { Point2D, RoomThresholdConfig, RoomType } from '@/types/api';
 import { type IdwSamplePoint } from './idw';
 import {
@@ -132,7 +136,7 @@ export const METRIC_LAYER_META: Record<HeatmapLayerMetric, MetricLayerDisplayMet
     unitLabel: '%RH',
     normalRangeVi: '40–60%RH',
     attentionThresholdVi: 'Kho sách ≥ 58%RH',
-    criticalThresholdVi: 'Kho sách > 60%RH / > 75%RH',
+    criticalThresholdVi: 'Kho sách > 60%RH / > 70%RH',
     storageNoteVi: 'Kho sách áp dụng ngưỡng bảo quản nghiêm ngặt ≤ 60%RH',
   },
   lux: {
@@ -179,7 +183,7 @@ export function getMetricStatusSymbol(
   roomType: RoomType = 'STUDY_ROOM',
   roomThresholds?: RoomThresholdConfig | null
 ): MetricStatusEvaluation {
-  if (value === null || value === undefined || Number.isNaN(value)) {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
     return {
       level: 'NO_DATA',
       symbol: '○',
@@ -189,35 +193,42 @@ export function getMetricStatusSymbol(
     };
   }
 
-  let level: 'NORMAL' | 'WARNING' | 'CRITICAL' = 'NORMAL';
+  const th = resolveRoomThresholds(roomType, roomThresholds);
+  const level = evaluateMetricStatus(layer, value, roomType, roomThresholds);
+  if (level === 'NO_DATA') {
+    return {
+      level: 'NO_DATA',
+      symbol: '○',
+      labelVi: 'Chưa có dữ liệu',
+      isExceedingThreshold: false,
+      thresholdSummaryVi: METRIC_LAYER_META[layer].normalRangeVi,
+    };
+  }
+
   let labelVi = 'Đạt chuẩn';
   let thresholdSummaryVi = METRIC_LAYER_META[layer].normalRangeVi;
 
   switch (layer) {
     case 'comfortScore': {
-      if (value < 60) {
-        level = 'CRITICAL';
+      thresholdSummaryVi = 'Mục tiêu: ≥ 75đ';
+      if (level === 'CRITICAL') {
         labelVi = 'Vượt ngưỡng tiện nghi (< 60đ)';
-      } else if (value < 75) {
-        level = 'WARNING';
+      } else if (level === 'WARNING') {
         labelVi = 'Cần lưu ý (60–74đ)';
       } else {
         labelVi = 'Tiện nghi tốt (≥ 75đ)';
       }
-      thresholdSummaryVi = 'Mục tiêu: ≥ 75đ';
       break;
     }
     case 'noiseAvg': {
-      const critMax =
-        roomThresholds?.noiseAvgMax ??
-        (roomType === 'CIRCULATION_HALL' ? 70 : 65);
-      const warnMax = roomType === 'CIRCULATION_HALL' ? 60 : 50;
-      thresholdSummaryVi = `Chuẩn ${roomType === 'CIRCULATION_HALL' ? 'Sảnh' : 'Phòng đọc'}: < ${warnMax} dBA`;
-      if (value >= critMax) {
-        level = 'CRITICAL';
-        labelVi = `Quá ồn (≥ ${critMax} dBA)`;
-      } else if (value >= warnMax) {
-        level = 'WARNING';
+      const warnMax =
+        roomType === 'CIRCULATION_HALL' || roomType === 'BOOK_STORAGE'
+          ? Math.min(60, th.noiseAvgMax)
+          : Math.min(50, th.noiseAvgMax);
+      thresholdSummaryVi = `Chuẩn ${roomType === 'CIRCULATION_HALL' ? 'Sảnh' : roomType === 'BOOK_STORAGE' ? 'Kho sách' : 'Phòng đọc'}: < ${warnMax} dBA`;
+      if (level === 'CRITICAL') {
+        labelVi = `Quá ồn (≥ ${th.noiseAvgMax} dBA)`;
+      } else if (level === 'WARNING') {
         labelVi = `Ồn nhẹ (≥ ${warnMax} dBA)`;
       } else {
         labelVi = 'Yên tĩnh đạt chuẩn';
@@ -225,46 +236,51 @@ export function getMetricStatusSymbol(
       break;
     }
     case 'temperature': {
-      const tMaxCrit = roomThresholds?.tempMax ?? (roomType === 'BOOK_STORAGE' ? 28.0 : 30.0);
-      const tMaxWarn = roomType === 'BOOK_STORAGE' ? 25.0 : 26.0;
-      const tMin = roomThresholds?.tempMin ?? 19.0;
-      thresholdSummaryVi = `Chuẩn: ${tMin}–${tMaxWarn}°C`;
-      if (value >= tMaxCrit || value < 17.0) {
-        level = 'CRITICAL';
-        labelVi = value >= tMaxCrit ? `Quá nóng (≥ ${tMaxCrit}°C)` : 'Quá lạnh (< 17°C)';
-      } else if (value >= tMaxWarn || value < tMin) {
-        level = 'WARNING';
-        labelVi = value >= tMaxWarn ? `Hơi ấm (≥ ${tMaxWarn}°C)` : `Hơi lạnh (< ${tMin}°C)`;
+      const tMaxWarn =
+        roomType === 'BOOK_STORAGE'
+          ? Math.min(22.0, th.tempMax)
+          : Math.min(26.0, th.tempMax);
+      thresholdSummaryVi = `Chuẩn: ${th.tempMin}–${tMaxWarn}°C`;
+      if (level === 'CRITICAL') {
+        labelVi =
+          value >= th.tempMax
+            ? `Quá nóng (≥ ${th.tempMax}°C)`
+            : `Quá lạnh (< ${Math.min(17.0, th.tempMin)}°C)`;
+      } else if (level === 'WARNING') {
+        labelVi =
+          value >= tMaxWarn
+            ? `Hơi ấm (≥ ${tMaxWarn}°C)`
+            : `Hơi lạnh (< ${th.tempMin}°C)`;
       } else {
         labelVi = 'Nhiệt độ lý tưởng';
       }
       break;
     }
     case 'humidity': {
-      const hMaxStorage = roomThresholds?.humidityMax ?? 60.0;
       if (roomType === 'BOOK_STORAGE') {
-        thresholdSummaryVi = `Kho sách: 40–${hMaxStorage}%RH`;
-        if (value > hMaxStorage || value < 32) {
-          level = 'CRITICAL';
+        thresholdSummaryVi = `Kho sách: ${th.humidityMin}–${th.humidityMax}%RH`;
+        if (level === 'CRITICAL') {
           labelVi =
-            value > hMaxStorage
-              ? `Vượt ngưỡng bảo quản (> ${hMaxStorage}%RH)`
-              : 'Quá khô cho bảo quản sách (< 32%RH)';
-        } else if (value >= 57.5 || value < 38) {
-          level = 'WARNING';
+            value > th.humidityMax
+              ? `Vượt ngưỡng bảo quản (> ${th.humidityMax}%RH)`
+              : `Quá khô cho bảo quản sách (< ${Math.min(32.0, th.humidityMin)}%RH)`;
+        } else if (level === 'WARNING') {
           labelVi = `Sát ngưỡng bảo quản (${value.toFixed(1)}%RH)`;
         } else {
           labelVi = 'Đạt chuẩn bảo quản sách';
         }
       } else {
-        const hMax = roomThresholds?.humidityMax ?? 75.0;
-        thresholdSummaryVi = `Phòng đọc: 38–65%RH`;
-        if (value > hMax || value < 30) {
-          level = 'CRITICAL';
-          labelVi = value > hMax ? `Ẩm quá cao (> ${hMax}%RH)` : 'Quá khô (< 30%RH)';
-        } else if (value > 65 || value < 35) {
-          level = 'WARNING';
-          labelVi = value > 65 ? 'Hơi ẩm (> 65%RH)' : 'Hơi khô (< 35%RH)';
+        thresholdSummaryVi = `Phòng đọc: ${th.humidityMin}–${Math.min(65.0, th.humidityMax)}%RH`;
+        if (level === 'CRITICAL') {
+          labelVi =
+            value > th.humidityMax
+              ? `Ẩm quá cao (> ${th.humidityMax}%RH)`
+              : `Quá khô (< ${Math.min(30.0, th.humidityMin)}%RH)`;
+        } else if (level === 'WARNING') {
+          labelVi =
+            value > Math.min(65.0, th.humidityMax)
+              ? `Hơi ẩm (> ${Math.min(65.0, th.humidityMax)}%RH)`
+              : `Hơi khô (< ${th.humidityMin}%RH)`;
         } else {
           labelVi = 'Độ ẩm dễ chịu';
         }
@@ -273,12 +289,14 @@ export function getMetricStatusSymbol(
     }
     case 'lux': {
       thresholdSummaryVi = 'Chuẩn đọc sách: 240–650 lx';
-      if (value < 120 || value >= 850) {
-        level = 'CRITICAL';
-        labelVi = value < 120 ? 'Thiếu sáng nghiêm trọng' : 'Chói nắng gắt (≥ 850 lx)';
-      } else if (value < 220 || value > 650) {
-        level = 'WARNING';
-        labelVi = value < 220 ? 'Hơi tối (< 220 lx)' : 'Ánh sáng hơi gắt (> 650 lx)';
+      if (level === 'CRITICAL') {
+        labelVi =
+          value < 120
+            ? 'Thiếu sáng nghiêm trọng'
+            : 'Chói nắng gắt (≥ 850 lx)';
+      } else if (level === 'WARNING') {
+        labelVi =
+          value < 220 ? 'Hơi tối (< 220 lx)' : 'Ánh sáng hơi gắt (> 650 lx)';
       } else {
         labelVi = 'Ánh sáng đạt chuẩn';
       }
@@ -286,11 +304,9 @@ export function getMetricStatusSymbol(
     }
     case 'co2': {
       thresholdSummaryVi = 'Chuẩn thông thoáng: < 800 ppm';
-      if (value >= 1200) {
-        level = 'CRITICAL';
+      if (level === 'CRITICAL') {
         labelVi = 'CO2 cao (≥ 1200 ppm)';
-      } else if (value >= 800) {
-        level = 'WARNING';
+      } else if (level === 'WARNING') {
         labelVi = 'CO2 tăng (800–1199 ppm)';
       } else {
         labelVi = 'Không khí thông thoáng';
@@ -298,13 +314,10 @@ export function getMetricStatusSymbol(
       break;
     }
     case 'pm2_5': {
-      const pmMaxCrit = roomThresholds?.pm25Max ?? 50.0;
-      thresholdSummaryVi = `Chuẩn sạch: < 25 µg/m³`;
-      if (value >= pmMaxCrit) {
-        level = 'CRITICAL';
-        labelVi = `Ô nhiễm bụi cao (≥ ${pmMaxCrit} µg/m³)`;
-      } else if (value >= 25.0) {
-        level = 'WARNING';
+      thresholdSummaryVi = 'Chuẩn sạch: < 25 µg/m³';
+      if (level === 'CRITICAL') {
+        labelVi = `Ô nhiễm bụi cao (≥ ${th.pm25Max} µg/m³)`;
+      } else if (level === 'WARNING') {
         labelVi = 'Bụi mịn tăng (≥ 25 µg/m³)';
       } else {
         labelVi = 'Không khí trong lành';
@@ -313,11 +326,9 @@ export function getMetricStatusSymbol(
     }
     case 'wifiRssi': {
       thresholdSummaryVi = 'Tín hiệu ổn định: ≥ -67 dBm';
-      if (value < -75) {
-        level = 'CRITICAL';
+      if (level === 'CRITICAL') {
         labelVi = 'Sóng rất yếu / mất kết nối';
-      } else if (value < -67) {
-        level = 'WARNING';
+      } else if (level === 'WARNING') {
         labelVi = 'Suy hao tín hiệu (-68..-75 dBm)';
       } else {
         labelVi = 'Kết nối Wi-Fi mạnh';
@@ -394,7 +405,7 @@ export function getContinuousMetricColor(
   layer: HeatmapLayerMetric,
   value: number | null | undefined
 ): [number, number, number, number] {
-  if (value === null || value === undefined || Number.isNaN(value)) {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
     return [241, 243, 244, 0.90];
   }
 
@@ -552,6 +563,7 @@ export interface RenderHeatmapOptions {
   readonly skipDarkBase?: boolean;
   readonly onlyExceedingThreshold?: boolean;
   readonly roomExceedsThreshold?: boolean;
+  readonly skipCache?: boolean;
 }
 
 function applyStaleDesaturation(
@@ -630,18 +642,31 @@ function getSharedOffscreenCanvas(
   return sharedOffscreenCanvas;
 }
 
-const MAX_HEATMAP_CACHE_ENTRIES = 192;
+export const MAX_HEATMAP_CACHE_ENTRIES = 48;
 const HEATMAP_BITMAP_CACHE = new Map<string, HTMLCanvasElement>();
-const EVICTED_CANVAS_POOL: HTMLCanvasElement[] = [];
+
+function releaseCanvasBackingStore(canvas: HTMLCanvasElement | null | undefined): void {
+  if (!canvas) return;
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+export function getHeatmapBitmapCacheSize(): number {
+  return HEATMAP_BITMAP_CACHE.size;
+}
 
 export function clearHeatmapBitmapCache(): void {
+  for (const canvas of HEATMAP_BITMAP_CACHE.values()) {
+    releaseCanvasBackingStore(canvas);
+  }
   HEATMAP_BITMAP_CACHE.clear();
-  EVICTED_CANVAS_POOL.length = 0;
+  releaseCanvasBackingStore(sharedOffscreenCanvas);
+  sharedOffscreenCanvas = null;
 }
 
 function acquireCacheCanvas(width: number, height: number): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  const canvas = EVICTED_CANVAS_POOL.pop() ?? document.createElement('canvas');
+  const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   return canvas;
@@ -664,9 +689,17 @@ function buildHeatmapCacheKey(
   idwSamples: readonly IdwSamplePoint[]
 ): string {
   const sampleParts: string[] = [];
-  for (let i = 0; i < idwSamples.length; i++) {
-    const s = idwSamples[i];
-    sampleParts.push(`${s.x.toFixed(3)},${s.y.toFixed(3)},${s.value.toFixed(2)}`);
+  if (idwSamples.length === 1) {
+    const s = idwSamples[0];
+    const [r, g, b, a] = getContinuousMetricColor(layer, s.value);
+    sampleParts.push(
+      `${s.x.toFixed(3)},${s.y.toFixed(3)},${r},${g},${b},${a.toFixed(2)}`
+    );
+  } else {
+    for (let i = 0; i < idwSamples.length; i++) {
+      const s = idwSamples[i];
+      sampleParts.push(`${s.x.toFixed(3)},${s.y.toFixed(3)},${s.value.toFixed(2)}`);
+    }
   }
   return [
     layer,
@@ -697,15 +730,17 @@ function getCachedHeatmapBitmap(key: string): HTMLCanvasElement | undefined {
 
 function setCachedHeatmapBitmap(key: string, canvas: HTMLCanvasElement): void {
   if (HEATMAP_BITMAP_CACHE.has(key)) {
+    const existing = HEATMAP_BITMAP_CACHE.get(key);
+    if (existing && existing !== canvas) {
+      releaseCanvasBackingStore(existing);
+    }
     HEATMAP_BITMAP_CACHE.delete(key);
   } else if (HEATMAP_BITMAP_CACHE.size >= MAX_HEATMAP_CACHE_ENTRIES) {
     const oldestKey = HEATMAP_BITMAP_CACHE.keys().next().value;
     if (oldestKey !== undefined) {
       const evicted = HEATMAP_BITMAP_CACHE.get(oldestKey);
       HEATMAP_BITMAP_CACHE.delete(oldestKey);
-      if (evicted && EVICTED_CANVAS_POOL.length < 32) {
-        EVICTED_CANVAS_POOL.push(evicted);
-      }
+      releaseCanvasBackingStore(evicted);
     }
   }
   HEATMAP_BITMAP_CACHE.set(key, canvas);
@@ -722,16 +757,30 @@ export function renderWeatherDiffusionHeatmap(
   coverageRadius = 0.26,
   options?: RenderHeatmapOptions
 ): void {
+  if (
+    !pixelVertices ||
+    pixelVertices.length < 3 ||
+    !Number.isFinite(canvasWidth) ||
+    !Number.isFinite(canvasHeight) ||
+    canvasWidth <= 0 ||
+    canvasHeight <= 0
+  ) {
+    return;
+  }
 
   let minX = canvasWidth;
   let maxX = 0;
   let minY = canvasHeight;
   let maxY = 0;
   for (const pv of pixelVertices) {
+    if (!Number.isFinite(pv.x) || !Number.isFinite(pv.y)) continue;
     if (pv.x < minX) minX = pv.x;
     if (pv.x > maxX) maxX = pv.x;
     if (pv.y < minY) minY = pv.y;
     if (pv.y > maxY) maxY = pv.y;
+  }
+  if (maxX <= minX || maxY <= minY) {
+    return;
   }
 
   const roomW = Math.max(10, Math.ceil(maxX - minX));
@@ -780,14 +829,17 @@ export function renderWeatherDiffusionHeatmap(
     fallbackValue !== null
   ) {
     let [r, g, b, a] = getContinuousMetricColor(layer, fallbackValue);
-    if (options?.roomIsStale) {
+    const roomUnavailable = Boolean(
+      options?.roomIsStale || options?.roomIsBlindspot
+    );
+    if (roomUnavailable) {
       [r, g, b, a] = applyStaleDesaturation(r, g, b, a);
     }
     const isHatchNeeded = Boolean(
-      options?.reliabilityMode &&
-        (options?.roomIsReferencePreset || options?.roomIsBlindspot)
+      options?.roomIsBlindspot ||
+        (options?.reliabilityMode && options?.roomIsReferencePreset)
     );
-    const alphaScale = isHatchNeeded ? 0.55 : 0.92;
+    const alphaScale = roomUnavailable ? 0.5 : isHatchNeeded ? 0.55 : 0.92;
     ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${Math.min(1, a * alphaScale).toFixed(2)})`;
     ctx.fillRect(minX, minY, roomW, roomH);
     if (isHatchNeeded) {
@@ -817,29 +869,32 @@ export function renderWeatherDiffusionHeatmap(
     : Math.max(0.08, coverageRadius * 0.60);
   const reliabilityMode = Boolean(options?.reliabilityMode);
   const roomIsStale = Boolean(options?.roomIsStale);
+  const skipCache = Boolean(options?.skipCache);
 
   const blurPx = sigma < 0.09 ? 10 : 16;
   const pad = blurPx;
   const cachedW = Math.max(1, roomW + pad * 2);
   const cachedH = Math.max(1, roomH + pad * 2);
-  const cacheKey = buildHeatmapCacheKey(
-    layer,
-    gridW,
-    gridH,
-    roomW,
-    roomH,
-    minX,
-    minY,
-    canvasWidth,
-    canvasHeight,
-    sigma,
-    revealBlindspots,
-    reliabilityMode,
-    roomIsStale,
-    idwSamples
-  );
+  const cacheKey = skipCache
+    ? ''
+    : buildHeatmapCacheKey(
+        layer,
+        gridW,
+        gridH,
+        roomW,
+        roomH,
+        minX,
+        minY,
+        canvasWidth,
+        canvasHeight,
+        sigma,
+        revealBlindspots,
+        reliabilityMode,
+        roomIsStale,
+        idwSamples
+      );
 
-  const cached = getCachedHeatmapBitmap(cacheKey);
+  const cached = skipCache ? undefined : getCachedHeatmapBitmap(cacheKey);
   if (cached) {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
@@ -864,28 +919,55 @@ export function renderWeatherDiffusionHeatmap(
   const stepX = roomW / (gridW - 1);
   const stepY = roomH / (gridH - 1);
   const aspectFactor = canvasHeight / canvasWidth;
-  const twoSigmaSq = 2 * sigma * sigma;
+  const invTwoSigmaSq = 1 / (2 * sigma * sigma);
+  const stops = WEATHER_PALETTES[layer] || WEATHER_PALETTES.temperature;
+  const firstStop = stops[0];
+  const lastStop = stops[stops.length - 1];
+  const sampleCount = idwSamples.length;
+
+  let singleR = 241;
+  let singleG = 243;
+  let singleB = 244;
+  let singleA = 0.9;
+  if (sampleCount === 1) {
+    const baseColor = getContinuousMetricColor(layer, idwSamples[0].value);
+    if (roomIsStale) {
+      [singleR, singleG, singleB, singleA] = applyStaleDesaturation(
+        baseColor[0],
+        baseColor[1],
+        baseColor[2],
+        baseColor[3]
+      );
+    } else {
+      [singleR, singleG, singleB, singleA] = baseColor;
+    }
+  }
 
   let ptr = 0;
   for (let gy = 0; gy < gridH; gy++) {
-    const curPy = minY + gy * stepY;
-    const curNy = curPy / canvasHeight;
+    const curNy = (minY + gy * stepY) / canvasHeight;
+    const singleDy =
+      sampleCount === 1 ? (curNy - idwSamples[0].y) * aspectFactor : 0;
+    const singleDySq = singleDy * singleDy;
 
     for (let gx = 0; gx < gridW; gx++) {
-      const curPx = minX + gx * stepX;
-      const curNx = curPx / canvasWidth;
+      const curNx = (minX + gx * stepX) / canvasWidth;
 
       let sumWeight = 0;
       let sumVal = 0;
 
-      for (let i = 0; i < idwSamples.length; i++) {
-        const s = idwSamples[i];
-        const dx = curNx - s.x;
-        const dy = (curNy - s.y) * aspectFactor;
-        const distSq = dx * dx + dy * dy;
-        const w = Math.exp(-distSq / twoSigmaSq);
-        sumWeight += w;
-        sumVal += w * s.value;
+      if (sampleCount === 1) {
+        const dx = curNx - idwSamples[0].x;
+        sumWeight = Math.exp(-(dx * dx + singleDySq) * invTwoSigmaSq);
+      } else {
+        for (let i = 0; i < sampleCount; i++) {
+          const s = idwSamples[i];
+          const dx = curNx - s.x;
+          const dy = (curNy - s.y) * aspectFactor;
+          const w = Math.exp(-(dx * dx + dy * dy) * invTwoSigmaSq);
+          sumWeight += w;
+          sumVal += w * s.value;
+        }
       }
 
       const fieldPresence = 1 - Math.exp(-2.2 * sumWeight);
@@ -897,15 +979,69 @@ export function renderWeatherDiffusionHeatmap(
         data[ptr + 2] = 11;
         data[ptr + 3] = Math.round(185 * stripe);
       } else if (fieldPresence > 0.01 && sumWeight > 0.0001) {
-        const val = sumVal / sumWeight;
-        let [r, g, b, a] = getContinuousMetricColor(layer, val);
-        if (roomIsStale) {
-          [r, g, b, a] = applyStaleDesaturation(r, g, b, a);
-        } else if (reliabilityMode) {
-          a =
-            fieldPresence >= 0.55
-              ? Math.max(0.84, a)
-              : Math.min(0.62, a * 0.68);
+        let r: number;
+        let g: number;
+        let b: number;
+        let a: number;
+
+        if (sampleCount === 1) {
+          r = singleR;
+          g = singleG;
+          b = singleB;
+          a = singleA;
+          if (!roomIsStale && reliabilityMode) {
+            a =
+              fieldPresence >= 0.55
+                ? Math.max(0.84, a)
+                : Math.min(0.62, a * 0.68);
+          }
+        } else {
+          const val = sumVal / sumWeight;
+          if (!Number.isFinite(val)) {
+            r = 241;
+            g = 243;
+            b = 244;
+            a = 0.9;
+          } else if (val <= firstStop.val) {
+            r = firstStop.r;
+            g = firstStop.g;
+            b = firstStop.b;
+            a = firstStop.a;
+          } else if (val >= lastStop.val) {
+            r = lastStop.r;
+            g = lastStop.g;
+            b = lastStop.b;
+            a = lastStop.a;
+          } else {
+            r = 100;
+            g = 116;
+            b = 139;
+            a = 0.4;
+            for (let i = 0; i < stops.length - 1; i++) {
+              const s1 = stops[i];
+              const s2 = stops[i + 1];
+              if (val >= s1.val && val <= s2.val) {
+                const t = (val - s1.val) / (s2.val - s1.val);
+                r = Math.round(s1.r + (s2.r - s1.r) * t);
+                g = Math.round(s1.g + (s2.g - s1.g) * t);
+                b = Math.round(s1.b + (s2.b - s1.b) * t);
+                a = s1.a + (s2.a - s1.a) * t;
+                break;
+              }
+            }
+          }
+          if (roomIsStale) {
+            const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            r = Math.round(r * 0.45 + luma * 0.55);
+            g = Math.round(g * 0.45 + luma * 0.55);
+            b = Math.round(b * 0.45 + luma * 0.55);
+            a = a * 0.65;
+          } else if (reliabilityMode) {
+            a =
+              fieldPresence >= 0.55
+                ? Math.max(0.84, a)
+                : Math.min(0.62, a * 0.68);
+          }
         }
 
         data[ptr] = r;
@@ -924,7 +1060,7 @@ export function renderWeatherDiffusionHeatmap(
 
   offCtx.putImageData(imgData, 0, 0);
 
-  const cachedCanvas = acquireCacheCanvas(cachedW, cachedH);
+  const cachedCanvas = skipCache ? null : acquireCacheCanvas(cachedW, cachedH);
   const cachedCtx = cachedCanvas ? cachedCanvas.getContext('2d') : null;
 
   if (cachedCanvas && cachedCtx) {

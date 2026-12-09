@@ -35,6 +35,15 @@ export function useRoomTelemetryStream(
         ['telemetry', 'room-latest', roomId],
         (prev) => mergeRealtimeTelemetry(prev, incoming)
       );
+      queryClient.setQueriesData<Record<string, TelemetryResponse | null>>(
+        { queryKey: ['telemetry', 'rooms-latest'] },
+        (prev) => {
+          if (!prev) return prev;
+          const merged = mergeRealtimeTelemetry(prev[roomId], incoming);
+          if (merged === prev[roomId]) return prev;
+          return { ...prev, [roomId]: merged };
+        }
+      );
       const deviceId = incoming.metadata?.deviceId;
       if (deviceId) {
         queryClient.setQueryData<TelemetryResponse | null>(
@@ -109,7 +118,13 @@ export function useGlobalAlertStream(
   useEffect(() => {
     if (!enabled) return;
 
-    return stompManager.onAlert((incoming) => {
+    const unsubscribeReconnect = stompManager.onReconnect(() => {
+      void queryClient.invalidateQueries({ queryKey: ['alerts'] });
+      void queryClient.invalidateQueries({ queryKey: ['telemetry'] });
+      void queryClient.invalidateQueries({ queryKey: ['rooms'] });
+    });
+
+    const unsubscribeAlert = stompManager.onAlert((incoming) => {
       const scope = zoneScopeRef.current;
       if (
         !isAlertInUserZones(
@@ -215,5 +230,10 @@ export function useGlobalAlertStream(
       void queryClient.invalidateQueries({ queryKey: ['alerts', 'unread-count'] });
       onNewAlertRef.current?.(incoming);
     });
+
+    return () => {
+      unsubscribeReconnect();
+      unsubscribeAlert();
+    };
   }, [enabled, queryClient]);
 }

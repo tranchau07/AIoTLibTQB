@@ -42,7 +42,8 @@ export const roomsApi = {
 
   getPublicFurniture: (id: string) =>
     httpClient.get<RoomFurnitureResponse>(
-      `/public/rooms/${encodeURIComponent(id)}/furniture`
+      `/public/rooms/${encodeURIComponent(id)}/furniture`,
+      { skipAuth: true }
     ),
 
   updateFurniture: (id: string, body: RoomFurnitureUpdateRequest) =>
@@ -53,7 +54,9 @@ export const roomsApi = {
 
   listPublic: (floor?: number) => {
     const query = floor !== undefined ? `?floor=${floor}` : '';
-    return httpClient.get<PublicRoomStatusResponse[]>(`/public/rooms${query}`);
+    return httpClient.get<PublicRoomStatusResponse[]>(`/public/rooms${query}`, {
+      skipAuth: true,
+    });
   },
 
   remove: (id: string) => httpClient.delete<void>(`/rooms/${id}`),

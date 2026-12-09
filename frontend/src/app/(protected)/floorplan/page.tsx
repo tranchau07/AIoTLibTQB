@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import {
   TQB_ROOM_PRESETS,
-  buildPresetFallbackTelemetry,
   getFloorRoomPresets,
   resolveRoomPolygon,
   resolveRoomPreset,
@@ -26,7 +25,11 @@ import {
   resolveRoomHealthMatchesFilter,
   type ManagerStatusFilter,
 } from '@/config/floorplan-hmi.config';
-import { type HeatmapLayerMetric } from '@/config/thresholds';
+import {
+  classifyWifiRssi,
+  resolveRoomThresholds,
+  type HeatmapLayerMetric,
+} from '@/config/thresholds';
 import { UI_TEXT_VI } from '@/messages/vi';
 import { useFloorplanI18n } from '@/i18n';
 import {
@@ -35,10 +38,7 @@ import {
 } from '@/lib/format/roomDisplay';
 import { formatMetrics } from '@/lib/format/metrics';
 import { isTelemetryStale } from '@/lib/format/datetime';
-import {
-  stompManager,
-  upsertRealtimeAlertList,
-} from '@/lib/realtime/stomp-client';
+import { stompManager } from '@/lib/realtime/stomp-client';
 import {
   isAlertInUserZones,
   useRoomTelemetryStream,
@@ -65,7 +65,10 @@ import {
   useUpdateRoomFurnitureMutation,
 } from '@/features/rooms/queries';
 import { useDevicesQuery } from '@/features/devices/queries';
-import { telemetryKeys } from '@/features/telemetry/queries';
+import {
+  telemetryKeys,
+  useRoomsLatestTelemetryQuery,
+} from '@/features/telemetry/queries';
 import { telemetryApi } from '@/features/telemetry/api';
 import {
   FloorplanCanvas,
@@ -225,7 +228,7 @@ export default function FloorplanPage() {
     useState<boolean>(false);
   const [onlyAssignedZones, setOnlyAssignedZones] = useState<boolean>(false);
   const [includeTqbArchitecturePresets, setIncludeTqbArchitecturePresets] =
-    useState<boolean>(true);
+    useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [timeMode, setTimeMode] = useState<FloorplanTimeMode>('live');
   const [typicalHour, setTypicalHour] = useState<number>(15);
@@ -360,21 +363,51 @@ export default function FloorplanPage() {
     }
   }, []);
 
+  const canViewFloorplan =
+    capabilities.canViewFloorplan ||
+    capabilities.canViewAlerts ||
+    capabilities.canViewDevices ||
+    capabilities.canManageRooms ||
+    capabilities.isAdmin;
+
+  const hasOperationalCapabilities =
+    capabilities.isAdmin ||
+    capabilities.isLibrarian ||
+    capabilities.isZoneManager ||
+    capabilities.isMaintenance ||
+    capabilities.canViewAlerts ||
+    capabilities.canViewDevices ||
+    capabilities.canManageRooms ||
+    capabilities.canManageDevices ||
+    capabilities.canEditFurniture;
+
   const effectiveRole: EffectiveRoleView = useMemo(() => {
     if (capabilities.isAdmin) return 'ADMIN';
-    if (capabilities.isMaintenance) return 'MAINTENANCE';
-    if (capabilities.isLibrarian || capabilities.isZoneManager) {
+    if (
+      capabilities.isMaintenance ||
+      (capabilities.canManageDevices &&
+        !capabilities.isLibrarian &&
+        !capabilities.isZoneManager)
+    ) {
+      return 'MAINTENANCE';
+    }
+    if (
+      capabilities.isLibrarian ||
+      capabilities.isZoneManager ||
+      hasOperationalCapabilities ||
+      capabilities.isViewer
+    ) {
       return 'LIBRARIAN';
     }
     return 'USER';
-  }, [capabilities]);
+  }, [capabilities, hasOperationalCapabilities]);
 
   const isStudentView = effectiveRole === 'USER';
-  const isLibrarianView =
-    effectiveRole === 'LIBRARIAN' || effectiveRole === 'ADMIN';
   const isMaintenanceView = effectiveRole === 'MAINTENANCE';
   const canEditFurnitureInCurrentView =
-    capabilities.canEditFurniture && !isStudentView;
+    capabilities.canEditFurniture &&
+    !isStudentView &&
+    !(selectedRoomId?.startsWith('PRESET_') ?? false);
   const hideSensitiveFurniture =
     isStudentView || !capabilities.canViewDevices;
 
@@ -391,25 +424,35 @@ export default function FloorplanPage() {
     setFurnitureErrorMsg(null);
   }, [selectedRoomId]);
 
-  const roomsQuery = useRoomsQuery({
-    page: 0,
-    size: 50,
-    floor: selectedFloor,
-  });
+  const fallbackPollingMs = stompConnected ? (false as const) : 15000;
 
-  const allRoomsQuery = useRoomsQuery({
-    page: 0,
-    size: 100,
-  });
+  const roomsQuery = useRoomsQuery(
+    {
+      page: 0,
+      size: 100,
+      floor: selectedFloor,
+    },
+    canViewFloorplan
+  );
+
+  const allRoomsQuery = useRoomsQuery(
+    {
+      page: 0,
+      size: 100,
+    },
+    canViewFloorplan
+  );
 
   const devicesQuery = useDevicesQuery(
     { page: 0, size: 100 },
-    capabilities.canViewDevices && !isStudentView
+    canViewFloorplan && capabilities.canViewDevices && !isStudentView,
+    fallbackPollingMs
   );
 
   const alertsQuery = useAlertsQuery(
-    { page: 0, size: 50 },
-    capabilities.canViewAlerts && !isStudentView
+    { page: 0, size: 100 },
+    canViewFloorplan && capabilities.canViewAlerts && !isStudentView,
+    fallbackPollingMs
   );
   const updateAlertWorkflowMutation = useUpdateAlertWorkflowMutation();
   const updateFurnitureMutation = useUpdateRoomFurnitureMutation();
@@ -437,14 +480,16 @@ export default function FloorplanPage() {
 
   const floorOptions = useMemo(() => {
     const set = new Set<number>(resolveDynamicFloors(mergedBackendAllRooms));
-    for (const p of TQB_ROOM_PRESETS) {
-      set.add(p.floor);
+    if (includeTqbArchitecturePresets) {
+      for (const p of TQB_ROOM_PRESETS) {
+        set.add(p.floor);
+      }
     }
     if (set.size === 0) {
       return DEFAULT_FLOOR_OPTIONS;
     }
     return Array.from(set).sort((a, b) => a - b);
-  }, [mergedBackendAllRooms]);
+  }, [mergedBackendAllRooms, includeTqbArchitecturePresets]);
 
   const allBuildingRooms: RoomResponse[] = useMemo(() => {
     const combined: RoomResponse[] = [];
@@ -503,7 +548,7 @@ export default function FloorplanPage() {
     () =>
       currentUser?.assignedZones && currentUser.assignedZones.length > 0
         ? currentUser.assignedZones
-        : ['ZONE_A', 'ZONE_B'],
+        : [],
     [currentUser]
   );
 
@@ -537,39 +582,8 @@ export default function FloorplanPage() {
 
   const floorDevices = useMemo(() => {
     if (isStudentView) return [];
-    const list = [...realFloorDevices];
-    const seenIds = new Set<string>();
-    for (const d of list) {
-      seenIds.add(d.id);
-      if (d.hardwareId) seenIds.add(d.hardwareId);
-    }
-
-    for (const alert of activeAlerts) {
-      if (!alert.roomId || !floorRoomIds.has(alert.roomId)) continue;
-      const nodeId = alert.deviceId ?? alert.hardwareId;
-      const hwId = alert.hardwareId ?? alert.deviceId;
-      if (!nodeId || !hwId) continue;
-      if (seenIds.has(nodeId) || seenIds.has(hwId)) continue;
-
-      seenIds.add(nodeId);
-      seenIds.add(hwId);
-      list.push({
-        id: nodeId,
-        hardwareId: hwId,
-        name: `Trạm cảnh báo ${hwId}`,
-        roomId: alert.roomId,
-        zoneId: 'ZONE_A',
-        deviceType: 'ESP32_NODE',
-        active: true,
-        online: alert.type !== 'DEVICE_OFFLINE',
-        connectionState:
-          alert.type === 'DEVICE_OFFLINE' ? 'OFFLINE' : 'ONLINE',
-        lastSeenAt: null,
-        lastOfflineAt: null,
-      });
-    }
-    return list;
-  }, [isStudentView, realFloorDevices, activeAlerts, floorRoomIds]);
+    return realFloorDevices;
+  }, [isStudentView, realFloorDevices]);
 
   const realBuildingRooms = useMemo(
     () => allBuildingRooms.filter((r) => !r.id.startsWith('PRESET_')),
@@ -581,18 +595,22 @@ export default function FloorplanPage() {
     [floorRooms]
   );
 
-  const roomLatestQueries = useQueries({
-    queries: realBuildingRooms.map((room) => ({
-      queryKey: telemetryKeys.roomLatest(room.id),
-      queryFn: () => telemetryApi.getRoomLatest(room.id),
-      refetchInterval: stompConnected ? (false as const) : 15000,
-    })),
-  });
+  const realBuildingRoomIds = useMemo(
+    () => realBuildingRooms.map((r) => r.id),
+    [realBuildingRooms]
+  );
+
+  const roomLatestBatchQuery = useRoomsLatestTelemetryQuery(
+    realBuildingRoomIds,
+    canViewFloorplan && realBuildingRoomIds.length > 0,
+    stompConnected
+  );
 
   const deviceLatestQueries = useQueries({
     queries: realFloorDevices.map((device) => ({
       queryKey: telemetryKeys.deviceLatest(device.id),
       queryFn: () => telemetryApi.getDeviceLatest(device.id),
+      enabled: canViewFloorplan,
       refetchInterval: stompConnected ? (false as const) : 15000,
     })),
   });
@@ -622,52 +640,19 @@ export default function FloorplanPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [realFloorRooms, furnitureQueriesSig]);
 
-  const realRoomTelemetrySignature = realBuildingRooms
-    .map((room, index) => {
-      const q = roomLatestQueries[index];
-      const d = q?.data;
-      return d
-        ? `${room.id}:${q?.dataUpdatedAt ?? 0}:${d.id}:${d.timestamp}:${d.comfortScore?.overall ?? ''}:${d.environment?.temperature ?? ''}:${d.environment?.humidity ?? ''}:${d.acoustics?.noiseAvg ?? ''}:${d.airQuality?.pm2_5 ?? ''}:${d.environment?.lux ?? ''}:${d.environment?.co2 ?? ''}:${d.wifiRssi ?? ''}`
-        : `${room.id}:null`;
-    })
-    .join('|');
-
   const buildingTelemetryMap = useMemo(() => {
     const map: Record<string, TelemetryResponse | null | undefined> = {};
-    const realMap = new Map<string, TelemetryResponse | null>();
-    realBuildingRooms.forEach((room, index) => {
-      realMap.set(room.id, roomLatestQueries[index]?.data ?? null);
-    });
-
-    const perFloorCounters = new Map<number, number>();
+    const batchData = roomLatestBatchQuery.data ?? {};
     allBuildingRooms.forEach((room) => {
-      const f = room.floor;
-      const idxOnFloor = perFloorCounters.get(f) ?? 0;
-      perFloorCounters.set(f, idxOnFloor + 1);
-
-      const realTel = realMap.get(room.id);
-      if (realTel) {
-        map[room.id] = realTel;
-      } else if (room.id.startsWith('PRESET_')) {
-        map[room.id] = buildPresetFallbackTelemetry(room, idxOnFloor);
-      } else {
-        map[room.id] = null;
-      }
+      map[room.id] = batchData[room.id] ?? null;
     });
     return map;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allBuildingRooms, realBuildingRooms, realRoomTelemetrySignature]);
+  }, [allBuildingRooms, roomLatestBatchQuery.data]);
 
   const roomTelemetryMap = useMemo(() => {
     const map: Record<string, TelemetryResponse | null | undefined> = {};
-    floorRooms.forEach((room, idx) => {
-      if (buildingTelemetryMap[room.id] !== undefined) {
-        map[room.id] = buildingTelemetryMap[room.id];
-      } else if (room.id.startsWith('PRESET_')) {
-        map[room.id] = buildPresetFallbackTelemetry(room, idx);
-      } else {
-        map[room.id] = null;
-      }
+    floorRooms.forEach((room) => {
+      map[room.id] = buildingTelemetryMap[room.id] ?? null;
     });
     return map;
   }, [floorRooms, buildingTelemetryMap]);
@@ -851,13 +836,16 @@ export default function FloorplanPage() {
             activeBucketSpec.start,
             activeBucketSpec.end
           ),
-          queryFn: () =>
-            telemetryApi.getRoomBuckets({
-              roomId: room.id,
-              interval: activeBucketSpec.interval,
-              start: activeBucketSpec.start,
-              end: activeBucketSpec.end,
-            }),
+          queryFn: ({ signal }) =>
+            telemetryApi.getRoomBuckets(
+              {
+                roomId: room.id,
+                interval: activeBucketSpec.interval,
+                start: activeBucketSpec.start,
+                end: activeBucketSpec.end,
+              },
+              { signal }
+            ),
         }))
       : [],
   });
@@ -951,7 +939,8 @@ export default function FloorplanPage() {
       visibleFloorRooms,
       typicalHour,
       roomBucketsByRoomId,
-      roomTelemetryMap
+      roomTelemetryMap,
+      { includeSimulatedBaseline: false }
     );
   }, [
     timeMode,
@@ -963,16 +952,10 @@ export default function FloorplanPage() {
 
   const effectiveRoomTelemetryMap = useMemo(() => {
     if (timeMode === 'playback' && activePlaybackFrame) {
-      return {
-        ...roomTelemetryMap,
-        ...activePlaybackFrame.telemetryByRoomId,
-      };
+      return activePlaybackFrame.telemetryByRoomId;
     }
     if (timeMode === 'typical_day' && typicalDaySnapshot) {
-      return {
-        ...roomTelemetryMap,
-        ...typicalDaySnapshot.telemetryByRoomId,
-      };
+      return typicalDaySnapshot.telemetryByRoomId;
     }
     return roomTelemetryMap;
   }, [
@@ -1003,11 +986,11 @@ export default function FloorplanPage() {
     [backendFloorRooms]
   );
 
-  const roomReliabilityMap = useMemo(() => {
-    const nowMs = Date.now();
-    const map: Record<string, RoomReliabilitySummary> = {};
+  const roomBlindspotRatioMap = useMemo(() => {
+    const map: Record<string, number | undefined> = {};
+    const shouldComputeRaycast =
+      isMaintenanceView || showBlindspots || showReliabilityLayer;
     allBuildingRooms.forEach((room, idx) => {
-      const tel = buildingTelemetryMap[room.id];
       const devsFromApi = allDevices.filter((d) => d.roomId === room.id);
       const roomDevs =
         devsFromApi.length > 0
@@ -1016,53 +999,85 @@ export default function FloorplanPage() {
       const onlineDevs = roomDevs.filter(
         (d) => d.online || d.connectionState === 'ONLINE'
       );
-      const polygon = resolveRoomPolygon(room, idx);
-      let blindspotRatio: number | undefined;
       if (roomDevs.length > 0 && onlineDevs.length === 0) {
-        blindspotRatio = 1;
-      } else if (onlineDevs.length > 0 && polygon && polygon.length >= 3) {
-        const centroid = computeVisualPolygonCenter(polygon);
-        const samples = onlineDevs.map((d, dIdx) => ({
-          x:
-            typeof d.posX === 'number'
-              ? d.posX
-              : Math.max(
-                  0.02,
-                  Math.min(
-                    0.98,
-                    centroid.x +
-                      (dIdx === 0 ? 0 : Math.cos(dIdx * 1.25) * 0.022)
-                  )
-                ),
-          y:
-            typeof d.posY === 'number'
-              ? d.posY
-              : Math.max(
-                  0.02,
-                  Math.min(
-                    0.98,
-                    centroid.y +
-                      (dIdx === 0 ? 0 : Math.sin(dIdx * 1.25) * 0.022)
-                  )
-                ),
-          value: 1,
-          online: true,
-        }));
-        blindspotRatio = computeRoomBlindspotRatio(
-          polygon,
-          samples
-        ).blindspotRatio;
+        map[room.id] = 1;
+        return;
       }
+      if (!shouldComputeRaycast || onlineDevs.length === 0) {
+        return;
+      }
+      const polygon = resolveRoomPolygon(room, idx);
+      if (!polygon || polygon.length < 3) {
+        return;
+      }
+      const centroid = computeVisualPolygonCenter(polygon);
+      const samples = onlineDevs.map((d, dIdx) => ({
+        x:
+          typeof d.posX === 'number' && Number.isFinite(d.posX)
+            ? d.posX
+            : Math.max(
+                0.02,
+                Math.min(
+                  0.98,
+                  centroid.x +
+                    (dIdx === 0 ? 0 : Math.cos(dIdx * 1.25) * 0.022)
+                )
+              ),
+        y:
+          typeof d.posY === 'number' && Number.isFinite(d.posY)
+            ? d.posY
+            : Math.max(
+                0.02,
+                Math.min(
+                  0.98,
+                  centroid.y +
+                    (dIdx === 0 ? 0 : Math.sin(dIdx * 1.25) * 0.022)
+                )
+              ),
+        value: 1,
+        online: true,
+      }));
+      map[room.id] = computeRoomBlindspotRatio(
+        polygon,
+        samples
+      ).blindspotRatio;
+    });
+    return map;
+  }, [
+    allBuildingRooms,
+    allDevices,
+    floorDevices,
+    isMaintenanceView,
+    showBlindspots,
+    showReliabilityLayer,
+  ]);
+
+  const roomReliabilityMap = useMemo(() => {
+    const map: Record<string, RoomReliabilitySummary> = {};
+    allBuildingRooms.forEach((room) => {
+      const tel = buildingTelemetryMap[room.id];
+      const devsFromApi = allDevices.filter((d) => d.roomId === room.id);
+      const roomDevs =
+        devsFromApi.length > 0
+          ? devsFromApi
+          : floorDevices.filter((d) => d.roomId === room.id);
       map[room.id] = evaluateRoomReliability({
         room,
         telemetry: tel,
         devices: roomDevs,
-        blindspotRatio,
+        blindspotRatio: roomBlindspotRatioMap[room.id],
         nowMs,
       });
     });
     return map;
-  }, [allBuildingRooms, buildingTelemetryMap, allDevices, floorDevices]);
+  }, [
+    allBuildingRooms,
+    buildingTelemetryMap,
+    allDevices,
+    floorDevices,
+    roomBlindspotRatioMap,
+    nowMs,
+  ]);
 
   const offlineFloorDevices = useMemo(
     () =>
@@ -1332,42 +1347,18 @@ export default function FloorplanPage() {
       setFurnitureErrorMsg(null);
       setFurnitureConflictRoomId(null);
 
-      let targetRoomId = roomId;
-      let expectedVersion: number | null =
-        serverFurnitureByRoom[roomId]?.version ?? null;
-
       if (roomId.startsWith('PRESET_')) {
-        if (!capabilities.canManageRooms) return;
-        const presetCode = roomId.replace(/^PRESET_/, '');
-        const preset =
-          TQB_ROOM_PRESETS.find((p) => p.code === presetCode) ??
-          selectedRoomPreset;
-        if (!preset) return;
-        try {
-          let createdRoom: RoomResponse;
-          try {
-            createdRoom = await roomsApi.create({
-              code: preset.code,
-              name: preset.name,
-              floor: preset.floor,
-              capacity: preset.capacity,
-              type: preset.roomType,
-              boundaryPolygon: preset.boundaryPolygon.map((p) => ({ ...p })),
-            });
-          } catch {
-            createdRoom = await roomsApi.getByCode(preset.code);
-          }
-          targetRoomId = createdRoom.id;
-          expectedVersion = null;
-        } catch (err) {
-          setFurnitureErrorMsg(
-            err instanceof Error
-              ? err.message
-              : 'Không thể khởi tạo phòng đọc trong hệ thống.'
-          );
-          return;
-        }
+        setFurnitureErrorMsg(
+          locale === 'en'
+            ? 'Reference CAD room is not saved in the database yet. Create the room in Admin -> Rooms before editing furniture.'
+            : 'Phòng kiến trúc mẫu chưa được tạo trong cơ sở dữ liệu. Vui lòng tạo phòng chính thức trong Quản trị -> Phòng trước khi lưu nội thất.'
+        );
+        return;
       }
+
+      const targetRoomId = roomId;
+      const expectedVersion: number | null =
+        serverFurnitureByRoom[roomId]?.version ?? null;
 
       try {
         const saved = await updateFurnitureMutation.mutateAsync({
@@ -1416,10 +1407,9 @@ export default function FloorplanPage() {
       }
     },
     [
-      capabilities.canManageRooms,
       getRoomFurnitureItems,
+      locale,
       queryClient,
-      selectedRoomPreset,
       serverFurnitureByRoom,
       updateFurnitureMutation,
     ]
@@ -1572,19 +1562,6 @@ export default function FloorplanPage() {
         return;
       }
 
-      const listQueries = queryClient.getQueriesData<
-        import('@/types/api').PageResponse<AlertResponse>
-      >({
-        queryKey: ['alerts', 'list'],
-      });
-      for (const [queryKey, prev] of listQueries) {
-        if (!prev) continue;
-        queryClient.setQueryData(queryKey, {
-          ...prev,
-          content: upsertRealtimeAlertList(prev.content, incoming),
-        });
-      }
-
       if (incoming.status === 'FIRING') {
         setLiveAlertAnnouncement(
           formatRealtimeAlertAnnouncementVi(
@@ -1594,7 +1571,7 @@ export default function FloorplanPage() {
         );
       }
     });
-  }, [isStudentView, capabilities.canViewAlerts, queryClient]);
+  }, [isStudentView, capabilities.canViewAlerts]);
 
   const [urlHydrated, setUrlHydrated] = useState<boolean>(false);
   const pendingUrlFloorRef = useRef<number | null>(null);
@@ -1882,15 +1859,22 @@ export default function FloorplanPage() {
       const tel = roomTelemetryMap[room.id];
       if (!tel || tel.isSynthetic || room.id.startsWith('PRESET_')) return;
 
+      const resolved = resolveRoomThresholds(roomType, room.thresholds);
       const hum = tel.environment?.humidity;
       const noise = tel.acoustics?.noiseAvg;
       const temp = tel.environment?.temperature;
       const pm25 = tel.airQuality?.pm2_5;
 
+      const humCrit = resolved.humidityMax;
+      const humWarn =
+        roomType === 'BOOK_STORAGE'
+          ? Math.max(resolved.humidityMin, humCrit - 2.5)
+          : humCrit;
       if (
-        roomType === 'BOOK_STORAGE' &&
+        (roomType === 'BOOK_STORAGE' || room.thresholds?.humidityMax != null) &&
         typeof hum === 'number' &&
-        hum >= 57.5
+        Number.isFinite(hum) &&
+        hum >= humWarn
       ) {
         list.push({
           id: `adv-hum-${room.id}`,
@@ -1900,14 +1884,24 @@ export default function FloorplanPage() {
           roomType,
           zoneCode,
           category: 'mold_humidity',
-          badgeText: 'Bảo quản Kho sách (Độ ẩm)',
+          badgeText:
+            roomType === 'BOOK_STORAGE'
+              ? 'Bảo quản Kho sách (Độ ẩm)'
+              : 'Độ ẩm cao',
           valueText: `${hum.toFixed(1)}%RH`,
-          recommendation: `Kho tài liệu "${room.name}" có độ ẩm tiến sát/vượt ngưỡng 60%RH. Kích hoạt máy hút ẩm để chống nấm mốc giấy.`,
+          recommendation: `Phòng "${room.name}" có độ ẩm tiến sát/vượt ngưỡng ${humCrit}%RH. Kiểm tra máy hút ẩm và thông gió.`,
           targetLayer: 'humidity',
         });
       }
 
-      if (roomType === 'STUDY_ROOM' && typeof noise === 'number' && noise >= 48.0) {
+      const noiseCrit = resolved.noiseAvgMax;
+      const noiseWarn = Math.max(45.0, Math.round(noiseCrit * 0.85));
+      if (
+        roomType === 'STUDY_ROOM' &&
+        typeof noise === 'number' &&
+        Number.isFinite(noise) &&
+        noise >= noiseWarn
+      ) {
         list.push({
           id: `adv-noise-${room.id}`,
           roomId: room.id,
@@ -1918,12 +1912,17 @@ export default function FloorplanPage() {
           category: 'noise',
           badgeText: 'Nhắc nhở trật tự phòng đọc',
           valueText: `${noise.toFixed(1)} dBA`,
-          recommendation: `Phòng đọc "${room.name}" vượt ngưỡng yên tĩnh. Nhắc độc giả chuyển sang cụm phòng nhóm Tầng 5 nếu cần thảo luận.`,
+          recommendation: `Phòng đọc "${room.name}" tiến sát ngưỡng ${noiseCrit} dBA. Nhắc độc giả giữ trật tự hoặc chuyển sang phòng nhóm.`,
           targetLayer: 'noiseAvg',
         });
       }
 
-      if (typeof temp === 'number' && temp >= 24.3) {
+      const tempCrit = resolved.tempMax;
+      const tempWarn =
+        roomType === 'BOOK_STORAGE'
+          ? Math.min(tempCrit, 22.0)
+          : Math.min(tempCrit - 3.0, 28.0);
+      if (typeof temp === 'number' && Number.isFinite(temp) && temp >= tempWarn) {
         list.push({
           id: `adv-heat-${room.id}`,
           roomId: room.id,
@@ -1932,14 +1931,16 @@ export default function FloorplanPage() {
           roomType,
           zoneCode,
           category: 'heat',
-          badgeText: 'Điều chỉnh làm mát bức xạ kính',
+          badgeText: 'Điều chỉnh làm mát',
           valueText: `${temp.toFixed(1)}°C`,
-          recommendation: `Khu vực bàn sát vách kính "${room.name}" ấm lên do bức xạ mặt trời. Hạ rèm chắn nắng hoặc tăng gió lạnh.`,
+          recommendation: `Nhiệt độ tại "${room.name}" chạm ${temp.toFixed(1)}°C (ngưỡng ${tempCrit}°C). Hạ rèm hoặc tăng làm mát điều hòa.`,
           targetLayer: 'temperature',
         });
       }
 
-      if (typeof pm25 === 'number' && pm25 >= 21.0) {
+      const pmCrit = resolved.pm25Max;
+      const pmWarn = Math.round(pmCrit * 0.7);
+      if (typeof pm25 === 'number' && Number.isFinite(pm25) && pm25 >= pmWarn) {
         list.push({
           id: `adv-air-${room.id}`,
           roomId: room.id,
@@ -1950,7 +1951,7 @@ export default function FloorplanPage() {
           category: 'air',
           badgeText: 'Tăng cấp khí tươi AHU',
           valueText: `${pm25.toFixed(1)} µg/m³`,
-          recommendation: `Mật độ bụi mịn PM2.5 tại "${room.name}" tăng cao. Bật quạt cấp khí tươi hành lang.`,
+          recommendation: `Mật độ bụi mịn PM2.5 tại "${room.name}" tăng cao (ngưỡng ${pmCrit} µg/m³). Kiểm tra lọc khí hoặc tăng cấp khí tươi.`,
           targetLayer: 'pm2_5',
         });
       }
@@ -1978,40 +1979,50 @@ export default function FloorplanPage() {
       blindspotPct: number;
     }> = [];
 
-    visibleFloorRooms.forEach((room, idx) => {
-      const tel = roomTelemetryMap[room.id];
-      const polygon = resolveRoomPolygon(room, idx);
-      const bays = synthesizeAnonymousMicroZones(room, tel, idx);
+    if (!isMaintenanceView) {
+      return {
+        totalDevices: floorDevices.length,
+        onlineCount,
+        offlineDevices,
+        weakWifiRooms,
+        hvacImbalanceRooms,
+        blindspotRooms,
+      };
+    }
 
-      const rssi = tel?.wifiRssi ?? -58;
-      if (rssi <= -72) {
-        weakWifiRooms.push({ room, rssi });
+    visibleFloorRooms.forEach((room) => {
+      if (room.id.startsWith('PRESET_')) return;
+      const tel = roomTelemetryMap[room.id];
+      const roomDevs = floorDevices.filter((d) => d.roomId === room.id);
+      const onlineDevs = roomDevs.filter(
+        (d) => d.online || d.connectionState === 'ONLINE'
+      );
+
+      if (
+        typeof tel?.wifiRssi === 'number' &&
+        classifyWifiRssi(tel.wifiRssi).isWeak
+      ) {
+        weakWifiRooms.push({ room, rssi: tel.wifiRssi });
       }
 
-      if (bays.length >= 2) {
-        const temps = bays.map((b) => b.metrics.temperature);
-        const minT = Math.min(...temps);
-        const maxT = Math.max(...temps);
+      const realTemps = onlineDevs
+        .map((d) => deviceTelemetryMap[d.id]?.environment?.temperature)
+        .filter((t): t is number => typeof t === 'number' && Number.isFinite(t));
+      if (realTemps.length >= 2) {
+        const minT = Math.min(...realTemps);
+        const maxT = Math.max(...realTemps);
         const deltaT = +(maxT - minT).toFixed(1);
         if (deltaT >= 1.5) {
           hvacImbalanceRooms.push({ room, deltaT, minT, maxT });
         }
       }
 
-      if (polygon && polygon.length >= 3) {
-        const samples = bays.map((b) => ({
-          x: b.posX,
-          y: b.posY,
-          value: b.metrics.temperature,
-          online: true,
-        }));
-        const bs = computeRoomBlindspotRatio(polygon, samples);
-        if (bs.blindspotRatio >= 0.15) {
-          blindspotRooms.push({
-            room,
-            blindspotPct: Math.round(bs.blindspotRatio * 100),
-          });
-        }
+      const bsRatio = roomBlindspotRatioMap[room.id];
+      if (typeof bsRatio === 'number' && bsRatio >= 0.15) {
+        blindspotRooms.push({
+          room,
+          blindspotPct: Math.round(bsRatio * 100),
+        });
       }
     });
 
@@ -2023,7 +2034,62 @@ export default function FloorplanPage() {
       hvacImbalanceRooms,
       blindspotRooms,
     };
-  }, [floorDevices, visibleFloorRooms, roomTelemetryMap]);
+  }, [
+    isMaintenanceView,
+    floorDevices,
+    visibleFloorRooms,
+    roomTelemetryMap,
+    deviceTelemetryMap,
+    roomBlindspotRatioMap,
+  ]);
+
+  const handleSelectRoom = useCallback((room: RoomResponse) => {
+    setSelectedRoomId(room.id);
+    setFocusedDeviceId(null);
+  }, []);
+
+  const handleSelectDevice = useCallback(
+    (device: DeviceResponse, room?: RoomResponse) => {
+      if (room) setSelectedRoomId(room.id);
+      setFocusedDeviceId(device.id);
+    },
+    []
+  );
+
+  const handleSelectBay = useCallback(
+    (bay: AnonymousMicroZone, room: RoomResponse) => {
+      setSelectedRoomId(room.id);
+      setSelectedBayId(bay.bayId);
+    },
+    []
+  );
+
+  const handleUpdateFurnitureItems = useCallback(
+    (nextItems: FurnitureItem[]) => {
+      if (!selectedRoomId) return;
+      setFurnitureDraftByRoom((prev) => ({
+        ...prev,
+        [selectedRoomId]: nextItems,
+      }));
+    },
+    [selectedRoomId]
+  );
+
+  const handleCommitFurnitureItems = useCallback(
+    (nextItems: FurnitureItem[]) => {
+      if (!selectedRoomId) return;
+      commitRoomFurnitureItems(selectedRoomId, nextItems);
+    },
+    [selectedRoomId, commitRoomFurnitureItems]
+  );
+
+  if (!canViewFloorplan) {
+    return (
+      <div className="space-y-6">
+        <EmptyState title={fp.panels.noSensorData} />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -2295,8 +2361,8 @@ export default function FloorplanPage() {
               {staleFloorRooms.length > 0 &&
                 `${staleFloorRooms.length} ${
                   locale === 'en'
-                    ? 'room(s) with data delayed > 5 min'
-                    : 'phòng dữ liệu trễ > 5 phút'
+                    ? 'room(s) with data delayed > 2 min'
+                    : 'phòng dữ liệu trễ > 2 phút'
                 }`}
             </span>
             <button
@@ -2326,6 +2392,40 @@ export default function FloorplanPage() {
         />
       )}
 
+      {alertsQuery.isError && !isStudentView && capabilities.canViewAlerts && (
+        <ErrorBanner
+          message={
+            locale === 'en'
+              ? 'Unable to load floor alerts.'
+              : 'Không thể tải danh sách cảnh báo trên bản đồ.'
+          }
+          onRetry={() => void alertsQuery.refetch()}
+        />
+      )}
+
+      {devicesQuery.isError && !isStudentView && capabilities.canViewDevices && (
+        <ErrorBanner
+          message={
+            locale === 'en'
+              ? 'Unable to load floor devices.'
+              : 'Không thể tải danh sách cảm biến trên bản đồ.'
+          }
+          onRetry={() => void devicesQuery.refetch()}
+        />
+      )}
+
+      {allRoomsQuery.data &&
+        allRoomsQuery.data.totalElements > allBackendRooms.length && (
+          <div
+            role="status"
+            className="rounded-surface border border-status-warn-border bg-status-warn-bg px-3 py-2 text-caption text-status-warn"
+          >
+            {locale === 'en'
+              ? `Showing ${allBackendRooms.length} of ${allRoomsQuery.data.totalElements} rooms (100-room limit).`
+              : `Đang hiển thị ${allBackendRooms.length}/${allRoomsQuery.data.totalElements} phòng (giới hạn 100 phòng).`}
+          </div>
+        )}
+
       {roomsQuery.isLoading ? (
         <Skeleton className="h-[520px] w-full" />
       ) : visibleFloorRooms.length === 0 ? (
@@ -2351,25 +2451,17 @@ export default function FloorplanPage() {
                   devices={floorDevices}
                   roomTelemetryMap={effectiveRoomTelemetryMap}
                   deviceTelemetryMap={effectiveDeviceTelemetryMap}
+                  activeFloor={selectedFloor}
                   layer={selectedLayer}
                   selectedRoomId={selectedRoomId}
-                  onSelectRoom={(room) => {
-                    setSelectedRoomId(room.id);
-                    setFocusedDeviceId(null);
-                  }}
-                  onSelectDevice={(device, room) => {
-                    if (room) setSelectedRoomId(room.id);
-                    setFocusedDeviceId(device.id);
-                  }}
+                  onSelectRoom={handleSelectRoom}
+                  onSelectDevice={handleSelectDevice}
                   focusedDeviceId={focusedDeviceId}
                   alertingDeviceIds={alertingDeviceIds}
                   zoomedRoomId={zoomedRoomId}
                   onZoomRoomChange={setZoomedRoomId}
                   selectedBayId={selectedBayId}
-                  onSelectBay={(bay, room) => {
-                    setSelectedRoomId(room.id);
-                    setSelectedBayId(bay.bayId);
-                  }}
+                  onSelectBay={handleSelectBay}
                   showBlindspots={showBlindspots}
                   showReliabilityLayer={showReliabilityLayer}
                   roomReliabilityMap={roomReliabilityMap}
@@ -2415,17 +2507,8 @@ export default function FloorplanPage() {
                   snapFurnitureGrid={snapFurnitureGrid}
                   snapStepM={0.1}
                   onSelectFurnitureIds={setSelectedFurnitureIds}
-                  onUpdateFurnitureItems={(nextItems) => {
-                    if (!selectedRoom) return;
-                    setFurnitureDraftByRoom((prev) => ({
-                      ...prev,
-                      [selectedRoom.id]: nextItems,
-                    }));
-                  }}
-                  onCommitFurnitureItems={(nextItems) => {
-                    if (!selectedRoom) return;
-                    commitRoomFurnitureItems(selectedRoom.id, nextItems);
-                  }}
+                  onUpdateFurnitureItems={handleUpdateFurnitureItems}
+                  onCommitFurnitureItems={handleCommitFurnitureItems}
                 />
                 <FloorplanLegend
                   layer={selectedLayer}
@@ -2780,10 +2863,7 @@ export default function FloorplanPage() {
                     isSaving={updateFurnitureMutation.isPending}
                     hasConflict={furnitureConflictRoomId === selectedRoom.id}
                     errorMessage={furnitureErrorMsg}
-                    isReadOnlyPreset={
-                      selectedRoom.id.startsWith('PRESET_') &&
-                      !capabilities.canManageRooms
-                    }
+                    isReadOnlyPreset={selectedRoom.id.startsWith('PRESET_')}
                     onSave={(note) =>
                       void handleSaveFurniture(selectedRoom.id, note)
                     }
@@ -3155,7 +3235,7 @@ export default function FloorplanPage() {
               <span className="text-caption text-slate-500">Tín hiệu Wi-Fi</span>
               <p className="mt-0.5 text-sm font-semibold text-slate-900">
                 {maintenanceDiagnostics.weakWifiRooms.length === 0
-                  ? 'Ổn định (> -70 dBm)'
+                  ? 'Ổn định (≥ -75 dBm)'
                   : `${maintenanceDiagnostics.weakWifiRooms.length} vùng sóng yếu`}
               </p>
             </div>

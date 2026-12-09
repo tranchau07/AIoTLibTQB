@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { devicesApi } from './api';
+import { devicesApi, type DeviceListParams } from './api';
 import type {
   DeviceRegistrationRequest,
   DeviceUpdateRequest,
@@ -7,29 +7,21 @@ import type {
 
 export const deviceKeys = {
   all: ['devices'] as const,
-  list: (params: {
-    page?: number;
-    size?: number;
-    zoneId?: string;
-    roomId?: string;
-  }) => ['devices', 'list', params] as const,
+  list: (params: DeviceListParams) => ['devices', 'list', params] as const,
   detail: (id: string) => ['devices', 'detail', id] as const,
   discovered: ['devices', 'discovered'] as const,
 };
 
 export function useDevicesQuery(
-  params: {
-    page?: number;
-    size?: number;
-    zoneId?: string;
-    roomId?: string;
-  } = {},
-  enabled = true
+  params: DeviceListParams = {},
+  enabled = true,
+  refetchInterval: number | false = false
 ) {
   return useQuery({
     queryKey: deviceKeys.list(params),
     queryFn: () => devicesApi.list(params),
     enabled,
+    refetchInterval,
   });
 }
 

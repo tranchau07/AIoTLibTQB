@@ -43,7 +43,7 @@ export interface ButtonProps
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  function Button(
+  function ButtonInner(
     { variant = 'secondary', size = 'md', type = 'button', className = '', children, ...rest },
     ref
   ) {

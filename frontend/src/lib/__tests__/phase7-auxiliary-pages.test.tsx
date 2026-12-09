@@ -224,7 +224,7 @@ describe('Phase 7 Auxiliary Pages & Components', () => {
     vi.restoreAllMocks();
   });
 
-  it('toggles LoginPage locale VN/EN and switches register/login headings', () => {
+  it('toggles LoginPage locale VN/EN and hides public self-registration in favor of Kiosk link', () => {
     vi.spyOn(authApi, 'login').mockResolvedValue({
       token: 'jwt-a',
       refreshToken: 'jwt-r',
@@ -234,16 +234,14 @@ describe('Phase 7 Auxiliary Pages & Components', () => {
     expect(
       screen.getByRole('heading', { name: 'Đăng nhập' })
     ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Đăng ký' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Kiosk/i })).toHaveAttribute('href', '/kiosk');
 
     fireEvent.click(screen.getByTestId('login-locale-en'));
     expect(
       screen.getByRole('heading', { name: 'Sign in' })
     ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Register' }));
-    expect(
-      screen.getByRole('heading', { name: 'Create account' })
-    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Register' })).not.toBeInTheDocument();
   });
 
   it('requires confirmation checkbox in OneTimeKeyDialog and renders bilingual text', () => {

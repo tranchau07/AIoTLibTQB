@@ -13,19 +13,28 @@ export const alertKeys = {
   unreadCount: ['alerts', 'unread-count'] as const,
 };
 
-export function useAlertsQuery(params: AlertFilterParams = {}, enabled = true) {
+export function useAlertsQuery(
+  params: AlertFilterParams = {},
+  enabled = true,
+  refetchInterval: number | false = false
+) {
   return useQuery({
     queryKey: alertKeys.list(params),
     queryFn: () => alertsApi.list(params),
     enabled,
+    refetchInterval,
   });
 }
 
-export function useUnreadAlertsCountQuery(enabled = true) {
+export function useUnreadAlertsCountQuery(
+  enabled = true,
+  refetchInterval: number | false = false
+) {
   return useQuery({
     queryKey: alertKeys.unreadCount,
     queryFn: () => alertsApi.getUnreadCount(),
     enabled,
+    refetchInterval,
   });
 }
 

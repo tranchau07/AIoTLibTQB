@@ -35,7 +35,11 @@ import {
   useRoomLatestTelemetryQuery,
 } from '@/features/telemetry/queries';
 import { useI18n } from '@/i18n';
-import { formatDateTime, formatRelativeTime } from '@/lib/format/datetime';
+import {
+  formatDateTime,
+  formatRelativeTime,
+  isTelemetryStale,
+} from '@/lib/format/datetime';
 import {
   formatMetrics,
   formatNumber,
@@ -105,12 +109,18 @@ export default function RoomDetailPage() {
   const { t, locale } = useI18n();
   const capabilities = useAuthStore((s) => s.capabilities);
 
-  const stompConnected = useStompConnectionState();
-  useRoomTelemetryStream(roomId || undefined);
+  const canViewRoom =
+    capabilities.canViewRoomDetail ||
+    capabilities.canViewDashboard ||
+    capabilities.canViewFloorplan ||
+    capabilities.isAdmin;
 
-  const roomQuery = useRoomDetailQuery(roomId || undefined);
+  const stompConnected = useStompConnectionState();
+  useRoomTelemetryStream(canViewRoom && roomId ? roomId : undefined);
+
+  const roomQuery = useRoomDetailQuery(canViewRoom && roomId ? roomId : undefined);
   const latestQuery = useRoomLatestTelemetryQuery(
-    roomId || undefined,
+    canViewRoom && roomId ? roomId : undefined,
     stompConnected
   );
   const alertsQuery = useAlertsQuery(
@@ -121,7 +131,8 @@ export default function RoomDetailPage() {
       sortBy: 'startedAt',
       direction: 'DESC',
     },
-    Boolean(roomId) && capabilities.canViewAlerts
+    Boolean(roomId) && capabilities.canViewAlerts,
+    stompConnected ? false : 15000
   );
 
   const [nowMs, setNowMs] = useState<number>(0);
@@ -160,7 +171,7 @@ export default function RoomDetailPage() {
   }, [startIso, endIso, interval]);
 
   const bucketsQuery = useRoomBucketsQuery({
-    roomId: startIso && endIso ? roomId || undefined : undefined,
+    roomId: canViewRoom && startIso && endIso ? roomId || undefined : undefined,
     interval,
     start: startIso,
     end: endIso,
@@ -183,13 +194,12 @@ export default function RoomDetailPage() {
 
   const isStale = useMemo(() => {
     if (!latest?.timestamp || nowMs === 0) return false;
-    const age = nowMs - new Date(latest.timestamp).getTime();
-    return Number.isFinite(age) && age > 180_000;
-  }, [latest?.timestamp, nowMs]);
+    return isTelemetryStale(latest.timestamp, nowMs, latest.isSynthetic);
+  }, [latest?.timestamp, latest?.isSynthetic, nowMs]);
 
   const gradeStyle = getGradeStyle(comfort?.grade, comfort?.overall);
   const overallScore =
-    comfort?.overall !== null && comfort?.overall !== undefined
+    typeof comfort?.overall === 'number' && Number.isFinite(comfort.overall)
       ? Math.max(0, Math.min(100, comfort.overall))
       : null;
 
@@ -265,7 +275,9 @@ export default function RoomDetailPage() {
           {formatMetrics.area(parsedRoom.areaM2, locale)}
         </span>
       )}
-      {typeof room.capacity === 'number' && room.capacity > 0 && (
+      {typeof room.capacity === 'number' &&
+        Number.isFinite(room.capacity) &&
+        room.capacity > 0 && (
         <span className="tabular-nums">
           {room.capacity} {t.common.seatsUnit}
         </span>
@@ -287,6 +299,20 @@ export default function RoomDetailPage() {
       )}
     </div>
   ) : null;
+
+  if (!canViewRoom) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title={t.roomDetail.backDashboard}
+          breadcrumb={[
+            { label: t.roomDetail.backDashboard, href: '/dashboard' },
+          ]}
+        />
+        <EmptyState title={t.common.noPermission} />
+      </div>
+    );
+  }
 
   if (roomQuery.isError) {
     return (
@@ -327,13 +353,20 @@ export default function RoomDetailPage() {
         }
       />
 
+      {latestQuery.isError && (
+        <ErrorBanner
+          message={t.telemetryExplorer.loadError}
+          onRetry={() => void latestQuery.refetch()}
+        />
+      )}
+
       {latestQuery.isLoading ? (
         <Skeleton className="h-24 w-full rounded-surface" />
       ) : (
         <SummaryStrip items={summaryItems} ariaLabel={parsedRoom.shortName} />
       )}
 
-      {!latestQuery.isLoading && !latest && (
+      {!latestQuery.isLoading && !latestQuery.isError && !latest && (
         <EmptyState title={t.roomDetail.waitingSensor} />
       )}
 
@@ -344,7 +377,8 @@ export default function RoomDetailPage() {
             <h2 className="text-section font-semibold text-ink">
               {t.roomDetail.comfortGaugeTitle}
             </h2>
-            {typeof room?.targetComfortScore === 'number' && (
+            {typeof room?.targetComfortScore === 'number' &&
+              Number.isFinite(room.targetComfortScore) && (
               <span className="text-caption text-ink-muted tabular-nums">
                 {t.roomDetail.targetScore(room.targetComfortScore)}
               </span>
@@ -399,7 +433,7 @@ export default function RoomDetailPage() {
               {subScores.map((item) => {
                 const subStyle = getGradeStyle(undefined, item.value);
                 const widthPct =
-                  item.value !== null && item.value !== undefined
+                  typeof item.value === 'number' && Number.isFinite(item.value)
                     ? Math.max(0, Math.min(100, item.value))
                     : 0;
                 return (
@@ -535,7 +569,8 @@ export default function RoomDetailPage() {
               {t.roomDetail.capacityLabel}
             </p>
             <p className="mt-1 text-body font-semibold text-ink tabular-nums">
-              {typeof room?.capacity === 'number'
+              {typeof room?.capacity === 'number' &&
+              Number.isFinite(room.capacity)
                 ? `${room.capacity} ${t.common.seatsUnit}`
                 : '--'}
             </p>
@@ -556,6 +591,11 @@ export default function RoomDetailPage() {
 
           {alertsQuery.isLoading ? (
             <Skeleton className="h-32 w-full rounded-surface" />
+          ) : alertsQuery.isError ? (
+            <ErrorBanner
+              message={t.errors[9999]}
+              onRetry={() => void alertsQuery.refetch()}
+            />
           ) : roomAlerts.length === 0 ? (
             <EmptyState title={t.roomDetail.emptyAlerts} />
           ) : (

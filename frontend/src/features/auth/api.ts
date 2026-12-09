@@ -3,7 +3,7 @@ import type {
   AuthenticationRequest,
   AuthenticationResponse,
   LogoutRequest,
-  UserCreationRequest,
+  RefreshRequest,
   UserResponse,
 } from '@/types/api';
 
@@ -13,8 +13,8 @@ export const authApi = {
       skipAuth: true,
     }),
 
-  register: (body: UserCreationRequest) =>
-    httpClient.post<UserResponse>('/users', body, {
+  refresh: (body: RefreshRequest) =>
+    httpClient.post<AuthenticationResponse>('/auth/refresh', body, {
       skipAuth: true,
     }),
 

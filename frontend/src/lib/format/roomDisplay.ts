@@ -66,13 +66,17 @@ export function parseRoomDisplay(
   let areaM2 = parsedArea;
   if (areaM2 === null) {
     const preset = findExactRoomPreset(room);
-    if (preset?.areaM2 && preset.areaM2 > 0) {
+    if (
+      typeof preset?.areaM2 === 'number' &&
+      Number.isFinite(preset.areaM2) &&
+      preset.areaM2 > 0
+    ) {
       areaM2 = preset.areaM2;
     }
   }
   if (areaM2 === null && room.boundaryPolygon && room.boundaryPolygon.length >= 3) {
     const normArea = Math.abs(computePolygonSignedArea(room.boundaryPolygon));
-    if (normArea > 0.0001) {
+    if (Number.isFinite(normArea) && normArea > 0.0001) {
       areaM2 = +(normArea * TQB_BUILDING_WIDTH_M * TQB_BUILDING_DEPTH_M).toFixed(1);
     }
   }

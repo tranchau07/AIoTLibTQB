@@ -1,21 +1,14 @@
 'use client';
 
+import Link from 'next/link';
 import React, { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Button, FormField, Input } from '@/components/ui/primitives';
-import { useLoginMutation, useRegisterMutation } from '@/features/auth/queries';
+import { useLoginMutation } from '@/features/auth/queries';
+import { sanitizeRedirectTarget } from '@/features/auth/redirect';
 import { useAuthStore } from '@/features/auth/store';
 import { useI18n, useLocaleStore } from '@/i18n';
 import { ApiError, getFriendlyErrorMessage } from '@/lib/http/error-mapper';
-
-type AuthMode = 'login' | 'register';
-
-function sanitizeRedirectTarget(rawNext: string | null): string {
-  if (!rawNext || !rawNext.startsWith('/') || rawNext.startsWith('//')) {
-    return '/dashboard';
-  }
-  return rawNext;
-}
 
 function LoginFormContent() {
   const router = useRouter();
@@ -25,15 +18,10 @@ function LoginFormContent() {
   const setTokens = useAuthStore((s) => s.setTokens);
 
   const loginMutation = useLoginMutation();
-  const registerMutation = useRegisterMutation();
 
-  const [mode, setMode] = useState<AuthMode>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
 
   useEffect(() => {
@@ -47,12 +35,6 @@ function LoginFormContent() {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [cooldownSeconds]);
-
-  const handleModeSwitch = (nextMode: AuthMode) => {
-    setMode(nextMode);
-    setErrorMessage(null);
-    setSuccessMessage(null);
-  };
 
   const resolveErrorText = (err: unknown): string => {
     if (err instanceof ApiError) {
@@ -71,30 +53,11 @@ function LoginFormContent() {
     event.preventDefault();
     if (cooldownSeconds > 0) return;
     setErrorMessage(null);
-    setSuccessMessage(null);
 
     const trimmedUsername = username.trim();
     const targetHref = sanitizeRedirectTarget(searchParams.get('next'));
 
     try {
-      if (mode === 'login') {
-        const auth = await loginMutation.mutateAsync({
-          username: trimmedUsername,
-          password,
-        });
-        setTokens(auth.token, auth.refreshToken, false);
-        router.replace(targetHref);
-        return;
-      }
-
-      await registerMutation.mutateAsync({
-        username: trimmedUsername,
-        password,
-        email: email.trim() || undefined,
-        phone: phone.trim() || undefined,
-      });
-      setSuccessMessage(t.login.registerSuccess);
-
       const auth = await loginMutation.mutateAsync({
         username: trimmedUsername,
         password,
@@ -106,7 +69,7 @@ function LoginFormContent() {
     }
   };
 
-  const isPending = loginMutation.isPending || registerMutation.isPending;
+  const isPending = loginMutation.isPending;
   const submitDisabled = isPending || cooldownSeconds > 0;
 
   return (
@@ -161,7 +124,7 @@ function LoginFormContent() {
 
         <div className="mt-6 rounded-surface border border-border-base bg-surface p-6">
           <h1 className="text-section font-semibold text-ink">
-            {mode === 'login' ? t.login.loginHeading : t.login.registerHeading}
+            {t.login.loginHeading}
           </h1>
 
           {errorMessage && (
@@ -170,15 +133,6 @@ function LoginFormContent() {
               className="mt-4 rounded-control border border-status-danger/30 bg-status-danger-bg px-3 py-2 text-body text-status-danger"
             >
               {errorMessage}
-            </div>
-          )}
-
-          {successMessage && (
-            <div
-              role="status"
-              className="mt-4 rounded-control border border-status-ok/30 bg-status-ok-bg px-3 py-2 text-body text-status-ok"
-            >
-              {successMessage}
             </div>
           )}
 
@@ -206,38 +160,12 @@ function LoginFormContent() {
                 id="login-password"
                 name="password"
                 type="password"
-                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                autoComplete="current-password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
             </FormField>
-
-            {mode === 'register' && (
-              <>
-                <FormField label={t.login.emailOptional} htmlFor="register-email">
-                  <Input
-                    id="register-email"
-                    name="email"
-                    type="email"
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                  />
-                </FormField>
-
-                <FormField label={t.login.phoneOptional} htmlFor="register-phone">
-                  <Input
-                    id="register-phone"
-                    name="phone"
-                    type="tel"
-                    autoComplete="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                  />
-                </FormField>
-              </>
-            )}
 
             <Button
               type="submit"
@@ -249,39 +177,21 @@ function LoginFormContent() {
               {cooldownSeconds > 0
                 ? t.login.retryAfter(cooldownSeconds)
                 : isPending
-                  ? mode === 'login'
-                    ? t.login.signingIn
-                    : t.login.creatingAccount
-                  : mode === 'login'
-                    ? t.login.signIn
-                    : t.login.createAccount}
+                  ? t.login.signingIn
+                  : t.login.signIn}
             </Button>
           </form>
 
-          <div className="mt-5 flex items-center justify-center gap-1.5 border-t border-border-base pt-4 text-caption text-ink-muted">
-            {mode === 'login' ? (
-              <>
-                <span>{t.login.noAccount}</span>
-                <button
-                  type="button"
-                  onClick={() => handleModeSwitch('register')}
-                  className="font-medium text-primary hover:underline"
-                >
-                  {t.login.registerLink}
-                </button>
-              </>
-            ) : (
-              <>
-                <span>{t.login.hasAccount}</span>
-                <button
-                  type="button"
-                  onClick={() => handleModeSwitch('login')}
-                  className="font-medium text-primary hover:underline"
-                >
-                  {t.login.loginLink}
-                </button>
-              </>
-            )}
+          <div className="mt-5 space-y-2 border-t border-border-base pt-4 text-center text-caption text-ink-muted">
+            <p>{t.login.contactAdminHint}</p>
+            <div>
+              <Link
+                href="/kiosk"
+                className="font-medium text-primary hover:underline"
+              >
+                {t.login.openKioskLink}
+              </Link>
+            </div>
           </div>
         </div>
       </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAuthStore } from '@/features/auth/store';
 import {
@@ -15,9 +15,12 @@ import {
 } from '@/features/alerts/queries';
 import { useRoomsQuery } from '@/features/rooms/queries';
 import { DashboardRoomsTable } from '@/features/telemetry/components/DashboardRoomsTable';
-import { useOverviewSummaryQuery } from '@/features/telemetry/queries';
+import {
+  useOverviewSummaryQuery,
+  useRoomsLatestTelemetryQuery,
+} from '@/features/telemetry/queries';
 import { useI18n } from '@/i18n';
-import { formatDateTime } from '@/lib/format/datetime';
+import { formatDateTime, isTelemetryStale } from '@/lib/format/datetime';
 import {
   formatBottleneckReason,
   formatNumber,
@@ -28,6 +31,7 @@ import { useStompConnectionState } from '@/lib/realtime/use-room-stream';
 import {
   ButtonLink,
   CollapsibleSection,
+  EmptyState,
   ErrorBanner,
   GradeBadge,
   PageHeader,
@@ -49,27 +53,65 @@ export default function DashboardPage() {
   const stompConnected = useStompConnectionState();
   const { locale, t } = useI18n();
   const [selectedFloor, setSelectedFloor] = useState<number | 'ALL'>('ALL');
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const canViewDashboard =
+    capabilities.canViewDashboard || capabilities.isAdmin;
+  const alertFallbackInterval = stompConnected ? (false as const) : 15000;
 
   const summaryQuery = useOverviewSummaryQuery(
-    true,
+    canViewDashboard,
     stompConnected ? 15000 : 10000
   );
 
-  const roomsQuery = useRoomsQuery({ page: 0, size: 100 });
+  const roomsQuery = useRoomsQuery({ page: 0, size: 100 }, canViewDashboard);
 
   const unreadAlertsQuery = useUnreadAlertsCountQuery(
-    capabilities.canViewAlerts
+    capabilities.canViewAlerts,
+    alertFallbackInterval
   );
 
   const recentAlertsQuery = useAlertsQuery(
     { page: 0, size: 5, sortBy: 'startedAt', direction: 'DESC' },
-    capabilities.canViewAlerts
+    capabilities.canViewAlerts,
+    alertFallbackInterval
   );
 
   const rooms = useMemo(
     () => roomsQuery.data?.content ?? [],
     [roomsQuery.data]
   );
+
+  const roomIds = useMemo(() => rooms.map((r) => r.id), [rooms]);
+  const roomLatestBatchQuery = useRoomsLatestTelemetryQuery(
+    roomIds,
+    canViewDashboard && rooms.length > 0,
+    stompConnected
+  );
+
+  const freshOnlineRoomsCount = useMemo(() => {
+    if (rooms.length === 0) return null;
+    if (!roomLatestBatchQuery.isFetched) return null;
+    const map = roomLatestBatchQuery.data ?? {};
+    let count = 0;
+    rooms.forEach((room) => {
+      const latest = map[room.id];
+      if (
+        latest &&
+        !isTelemetryStale(latest.timestamp, nowMs, latest.isSynthetic)
+      ) {
+        count += 1;
+      }
+    });
+    return count;
+  }, [rooms, roomLatestBatchQuery.isFetched, roomLatestBatchQuery.data, nowMs]);
 
   const roomLookupMap = useMemo(() => {
     const map = new Map<
@@ -107,7 +149,9 @@ export default function DashboardPage() {
       label: t.dashboard.onlineRooms,
       value: summaryQuery.isLoading
         ? MISSING_METRIC_PLACEHOLDER
-        : summary?.totalRooms ?? 0,
+        : freshOnlineRoomsCount !== null
+          ? freshOnlineRoomsCount
+          : summary?.totalRooms ?? 0,
       unit: `/ ${rooms.length} ${t.dashboard.roomsUnit}`,
     },
     {
@@ -160,6 +204,18 @@ export default function DashboardPage() {
   ];
 
   const recentAlerts = recentAlertsQuery.data?.content ?? [];
+  const roomsTruncated = Boolean(
+    roomsQuery.data && roomsQuery.data.totalElements > rooms.length
+  );
+
+  if (!canViewDashboard) {
+    return (
+      <div className="page">
+        <PageHeader title={t.dashboard.title} />
+        <EmptyState title={t.common.noPermission} />
+      </div>
+    );
+  }
 
   return (
     <div className="page">
@@ -178,6 +234,25 @@ export default function DashboardPage() {
           message={t.dashboard.loadError}
           onRetry={() => void summaryQuery.refetch()}
         />
+      )}
+
+      {roomsQuery.isError && (
+        <ErrorBanner
+          message={t.dashboard.loadError}
+          onRetry={() => void roomsQuery.refetch()}
+        />
+      )}
+
+      {roomsTruncated && roomsQuery.data && (
+        <div
+          role="status"
+          className="rounded-surface border border-status-warn-border bg-status-warn-bg px-3 py-2 text-caption text-status-warn"
+        >
+          {t.dashboard.truncatedRoomsNotice(
+            rooms.length,
+            roomsQuery.data.totalElements
+          )}
+        </div>
       )}
 
       <SummaryStrip items={summaryItems} ariaLabel={t.dashboard.title} />

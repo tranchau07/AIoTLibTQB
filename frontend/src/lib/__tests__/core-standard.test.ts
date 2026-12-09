@@ -64,9 +64,11 @@ import {
   pixelToNormalized,
 } from '@/lib/floorplan/coords';
 import {
+  AiotStompManager,
   mergeRealtimeTelemetry,
   upsertRealtimeAlertList,
 } from '@/lib/realtime/stomp-client';
+import { authApi } from '@/features/auth/api';
 import { useAuthStore } from '@/features/auth/store';
 import type { AlertResponse, TelemetryResponse } from '@/types/api';
 
@@ -646,6 +648,8 @@ describe('8. TQB CAD 1:100 Floorplan Presets, 7-Layer Weather Palettes, Adaptive
     expect(wayfinding).not.toBeNull();
     expect(wayfinding!.waypoints.length).toBeGreaterThanOrEqual(2);
     expect(wayfinding!.distanceMeters).toBeGreaterThan(0);
+
+    expect(synthesizeAnonymousMicroZones(mockRoom, null)).toEqual([]);
   });
 });
 
@@ -839,8 +843,8 @@ describe('10. Synthetic Data Transparency, Stale Telemetry, Sticky Toast & Touch
     expect(synthTel.id).toContain('SYNTH_TEL_');
   });
 
-  it('evaluates isTelemetryStale boundary cases (4m59s, 5m00s, 5m01s, and synthetic)', () => {
-    const nowMs = Date.parse('2026-11-12T12:05:00.000Z');
+  it('evaluates isTelemetryStale boundary cases (1m59s, 2m00s, 2m01s, and synthetic)', () => {
+    const nowMs = Date.parse('2026-11-12T12:02:00.000Z');
 
     expect(isTelemetryStale('2026-11-12T12:00:01.000Z', nowMs)).toBe(false);
 
@@ -1091,5 +1095,82 @@ describe('11. Alert Acknowledge Deep-Link to Floorplan Room & Sensor Node', () =
     };
     const tempTarget = resolveAlertFloorplanTarget(tempAlert, rooms, devices);
     expect(tempTarget.layer).toBe('temperature');
+  });
+});
+
+describe('11. Phase 1 Blocker Fixes: Envelope Null, Auth Refresh & STOMP Subscription Hygiene', () => {
+  it('unwraps omitted result envelope to null instead of undefined for TanStack Query v5', () => {
+    const emptyLatest = unwrapEnvelope<TelemetryResponse | null>({ code: 1000 }, 200);
+    expect(emptyLatest).toBeNull();
+  });
+
+  it('exposes authApi.refresh and keeps valid telemetry when incoming timestamp is empty', () => {
+    expect(typeof authApi.refresh).toBe('function');
+    const validCurrent: TelemetryResponse = {
+      id: 't-valid',
+      timestamp: '2026-12-09T10:00:00Z',
+      metadata: { deviceId: 'd1', hardwareId: 'hw1', roomId: 'r1' },
+      wifiRssi: -55,
+    };
+    const invalidIncoming: TelemetryResponse = {
+      id: 't-bad',
+      timestamp: '',
+      metadata: { deviceId: 'd1', hardwareId: 'hw1', roomId: 'r1' },
+      wifiRssi: null,
+    };
+    expect(mergeRealtimeTelemetry(validCurrent, invalidIncoming)).toBe(validCurrent);
+  });
+
+  it('unsubscribes previous room subscriptions on resubscribe and avoids duplicate subs on JWT rotation', () => {
+    const manager = new AiotStompManager();
+    let token = 'jwt-1';
+    manager.configure(
+      () => token,
+      () => false,
+      () => ({ hasAllZones: false, assignedZones: [] })
+    );
+
+    const unsubscribeSpies: Array<ReturnType<typeof vi.fn>> = [];
+    const fakeClient = {
+      active: true,
+      connectHeaders: {},
+      reconnectDelay: 5000,
+      subscribe: vi.fn(() => {
+        const unsub = vi.fn();
+        unsubscribeSpies.push(unsub);
+        return { id: `sub-${unsubscribeSpies.length}`, unsubscribe: unsub };
+      }),
+      deactivate: vi.fn(async () => {}),
+    };
+
+    const internal = manager as unknown as {
+      client: unknown;
+      connected: boolean;
+      connectedWithToken: boolean;
+      resubscribeAll: () => void;
+    };
+    internal.client = fakeClient;
+    internal.connected = true;
+    internal.connectedWithToken = true;
+
+    const cleanupSub = manager.subscribeRoom('room-301', vi.fn());
+    expect(fakeClient.subscribe).toHaveBeenCalledTimes(1);
+    expect(manager.getListenerDiagnostics().activeRoomSubsCount).toBe(1);
+
+    for (let i = 2; i <= 6; i += 1) {
+      token = `jwt-${i}`;
+      manager.activate(false);
+    }
+    expect(fakeClient.subscribe).toHaveBeenCalledTimes(1);
+    expect(manager.getListenerDiagnostics().activeRoomSubsCount).toBe(1);
+
+    internal.resubscribeAll();
+    expect(unsubscribeSpies[0]).toHaveBeenCalledTimes(1);
+    expect(fakeClient.subscribe).toHaveBeenCalledTimes(2);
+    expect(manager.getListenerDiagnostics().activeRoomSubsCount).toBe(1);
+
+    cleanupSub();
+    expect(unsubscribeSpies[1]).toHaveBeenCalledTimes(1);
+    expect(manager.getListenerDiagnostics().activeRoomSubsCount).toBe(0);
   });
 });

@@ -20,7 +20,7 @@ export const TIMING_CONFIG = {
 
   transitionDurationMs: 450,
 
-  staleTelemetryMs: 5 * 60 * 1000,
+  staleTelemetryMs: 2 * 60 * 1000,
 
   overdueAlertMs: 15 * 60 * 1000,
 

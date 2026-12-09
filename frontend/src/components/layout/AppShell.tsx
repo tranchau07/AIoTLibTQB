@@ -29,8 +29,10 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
+import { authApi } from '@/features/auth/api';
 import { useAuthStore } from '@/features/auth/store';
 import { authKeys, useMyInfoQuery } from '@/features/auth/queries';
+import { defaultRefreshCoordinator } from '@/lib/http/refresh-queue';
 import { AlertBellPopover } from '@/features/alerts/components/AlertBellPopover';
 import { useUnreadAlertsCountQuery } from '@/features/alerts/queries';
 import { useDevicesQuery } from '@/features/devices/queries';
@@ -116,11 +118,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const stompConnected = useStompConnectionState();
 
   useEffect(() => {
+    let cancelled = false;
     const storedRefresh = hydrateFromStorage(false);
     const state = useAuthStore.getState();
     if (!state.accessToken && !storedRefresh) {
       router.replace('/login');
+      return;
     }
+    if (!state.accessToken && storedRefresh) {
+      void defaultRefreshCoordinator
+        .executeRefresh(() => authApi.refresh({ token: storedRefresh }))
+        .then((res) => {
+          if (!cancelled) {
+            useAuthStore.getState().setTokens(res.token, res.refreshToken, false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            useAuthStore.getState().clearSession();
+            router.replace('/login');
+          }
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
   }, [hydrateFromStorage, router]);
 
   const jwtSubject = useMemo(() => {
@@ -138,7 +160,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     [accessToken, jwtSubject]
   );
 
-  const hasSessionToken = Boolean(accessToken || refreshToken);
+  const hasSessionToken = Boolean(accessToken);
   const myInfoQuery = useMyInfoQuery(hasSessionToken);
 
   const lastNonNullSessionRef = useRef<{
@@ -249,7 +271,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   const unreadAlertsQuery = useUnreadAlertsCountQuery(
-    Boolean(accessToken && capabilities.canViewAlerts)
+    Boolean(accessToken && capabilities.canViewAlerts),
+    stompConnected ? false : 15000
   );
 
   const handleIncomingAlert = useCallback(
@@ -261,6 +284,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         !alert.assignedTo &&
         !chimedAlertIdsRef.current.has(alert.id)
       ) {
+        if (chimedAlertIdsRef.current.size >= 500) {
+          const oldest = chimedAlertIdsRef.current.values().next().value;
+          if (oldest !== undefined) {
+            chimedAlertIdsRef.current.delete(oldest);
+          }
+        }
         chimedAlertIdsRef.current.add(alert.id);
         playAlertChime();
       } else if (alert.id && alert.status === 'RESOLVED') {

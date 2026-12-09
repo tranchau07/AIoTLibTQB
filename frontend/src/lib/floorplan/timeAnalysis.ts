@@ -236,32 +236,32 @@ export function bucketPointToTelemetryResponse(
   const overall =
     typeof dp.comfortScoreAvg === 'number' && Number.isFinite(dp.comfortScoreAvg)
       ? Number(dp.comfortScoreAvg.toFixed(1))
-      : fallbackTelemetry?.comfortScore?.overall ?? null;
+      : null;
   const grade = resolveGradeFromScore(overall);
   const noiseAvg =
     typeof dp.noiseAvg === 'number' && Number.isFinite(dp.noiseAvg)
       ? Number(dp.noiseAvg.toFixed(1))
-      : fallbackTelemetry?.acoustics?.noiseAvg ?? null;
+      : null;
   const temperature =
     typeof dp.tempAvg === 'number' && Number.isFinite(dp.tempAvg)
       ? Number(dp.tempAvg.toFixed(1))
-      : fallbackTelemetry?.environment?.temperature ?? null;
+      : null;
   const humidity =
     typeof dp.humidityAvg === 'number' && Number.isFinite(dp.humidityAvg)
       ? Number(dp.humidityAvg.toFixed(1))
-      : fallbackTelemetry?.environment?.humidity ?? null;
+      : null;
   const lux =
     typeof dp.luxAvg === 'number' && Number.isFinite(dp.luxAvg)
       ? Math.round(dp.luxAvg)
-      : fallbackTelemetry?.environment?.lux ?? null;
+      : null;
   const co2 =
     typeof dp.co2Avg === 'number' && Number.isFinite(dp.co2Avg)
       ? Math.round(dp.co2Avg)
-      : fallbackTelemetry?.environment?.co2 ?? null;
+      : null;
   const pm2_5 =
     typeof dp.pm25Avg === 'number' && Number.isFinite(dp.pm25Avg)
       ? Number(dp.pm25Avg.toFixed(1))
-      : fallbackTelemetry?.airQuality?.pm2_5 ?? null;
+      : null;
 
   return {
     id: `HIST_${room.id}_${dp.bucketTime}`,
@@ -276,15 +276,13 @@ export function bucketPointToTelemetryResponse(
       noisePeak:
         typeof dp.noiseMax === 'number' && Number.isFinite(dp.noiseMax)
           ? Number(dp.noiseMax.toFixed(1))
-          : noiseAvg !== null
-            ? Number((noiseAvg + 4.5).toFixed(1))
-            : null,
+          : null,
     },
     airQuality: {
-      pm1_0: pm2_5 !== null ? Number((pm2_5 * 0.65).toFixed(1)) : null,
+      pm1_0: null,
       pm2_5,
-      pm4_0: pm2_5 !== null ? Number((pm2_5 * 1.2).toFixed(1)) : null,
-      pm10: pm2_5 !== null ? Number((pm2_5 * 1.5).toFixed(1)) : null,
+      pm4_0: null,
+      pm10: null,
     },
     environment: {
       temperature,
@@ -295,12 +293,12 @@ export function bucketPointToTelemetryResponse(
     comfortScore: {
       overall,
       grade: grade === 'N/A' ? null : grade,
-      acousticScore: fallbackTelemetry?.comfortScore?.acousticScore ?? null,
-      airScore: fallbackTelemetry?.comfortScore?.airScore ?? null,
-      thermalScore: fallbackTelemetry?.comfortScore?.thermalScore ?? null,
-      lightScore: fallbackTelemetry?.comfortScore?.lightScore ?? null,
+      acousticScore: null,
+      airScore: null,
+      thermalScore: null,
+      lightScore: null,
     },
-    wifiRssi: fallbackTelemetry?.wifiRssi ?? -58,
+    wifiRssi: null,
     isSynthetic: false,
   };
 }
@@ -525,8 +523,10 @@ export function computeTypicalDayFloorSnapshot(
   rooms: readonly RoomResponse[],
   selectedHour: number,
   roomBucketsByRoomId?: Record<string, readonly BucketDataPoint[] | undefined>,
-  baseTelemetryMap?: Record<string, TelemetryResponse | null | undefined>
+  baseTelemetryMap?: Record<string, TelemetryResponse | null | undefined>,
+  options?: { readonly includeSimulatedBaseline?: boolean }
 ): TypicalDaySnapshotResult {
+  const includeSimulatedBaseline = options?.includeSimulatedBaseline ?? true;
   const hour = clampTypicalHour(selectedHour);
   const hourLabel = formatHourLabel(hour);
 
@@ -558,16 +558,27 @@ export function computeTypicalDayFloorSnapshot(
           ? Math.max(0, (0.5 - centroid.x) / 0.15)
           : 0.0;
 
+    const matchingBuckets = (roomBucketsByRoomId?.[room.id] ?? []).filter((dp) => {
+      const d = new Date(dp.bucketTime);
+      return !Number.isNaN(d.getTime()) && d.getHours() === hour;
+    });
+    if (matchingBuckets.length === 0 && !includeSimulatedBaseline) {
+      return;
+    }
+
     const roomType = room.type ?? preset?.roomType ?? 'STUDY_ROOM';
     const baseTel =
-      baseTelemetryMap?.[room.id] ?? buildPresetFallbackTelemetry(room, idx);
+      baseTelemetryMap?.[room.id] ??
+      (includeSimulatedBaseline ? buildPresetFallbackTelemetry(room, idx) : null);
 
-    const baseTemp = baseTel.environment?.temperature ?? 22.8;
-    const baseHum = baseTel.environment?.humidity ?? 52.0;
-    const baseNoise = baseTel.acoustics?.noiseAvg ?? (roomType === 'CIRCULATION_HALL' ? 49 : 41);
-    const baseLux = baseTel.environment?.lux ?? 400;
-    const baseCo2 = baseTel.environment?.co2 ?? 540;
-    const basePm = baseTel.airQuality?.pm2_5 ?? 12.5;
+    const baseTemp = baseTel?.environment?.temperature ?? 22.8;
+    const baseHum = baseTel?.environment?.humidity ?? 52.0;
+    const baseNoise =
+      baseTel?.acoustics?.noiseAvg ??
+      (roomType === 'CIRCULATION_HALL' ? 49 : 41);
+    const baseLux = baseTel?.environment?.lux ?? 400;
+    const baseCo2 = baseTel?.environment?.co2 ?? 540;
+    const basePm = baseTel?.airQuality?.pm2_5 ?? 12.5;
 
     const modelTemp =
       roomType === 'BOOK_STORAGE'
@@ -593,20 +604,13 @@ export function computeTypicalDayFloorSnapshot(
         ? Math.max(42, Math.min(62, baseHum - afternoonSolarCurve * 1.5))
         : Math.max(38, Math.min(72, baseHum - afternoonSolarCurve * westExposure * 3.5));
 
-    const matchingBuckets = (roomBucketsByRoomId?.[room.id] ?? []).filter((dp) => {
-      const d = new Date(dp.bucketTime);
-      return !Number.isNaN(d.getTime()) && d.getHours() === hour;
-    });
-    const distinctDays = new Set(
-      matchingBuckets.map((dp) => dp.bucketTime.slice(0, 10))
-    ).size;
-
     let temp = modelTemp;
     let noiseAvg = modelNoise;
     let humidity = modelHum;
     let lux = modelLux;
     let co2 = modelCo2;
     let pm25 = modelPm;
+    let observedScore: number | null = null;
     let obsWeight = 0;
 
     if (matchingBuckets.length > 0) {
@@ -616,36 +620,38 @@ export function computeTypicalDayFloorSnapshot(
           .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
         return vals.length > 0 ? vals.reduce((s, v) => s + v, 0) / vals.length : null;
       };
-      obsWeight = distinctDays >= 7 ? 1.0 : Math.min(0.85, distinctDays / 7);
-      if (obsWeight > 0) {
-        if (distinctDays >= 7) observedRoomsCount += 1;
-        const oTemp = avgOf((d) => d.tempAvg);
-        const oNoise = avgOf((d) => d.noiseAvg);
-        const oHum = avgOf((d) => d.humidityAvg);
-        const oLux = avgOf((d) => d.luxAvg);
-        const oCo2 = avgOf((d) => d.co2Avg);
-        const oPm = avgOf((d) => d.pm25Avg);
-        if (oTemp !== null) temp = oTemp * obsWeight + modelTemp * (1 - obsWeight);
-        if (oNoise !== null) noiseAvg = oNoise * obsWeight + modelNoise * (1 - obsWeight);
-        if (oHum !== null) humidity = oHum * obsWeight + modelHum * (1 - obsWeight);
-        if (oLux !== null) lux = oLux * obsWeight + modelLux * (1 - obsWeight);
-        if (oCo2 !== null) co2 = oCo2 * obsWeight + modelCo2 * (1 - obsWeight);
-        if (oPm !== null) pm25 = oPm * obsWeight + modelPm * (1 - obsWeight);
-      }
+      obsWeight = 1.0;
+      observedRoomsCount += 1;
+      const oTemp = avgOf((d) => d.tempAvg);
+      const oNoise = avgOf((d) => d.noiseAvg);
+      const oHum = avgOf((d) => d.humidityAvg);
+      const oLux = avgOf((d) => d.luxAvg);
+      const oCo2 = avgOf((d) => d.co2Avg);
+      const oPm = avgOf((d) => d.pm25Avg);
+      observedScore = avgOf((d) => d.comfortScoreAvg);
+      if (oTemp !== null) temp = oTemp;
+      if (oNoise !== null) noiseAvg = oNoise;
+      if (oHum !== null) humidity = oHum;
+      if (oLux !== null) lux = oLux;
+      if (oCo2 !== null) co2 = oCo2;
+      if (oPm !== null) pm25 = oPm;
     }
 
-    const overall = Math.round(
-      Math.max(
-        35,
-        Math.min(
-          98,
-          94 -
-            Math.max(0, noiseAvg - 40) * 0.7 -
-            Math.abs(temp - 22.8) * 3.8 -
-            Math.max(0, pm25 - 15) * 0.45
-        )
-      )
-    );
+    const overall =
+      observedScore !== null
+        ? Math.round(observedScore)
+        : Math.round(
+            Math.max(
+              35,
+              Math.min(
+                98,
+                94 -
+                  Math.max(0, noiseAvg - 40) * 0.7 -
+                  Math.abs(temp - 22.8) * 3.8 -
+                  Math.max(0, pm25 - 15) * 0.45
+              )
+            )
+          );
     const grade = resolveGradeFromScore(overall);
 
     const roundedTemp = Number(temp.toFixed(1));
@@ -660,16 +666,20 @@ export function computeTypicalDayFloorSnapshot(
     telemetryByRoomId[room.id] = {
       id: `TYPICAL_${room.id}_${hour}`,
       timestamp: new Date(2026, 0, 1, hour, 0, 0).toISOString(),
-      metadata: baseTel.metadata,
+      metadata: baseTel?.metadata ?? {
+        deviceId: `TYPICAL_DEV_${room.id}`,
+        hardwareId: room.code,
+        roomId: room.id,
+      },
       acoustics: {
         noiseAvg: Number(noiseAvg.toFixed(1)),
-        noisePeak: Number((noiseAvg + 5.0).toFixed(1)),
+        noisePeak: null,
       },
       airQuality: {
-        pm1_0: Number((pm25 * 0.65).toFixed(1)),
+        pm1_0: null,
         pm2_5: Number(pm25.toFixed(1)),
-        pm4_0: Number((pm25 * 1.2).toFixed(1)),
-        pm10: Number((pm25 * 1.5).toFixed(1)),
+        pm4_0: null,
+        pm10: null,
       },
       environment: {
         temperature: roundedTemp,
@@ -683,9 +693,9 @@ export function computeTypicalDayFloorSnapshot(
         acousticScore: Math.round(Math.max(40, 100 - Math.max(0, noiseAvg - 36) * 1.4)),
         airScore: Math.round(Math.max(45, 100 - pm25 * 0.85)),
         thermalScore: Math.round(Math.max(40, 100 - Math.abs(roundedTemp - 22.8) * 7.5)),
-        lightScore: 88,
+        lightScore: null,
       },
-      wifiRssi: baseTel.wifiRssi ?? -58,
+      wifiRssi: baseTel?.wifiRssi ?? null,
       isSynthetic: obsWeight < 1,
     };
   });

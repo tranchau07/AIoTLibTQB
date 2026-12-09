@@ -9,7 +9,7 @@ export interface SelectProps
 }
 
 export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
-  function Select({ hasError = false, className = '', children, ...rest }, ref) {
+  function SelectInner({ hasError = false, className = '', children, ...rest }, ref) {
     return (
       <div className={`relative ${className}`.trim()}>
         <select

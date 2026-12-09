@@ -101,12 +101,16 @@ export function useUpdateRoomFurnitureMutation() {
   });
 }
 
-export function usePublicRoomsQuery(floor?: number, enabled = true) {
+export function usePublicRoomsQuery(
+  floor?: number,
+  enabled = true,
+  refetchIntervalMs: number | false = 15000
+) {
   return useQuery({
     queryKey: ['public-rooms', floor] as const,
     queryFn: () => roomsApi.listPublic(floor),
     enabled,
-    refetchInterval: 15000,
+    refetchInterval: refetchIntervalMs,
   });
 }
 

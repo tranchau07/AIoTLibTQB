@@ -81,7 +81,7 @@ export function RoomHoverPopover({
 }: RoomHoverPopoverProps) {
   const { fp } = useFloorplanI18n();
   const roomType = room.type ?? preset?.roomType ?? 'STUDY_ROOM';
-  const status = getMetricStatusSymbol(layer, value, roomType);
+  const status = getMetricStatusSymbol(layer, value, roomType, room.thresholds);
   const meta = METRIC_LAYER_META[layer] ?? METRIC_LAYER_META.comfortScore;
 
   const sparklinePts = buildSparklinePoints(historyValues, 152, 26);

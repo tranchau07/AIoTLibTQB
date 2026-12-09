@@ -15,20 +15,25 @@ import {
   type HeatmapLayerMetric,
 } from '@/config/thresholds';
 import {
-  getFloorRoomPresets,
   resolveRoomPolygon,
   resolveRoomPreset,
-  TQB_ROOM_PRESETS,
 } from '@/config/tqb-floorplan-presets';
 import { FloorplanCanvas } from '@/features/floorplan/components/FloorplanCanvas';
 import { FloorplanLegend } from '@/features/floorplan/components/FloorplanLegend';
 import { useFloorplanI18n, type Locale } from '@/i18n';
 import { formatMetrics } from '@/lib/format/metrics';
 import {
+  formatRelativeTime,
+  isTelemetryStale,
+} from '@/lib/format/datetime';
+import {
   parseRoomDisplay,
   resolveDynamicFloors,
 } from '@/lib/format/roomDisplay';
-import { stompManager } from '@/lib/realtime/stomp-client';
+import {
+  mergeRealtimeTelemetry,
+  stompManager,
+} from '@/lib/realtime/stomp-client';
 import {
   useRoomTelemetryStream,
   useStompConnectionState,
@@ -39,6 +44,7 @@ import {
   GradeBadge,
   Skeleton,
 } from '@/components/ui/primitives';
+import { authApi } from '@/features/auth/api';
 import { useAuthStore } from '@/features/auth/store';
 import { roomsApi } from '@/features/rooms/api';
 import {
@@ -49,6 +55,7 @@ import {
 import {
   telemetryKeys,
   useOverviewSummaryQuery,
+  useRoomsLatestTelemetryQuery,
 } from '@/features/telemetry/queries';
 import { telemetryApi } from '@/features/telemetry/api';
 import type {
@@ -62,7 +69,41 @@ import type {
 
 const EMPTY_DEVICES: DeviceResponse[] = [];
 
-const KioskClock = React.memo(function KioskClock({ locale }: { locale: Locale }) {
+const KIOSK_TIME_FORMATTERS: Record<'vi-VN' | 'en-GB', Intl.DateTimeFormat> = {
+  'vi-VN': new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }),
+  'en-GB': new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }),
+};
+
+const KIOSK_DATE_FORMATTERS: Record<'vi-VN' | 'en-GB', Intl.DateTimeFormat> = {
+  'vi-VN': new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    weekday: 'short',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }),
+  'en-GB': new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    weekday: 'short',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }),
+};
+
+const KioskClock = React.memo(function KioskClockInner({ locale }: { locale: Locale }) {
   const [now, setNow] = useState<Date | null>(null);
 
   useEffect(() => {
@@ -73,26 +114,14 @@ const KioskClock = React.memo(function KioskClock({ locale }: { locale: Locale }
     return () => window.clearInterval(timer);
   }, []);
 
-  const dateLocaleTag = locale === 'en' ? 'en-GB' : 'vi-VN';
+  const dateLocaleTag: 'vi-VN' | 'en-GB' = locale === 'en' ? 'en-GB' : 'vi-VN';
 
   const formattedTime = now
-    ? new Intl.DateTimeFormat(dateLocaleTag, {
-        timeZone: 'Asia/Ho_Chi_Minh',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false,
-      }).format(now)
+    ? KIOSK_TIME_FORMATTERS[dateLocaleTag].format(now)
     : '--:--:--';
 
   const formattedDate = now
-    ? new Intl.DateTimeFormat(dateLocaleTag, {
-        timeZone: 'Asia/Ho_Chi_Minh',
-        weekday: 'short',
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-      }).format(now)
+    ? KIOSK_DATE_FORMATTERS[dateLocaleTag].format(now)
     : '---';
 
   return (
@@ -141,7 +170,15 @@ export default function KioskLobbyPage() {
   const clearSession = useAuthStore((s) => s.clearSession);
 
   const stompConnected = useStompConnectionState();
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [kioskMapFloor, setKioskMapFloor] = useState<number>(3);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [kioskMapLayer, setKioskMapLayer] =
     useState<HeatmapLayerMetric>('comfortScore');
   const [kioskSelectedRoomId, setKioskSelectedRoomId] = useState<string | null>(
@@ -151,9 +188,20 @@ export default function KioskLobbyPage() {
     null
   );
 
-  const handleExitKiosk = () => {
-    clearSession();
-    router.replace('/login');
+  const handleExitKiosk = async () => {
+    try {
+      if (accessToken || refreshToken) {
+        await authApi.logout({
+          token: accessToken ?? '',
+          refreshToken: refreshToken ?? undefined,
+        });
+      }
+    } catch {
+
+    } finally {
+      clearSession();
+      router.replace('/login');
+    }
   };
 
   const handleSelectRoom = useCallback((rm: RoomResponse) => {
@@ -178,8 +226,12 @@ export default function KioskLobbyPage() {
   }, [hydrated, hasSession]);
 
   const summaryQuery = useOverviewSummaryQuery(hasSession, 10000);
-  const roomsQuery = useRoomsQuery({ page: 0, size: 50 }, hasSession);
-  const publicRoomsQuery = usePublicRoomsQuery(undefined, !hasSession);
+  const roomsQuery = useRoomsQuery({ page: 0, size: 100 }, hasSession);
+  const publicRoomsQuery = usePublicRoomsQuery(
+    undefined,
+    !hasSession,
+    stompConnected ? false : 15000
+  );
 
   const rooms: RoomResponse[] = useMemo(() => {
     if (hasSession) {
@@ -198,11 +250,7 @@ export default function KioskLobbyPage() {
 
   const kioskFloorOptions = useMemo(() => {
     const dbFloors = resolveDynamicFloors(rooms);
-    const set = new Set<number>(dbFloors);
-    for (const p of TQB_ROOM_PRESETS) {
-      set.add(p.floor);
-    }
-    return Array.from(set).sort((a, b) => a - b);
+    return dbFloors.length > 0 ? dbFloors : [1, 2, 3, 4, 5];
   }, [rooms]);
 
   useEffect(() => {
@@ -219,20 +267,27 @@ export default function KioskLobbyPage() {
     return map;
   }, [rooms]);
 
+  const roomIds = useMemo(() => rooms.map((r) => r.id), [rooms]);
+  const authBatchLatestQuery = useRoomsLatestTelemetryQuery(
+    roomIds,
+    hasSession && roomIds.length > 0,
+    stompConnected
+  );
+
   const roomLatestQueries = useQueries({
     queries: rooms.map((room) => ({
       queryKey: telemetryKeys.roomLatest(room.id),
       queryFn: () => telemetryApi.getRoomLatest(room.id),
-      enabled: Boolean(room.id) && hasSession,
-      refetchInterval: stompConnected ? false : (15000 as const),
+      enabled: false,
     })),
   });
 
   const roomTelemetryMap = useMemo(() => {
     const map: Record<string, TelemetryResponse | null | undefined> = {};
     if (hasSession) {
-      rooms.forEach((room, idx) => {
-        map[room.id] = roomLatestQueries[idx]?.data;
+      const batchData = authBatchLatestQuery.data ?? {};
+      rooms.forEach((room) => {
+        map[room.id] = batchData[room.id];
       });
     } else {
       const streamCacheByRoom = new Map<string, TelemetryResponse>();
@@ -245,10 +300,6 @@ export default function KioskLobbyPage() {
 
       (publicRoomsQuery.data ?? []).forEach((pr) => {
         const live = streamCacheByRoom.get(pr.id);
-        if (live) {
-          map[pr.id] = live;
-          return;
-        }
         const hasTelemetryData = Boolean(
           pr.timestamp ||
             pr.comfortScore ||
@@ -256,35 +307,59 @@ export default function KioskLobbyPage() {
             pr.acoustics ||
             pr.airQuality
         );
-        if (hasTelemetryData) {
-          map[pr.id] = {
-            id: `pub-${pr.id}`,
-            timestamp: pr.timestamp ?? new Date().toISOString(),
-            metadata: {
-              deviceId: `pub-${pr.id}`,
-              hardwareId: pr.code,
-              roomId: pr.id,
-            },
-            acoustics: pr.acoustics ?? null,
-            airQuality: pr.airQuality ?? null,
-            environment: pr.environment ?? null,
-            comfortScore: pr.comfortScore ?? null,
-            wifiRssi: null,
-          };
+        const polled: TelemetryResponse | null = hasTelemetryData
+          ? {
+              id: `pub-${pr.id}`,
+              timestamp: pr.timestamp ?? '',
+              metadata: {
+                deviceId: `pub-${pr.id}`,
+                hardwareId: pr.code,
+                roomId: pr.id,
+              },
+              acoustics: pr.acoustics ?? null,
+              airQuality: pr.airQuality ?? null,
+              environment: pr.environment ?? null,
+              comfortScore: pr.comfortScore ?? null,
+              wifiRssi: null,
+            }
+          : null;
+
+        if (live && polled) {
+          map[pr.id] = mergeRealtimeTelemetry(live, polled);
+        } else if (live) {
+          map[pr.id] = live;
+        } else if (polled) {
+          map[pr.id] = polled;
         }
       });
     }
     return map;
-  }, [hasSession, rooms, roomLatestQueries, publicRoomsQuery.data]);
+  }, [hasSession, rooms, authBatchLatestQuery.data, roomLatestQueries, publicRoomsQuery.data]);
+
+  const roomStaleMap = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    for (const room of rooms) {
+      const tel = roomTelemetryMap[room.id];
+      if (!tel) {
+        map[room.id] = false;
+        continue;
+      }
+      const parsedTs = tel.timestamp ? Date.parse(tel.timestamp) : Number.NaN;
+      map[room.id] =
+        !Number.isFinite(parsedTs) || isTelemetryStale(tel.timestamp, nowMs);
+    }
+    return map;
+  }, [rooms, roomTelemetryMap, nowMs]);
 
   const summary: TelemetrySummaryResponse = useMemo(() => {
-    if (hasSession && summaryQuery.data) {
-      return summaryQuery.data;
-    }
-
-    const scoredRooms = rooms.filter(
-      (r) => typeof roomTelemetryMap[r.id]?.comfortScore?.overall === 'number'
-    );
+    const scoredRooms = rooms.filter((r) => {
+      const score = roomTelemetryMap[r.id]?.comfortScore?.overall;
+      return (
+        typeof score === 'number' &&
+        Number.isFinite(score) &&
+        !roomStaleMap[r.id]
+      );
+    });
     const avgScore =
       scoredRooms.length > 0
         ? Math.round(
@@ -313,31 +388,42 @@ export default function KioskLobbyPage() {
     const bestTel = bestRoom ? roomTelemetryMap[bestRoom.id] : null;
     const bestScoreVal = bestTel?.comfortScore?.overall ?? null;
 
+    const freshBestRoom = bestRoom
+      ? {
+          roomId: bestRoom.id,
+          roomName: bestRoom.name,
+          comfortScore: bestScoreVal,
+          grade: toComfortGrade(
+            bestTel?.comfortScore?.grade ?? resolveGradeFromScore(bestScoreVal)
+          ),
+          temperature: bestTel?.environment?.temperature ?? null,
+          humidity: bestTel?.environment?.humidity ?? null,
+          noiseAvg: bestTel?.acoustics?.noiseAvg ?? null,
+          pm25: bestTel?.airQuality?.pm2_5 ?? null,
+          bottleneckReason: null,
+        }
+      : null;
+
+    if (hasSession && summaryQuery.data) {
+      const serverBestId = summaryQuery.data.bestRoom?.roomId;
+      const serverBestIsStale = Boolean(serverBestId && roomStaleMap[serverBestId]);
+      return {
+        ...summaryQuery.data,
+        bestRoom: serverBestIsStale ? freshBestRoom : summaryQuery.data.bestRoom,
+      };
+    }
+
     return {
       totalRooms: rooms.length,
       optimalRoomsCount: optimalCount,
       averageComfortScore: avgScore,
       overallGrade:
         scoredRooms.length > 0 ? resolveGradeFromScore(avgScore) : 'N/A',
-      bestRoom: bestRoom
-        ? {
-            roomId: bestRoom.id,
-            roomName: bestRoom.name,
-            comfortScore: bestScoreVal,
-            grade: toComfortGrade(
-              bestTel?.comfortScore?.grade ?? resolveGradeFromScore(bestScoreVal)
-            ),
-            temperature: bestTel?.environment?.temperature ?? null,
-            humidity: bestTel?.environment?.humidity ?? null,
-            noiseAvg: bestTel?.acoustics?.noiseAvg ?? null,
-            pm25: bestTel?.airQuality?.pm2_5 ?? null,
-            bottleneckReason: null,
-          }
-        : null,
+      bestRoom: freshBestRoom,
       attentionRoom: null,
       worstRoom: null,
     };
-  }, [hasSession, summaryQuery.data, rooms, roomTelemetryMap]);
+  }, [hasSession, summaryQuery.data, rooms, roomTelemetryMap, roomStaleMap]);
 
   const bestRoomInfo = summary.bestRoom;
   const bestRoomEntity = bestRoomInfo
@@ -353,47 +439,37 @@ export default function KioskLobbyPage() {
     : null;
 
   const kioskFloorRooms: RoomResponse[] = useMemo(() => {
-    const dbOnFloor = rooms
-      .filter((r) => r.floor === kioskMapFloor)
+    return rooms
+      .filter((r) => r.floor === kioskMapFloor && r.type !== 'BOOK_STORAGE')
       .map((r, idx) => {
         const poly = resolveRoomPolygon(r, idx);
         const preset = resolveRoomPreset(r, idx);
         return {
           ...r,
           type: r.type ?? preset?.roomType ?? 'STUDY_ROOM',
-          capacity: r.capacity ?? preset?.capacity ?? 60,
+          capacity:
+            typeof r.capacity === 'number' && Number.isFinite(r.capacity)
+              ? r.capacity
+              : (preset?.capacity ?? 60),
           boundaryPolygon: poly ? [...poly] : r.boundaryPolygon,
         };
       });
-
-    const matchedCodes = new Set<string>();
-    dbOnFloor.forEach((r, idx) => {
-      const p = resolveRoomPreset(r, idx);
-      if (p) matchedCodes.add(p.code);
-    });
-
-    const floorPresets = getFloorRoomPresets(kioskMapFloor)
-      .filter((p) => !matchedCodes.has(p.code))
-      .map((p) => ({
-        id: `PRESET_${p.code}`,
-        code: p.code,
-        name: p.name,
-        floor: p.floor,
-        type: p.roomType,
-        capacity: p.capacity,
-        boundaryPolygon: p.boundaryPolygon.map((pt) => ({ ...pt })),
-      }));
-
-    return [...dbOnFloor, ...floorPresets];
   }, [rooms, kioskMapFloor]);
 
   const sortedFloorRooms = useMemo(() => {
     return [...kioskFloorRooms].sort((a, b) => {
-      const sa = roomTelemetryMap[a.id]?.comfortScore?.overall ?? -1;
-      const sb = roomTelemetryMap[b.id]?.comfortScore?.overall ?? -1;
+      const staleA = roomStaleMap[a.id] ? 1 : 0;
+      const staleB = roomStaleMap[b.id] ? 1 : 0;
+      if (staleA !== staleB) {
+        return staleA - staleB;
+      }
+      const rawA = roomTelemetryMap[a.id]?.comfortScore?.overall;
+      const rawB = roomTelemetryMap[b.id]?.comfortScore?.overall;
+      const sa = typeof rawA === 'number' && Number.isFinite(rawA) ? rawA : -1;
+      const sb = typeof rawB === 'number' && Number.isFinite(rawB) ? rawB : -1;
       return sb - sa;
     });
-  }, [kioskFloorRooms, roomTelemetryMap]);
+  }, [kioskFloorRooms, roomTelemetryMap, roomStaleMap]);
 
   const realKioskFloorRooms = useMemo(
     () => kioskFloorRooms.filter((r) => !r.id.startsWith('PRESET_')),
@@ -402,9 +478,9 @@ export default function KioskLobbyPage() {
 
   const kioskFurnitureQueries = useQueries({
     queries: realKioskFloorRooms.map((room) => ({
-      queryKey: roomKeys.furniture(room.id),
-      queryFn: () => roomsApi.getFurniture(room.id),
-      enabled: Boolean(room.id) && hasSession,
+      queryKey: roomKeys.furniture(room.id, true),
+      queryFn: () => roomsApi.getPublicFurniture(room.id),
+      enabled: Boolean(room.id) && !room.id.startsWith('PRESET_'),
       staleTime: 60000,
     })),
   });
@@ -429,48 +505,15 @@ export default function KioskLobbyPage() {
   }, [realKioskFloorRooms, kioskFurnitureSig]);
 
   const kioskFloorTelemetryMap = useMemo(() => {
-    const map: Record<string, TelemetryResponse | null | undefined> = {
-      ...roomTelemetryMap,
-    };
-    kioskFloorRooms.forEach((room, idx) => {
-      if (!map[room.id]) {
-        const seed = (idx + 1) * 1.4 + kioskMapFloor * 0.8;
-        const temp = +(22.4 + (seed % 1.8)).toFixed(1);
-        const noiseAvg = +(39.0 + (seed % 6.0)).toFixed(1);
-        const overall = Math.round(88 - (seed % 8));
-        map[room.id] = {
-          id: `syn-${room.id}`,
-          timestamp: new Date().toISOString(),
-          metadata: {
-            deviceId: `syn-${room.id}`,
-            hardwareId: room.code,
-            roomId: room.id,
-          },
-          acoustics: { noiseAvg, noisePeak: +(noiseAvg + 4.5).toFixed(1) },
-          airQuality: { pm1_0: 9, pm2_5: 13.5, pm4_0: 16, pm10: 19 },
-          environment: { temperature: temp, humidity: 53, lux: 420, co2: 520 + (idx % 4) * 35 },
-          comfortScore: {
-            overall,
-            grade: toComfortGrade(resolveGradeFromScore(overall)),
-            acousticScore: overall + 2,
-            airScore: overall + 1,
-            thermalScore: overall - 1,
-            lightScore: overall,
-          },
-          wifiRssi: -55,
-          isSynthetic: true,
-        };
-      }
-    });
-    return map;
-  }, [roomTelemetryMap, kioskFloorRooms, kioskMapFloor]);
+    return roomTelemetryMap;
+  }, [roomTelemetryMap]);
 
   const isLoadingOverview = hasSession
     ? summaryQuery.isLoading || roomsQuery.isLoading
     : publicRoomsQuery.isLoading;
 
   const isOverviewError = hasSession
-    ? summaryQuery.isError && roomsQuery.isError
+    ? summaryQuery.isError || roomsQuery.isError
     : publicRoomsQuery.isError;
 
   const bestDisplay = bestRoomEntity ? parseRoomDisplay(bestRoomEntity) : null;
@@ -502,6 +545,26 @@ export default function KioskLobbyPage() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2.5">
+          <span
+            data-testid="kiosk-header-connection"
+            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-caption font-medium ${
+              isOverviewError
+                ? 'border-status-danger-border bg-status-danger-bg text-status-danger'
+                : stompConnected
+                  ? 'border-status-good-border bg-status-good-bg text-status-good'
+                  : 'border-status-warn-border bg-status-warn-bg text-status-warn'
+            }`}
+          >
+            <Radio className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            <span>
+              {isOverviewError
+                ? fp.kiosk.connectionLost
+                : stompConnected
+                  ? fp.kiosk.realtimeLive
+                  : fp.kiosk.realtimePolling}
+            </span>
+          </span>
+
           <KioskClock locale={locale} />
 
           <div
@@ -651,6 +714,7 @@ export default function KioskLobbyPage() {
                 rooms={kioskFloorRooms}
                 devices={EMPTY_DEVICES}
                 roomTelemetryMap={kioskFloorTelemetryMap}
+                activeFloor={kioskMapFloor}
                 layer={kioskMapLayer}
                 selectedRoomId={kioskSelectedRoomId}
                 zoomedRoomId={kioskZoomedRoomId}
@@ -702,6 +766,9 @@ export default function KioskLobbyPage() {
                       <p className="text-caption text-ink-muted">
                         {bestRoomEntity?.code ?? bestRoomInfo.roomName} ·{' '}
                         {fp.floorOption(bestRoomEntity?.floor ?? kioskMapFloor)}
+                        {bestRoomTelemetry?.timestamp
+                          ? ` · ${formatRelativeTime(bestRoomTelemetry.timestamp, nowMs, locale)}`
+                          : ''}
                       </p>
                     </div>
                     <div className="shrink-0 text-right">
@@ -801,7 +868,9 @@ export default function KioskLobbyPage() {
                     {fp.kiosk.avgComfort}
                   </span>
                   <span className="mt-0.5 block font-mono text-2xl font-semibold text-ink tabular-nums">
-                    {summary.totalRooms > 0 && summary.averageComfortScore > 0
+                    {summary.totalRooms > 0 &&
+                    Number.isFinite(summary.averageComfortScore) &&
+                    summary.averageComfortScore > 0
                       ? `${formatMetrics.comfortScore(summary.averageComfortScore)}${fp.kiosk.comfortUnit}`
                       : '—'}
                   </span>
@@ -838,7 +907,12 @@ export default function KioskLobbyPage() {
                 <ul className="mt-2 max-h-[340px] space-y-1.5 overflow-y-auto pr-1">
                   {sortedFloorRooms.map((room) => {
                     const tel = kioskFloorTelemetryMap[room.id];
-                    const score = tel?.comfortScore?.overall ?? null;
+                    const isStale = Boolean(roomStaleMap[room.id]);
+                    const rawScore = tel?.comfortScore?.overall;
+                    const score =
+                      typeof rawScore === 'number' && Number.isFinite(rawScore)
+                        ? rawScore
+                        : null;
                     const grade = (tel?.comfortScore?.grade ??
                       (score !== null
                         ? resolveGradeFromScore(score)
@@ -860,24 +934,37 @@ export default function KioskLobbyPage() {
                             isSelected
                               ? 'border-primary bg-primary-soft text-primary'
                               : 'border-border-subtle bg-page text-ink hover:border-border-base'
-                          }`}
+                          } ${isStale ? 'opacity-70' : ''}`}
                         >
                           <div className="min-w-0">
-                            <p className="truncate text-caption font-semibold">
-                              {disp.shortName}
-                            </p>
+                            <div className="flex items-center gap-1.5">
+                              <p className="truncate text-caption font-semibold">
+                                {disp.shortName}
+                              </p>
+                              {isStale && (
+                                <span
+                                  data-testid={`kiosk-room-stale-${room.id}`}
+                                  className="shrink-0 rounded border border-status-warn-border bg-status-warn-bg px-1.5 py-0.5 text-[10px] font-medium text-status-warn"
+                                >
+                                  {fp.kiosk.staleBadge}
+                                </span>
+                              )}
+                            </div>
                             <p className="font-mono text-caption text-ink-muted tabular-nums">
                               {formatMetrics.noise(tel?.acoustics?.noiseAvg)} ·{' '}
                               {formatMetrics.temperature(
                                 tel?.environment?.temperature
                               )}
+                              {tel?.timestamp
+                                ? ` · ${formatRelativeTime(tel.timestamp, nowMs, locale)}`
+                                : ''}
                             </p>
                           </div>
                           <div className="flex shrink-0 items-center gap-2">
                             <span className="font-mono text-xs font-semibold text-ink tabular-nums">
                               {formatMetrics.comfortScore(score)}
                             </span>
-                            {score !== null && (
+                            {score !== null && !isStale && (
                               <GradeBadge grade={grade} score={score} />
                             )}
                           </div>

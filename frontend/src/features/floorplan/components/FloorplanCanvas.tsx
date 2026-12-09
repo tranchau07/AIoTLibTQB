@@ -69,6 +69,7 @@ import {
 import { computePopoverPlacement } from '@/lib/floorplan/popoverPosition';
 import {
   METRIC_LAYER_META,
+  clearHeatmapBitmapCache,
   computeRoomBlindspotRatio,
   getContinuousMetricColorCss,
   getMetricStatusSymbol,
@@ -104,7 +105,7 @@ import type {
   PlaybackRoomState,
 } from '@/lib/floorplan/timeAnalysis';
 import { formatMetrics } from '@/lib/format/metrics';
-import { isTelemetryStale } from '@/lib/format/datetime';
+import { formatRelativeTime, isTelemetryStale } from '@/lib/format/datetime';
 import { useFloorplanI18n } from '@/i18n';
 import {
   FloorplanMinimap,
@@ -194,6 +195,7 @@ export interface FloorplanCanvasProps {
   devices: DeviceResponse[];
   roomTelemetryMap: Record<string, TelemetryResponse | null | undefined>;
   deviceTelemetryMap?: Record<string, TelemetryResponse | null | undefined>;
+  activeFloor?: number;
   layer: HeatmapLayerMetric;
   selectedRoomId: string | null;
   onSelectRoom: (room: RoomResponse) => void;
@@ -290,6 +292,7 @@ function FloorplanCanvasInner({
   devices,
   roomTelemetryMap,
   deviceTelemetryMap = EMPTY_DEVICE_TELEMETRY_MAP,
+  activeFloor: activeFloorProp,
   layer,
   selectedRoomId,
   onSelectRoom,
@@ -503,10 +506,13 @@ function FloorplanCanvasInner({
   }, [onToggleFullscreen]);
 
   const activeFloor = useMemo(() => {
+    if (typeof activeFloorProp === 'number' && Number.isFinite(activeFloorProp)) {
+      return activeFloorProp === 0 ? 1 : activeFloorProp;
+    }
     if (rooms.length === 0) return 1;
     const f = rooms[0].floor;
     return f === 0 ? 1 : f;
-  }, [rooms]);
+  }, [activeFloorProp, rooms]);
 
   const cadImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
   useEffect(() => {
@@ -539,6 +545,7 @@ function FloorplanCanvasInner({
     const cadMap = cadImagesRef.current;
     return () => {
       cadMap.clear();
+      clearHeatmapBitmapCache();
     };
   }, []);
 
@@ -785,6 +792,7 @@ function FloorplanCanvasInner({
   useEffect(() => {
     if (prevFloorRef.current !== activeFloor) {
       prevFloorRef.current = activeFloor;
+      clearHeatmapBitmapCache();
       if (!zoomedRoomId && !controlledViewport) {
         userManipulatedViewportRef.current = false;
         commitViewport(fitFloorToViewport(), { userInitiated: false });
@@ -1408,12 +1416,14 @@ function FloorplanCanvasInner({
           room.id.startsWith('PRESET_') || Boolean(roomLatest?.isSynthetic);
         const roomIsStale = Boolean(
           roomReliability
-            ? roomReliability.state === 'STALE'
+            ? roomReliability.isStale || roomReliability.state === 'STALE'
             : isTelemetryStale(roomLatest?.timestamp, Date.now(), isSyntheticRoom)
         );
-        const roomIsBlindspot =
-          roomReliability?.state === 'BLINDSPOT' ||
+        const roomIsOffline =
+          roomReliability?.subKind === 'BLINDSPOT_OFFLINE' ||
           (roomDevices.length > 0 && onlineDevices.length === 0);
+        const roomIsBlindspot =
+          roomReliability?.state === 'BLINDSPOT' || roomIsOffline;
 
         const idwSamples: IdwSamplePoint[] = [];
         for (const dev of onlineDevices) {
@@ -1439,31 +1449,11 @@ function FloorplanCanvasInner({
           }
         }
 
-        if (
-          idwSamples.length === 0 &&
-          roomMetricValue !== null &&
-          roomDevices.length === 0 &&
-          microZones.length > 0 &&
-          !(showReliabilityLayer && isSyntheticRoom)
-        ) {
-          for (const bay of microZones) {
-            const bayVal = bay.metrics[layer];
-            if (typeof bayVal === 'number' && Number.isFinite(bayVal)) {
-              idwSamples.push({
-                x: bay.posX,
-                y: bay.posY,
-                value: bayVal,
-                online: true,
-              });
-            }
-          }
-        }
-
         const hasOnlineTelemetry =
-          (roomDevices.length === 0 && roomMetricValue !== null) ||
-          (onlineDevices.length > 0 &&
-            (idwSamples.length > 0 || roomMetricValue !== null)) ||
-          roomMetricValue !== null;
+          !roomIsOffline &&
+          ((roomDevices.length === 0 && roomMetricValue !== null) ||
+            (onlineDevices.length > 0 &&
+              (idwSamples.length > 0 || roomMetricValue !== null)));
 
         const openAlertCount =
           roomAlertCounts?.[room.id] ?? (firingRoomSet.has(room.id) ? 1 : 0);
@@ -1527,6 +1517,7 @@ function FloorplanCanvasInner({
             skipDarkBase: true,
             onlyExceedingThreshold,
             roomExceedsThreshold,
+            skipCache: isTransitioning,
           }
         );
         ctx.restore();
@@ -1717,9 +1708,16 @@ function FloorplanCanvasInner({
 
         const codeLabel = preset?.code ?? room.code;
         const shortCode = codeLabel.replace(/^TQB_/, 'P.');
+        const offlineText = locale === 'en' ? 'Offline' : 'Mất tín hiệu';
+        const isNoSensorBlindspot =
+          (roomReliability?.state === 'BLINDSPOT' &&
+            roomReliability?.subKind !== 'BLINDSPOT_OFFLINE') ||
+          (!roomIsOffline && roomDevices.length === 0 && primaryValue === null);
         const metricLabel = hasOnlineTelemetry
           ? formatLayerMetricValue(primaryValue, layer)
-          : 'Offline';
+          : isNoSensorBlindspot
+            ? '--'
+            : offlineText;
         const statusPrefix =
           metricStatus.level !== 'NO_DATA' && metricStatus.level !== 'NORMAL'
             ? `${metricStatus.symbol} `
@@ -2252,6 +2250,7 @@ function FloorplanCanvasInner({
     roomDeltaMap,
     playbackRoomStateMap,
     furnitureEditMode,
+    locale,
   ]);
 
   useEffect(() => {
@@ -2778,9 +2777,26 @@ function FloorplanCanvasInner({
     );
     const openAlerts =
       roomAlertCounts?.[room.id] ?? (firingRoomSet.has(room.id) ? 1 : 0);
+    const reliability = roomReliabilityMap?.[room.id];
+    const isSyntheticRoom =
+      room.id.startsWith('PRESET_') || Boolean(tel?.isSynthetic);
+    const isOffline =
+      reliability?.subKind === 'BLINDSPOT_OFFLINE' ||
+      (() => {
+        const roomDevs = devices.filter((d) => d.roomId === room.id);
+        return (
+          roomDevs.length > 0 &&
+          roomDevs.every((d) => !d.online && d.connectionState !== 'ONLINE')
+        );
+      })();
+    const isStale = Boolean(
+      reliability
+        ? reliability.isStale || reliability.state === 'STALE'
+        : isTelemetryStale(tel?.timestamp, Date.now(), isSyntheticRoom)
+    );
     const pos = computePopoverPlacement(
       hoverCursorPx,
-      { width: 220, height: 66 },
+      { width: 220, height: isStale || isOffline || tel?.timestamp ? 84 : 66 },
       canvasSize,
       {
         margin: FLOORPLAN_INTERACTION_CONFIG.viewportMarginPx,
@@ -2794,6 +2810,10 @@ function FloorplanCanvasInner({
       value,
       status,
       openAlerts,
+      isStale,
+      isOffline,
+      timestamp: tel?.timestamp ?? null,
+      relativeTimeText: reliability?.relativeTimeText ?? null,
       ...pos,
     };
   }, [
@@ -2806,6 +2826,8 @@ function FloorplanCanvasInner({
     hoverCursorPx,
     enrichedRooms,
     roomTelemetryMap,
+    roomReliabilityMap,
+    devices,
     layer,
     roomAlertCounts,
     firingRoomSet,
@@ -4446,12 +4468,42 @@ function FloorplanCanvasInner({
             <p className="mt-0.5 flex items-center gap-1.5 font-mono text-caption text-primary tabular-nums">
               <span aria-hidden="true">{hoveredRoomTooltipData.status.symbol}</span>
               <span>
-                {formatLayerMetricValue(hoveredRoomTooltipData.value, layer)}
+                {hoveredRoomTooltipData.isOffline
+                  ? locale === 'en'
+                    ? 'Offline'
+                    : 'Mất tín hiệu'
+                  : formatLayerMetricValue(hoveredRoomTooltipData.value, layer)}
               </span>
               <span className="font-sans text-caption text-ink-muted">
                 · {hoveredRoomTooltipData.status.labelVi}
               </span>
             </p>
+            {(hoveredRoomTooltipData.isOffline ||
+              hoveredRoomTooltipData.isStale ||
+              hoveredRoomTooltipData.timestamp) && (
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-ink-muted">
+                {hoveredRoomTooltipData.isOffline && (
+                  <span className="rounded bg-status-danger-bg px-1.5 py-0.5 font-medium text-status-danger">
+                    {fp.reliability.BLINDSPOT_OFFLINE.badge}
+                  </span>
+                )}
+                {hoveredRoomTooltipData.isStale && (
+                  <span className="rounded bg-status-warn-bg px-1.5 py-0.5 font-medium text-status-warn">
+                    {fp.popover.staleLabel}
+                  </span>
+                )}
+                {hoveredRoomTooltipData.timestamp && (
+                  <span className="tabular-nums">
+                    {hoveredRoomTooltipData.relativeTimeText ??
+                      formatRelativeTime(
+                        hoveredRoomTooltipData.timestamp,
+                        Date.now(),
+                        locale
+                      )}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         )}
 

@@ -254,6 +254,8 @@ describe('Phase 5 & Phase 6 improvements', () => {
         online: true,
         connectionState: 'ONLINE',
         lastWifiRssi: -52,
+        lastSeenAt: null,
+        lastOfflineAt: null,
       },
       {
         id: 'dev-weak',
@@ -266,6 +268,8 @@ describe('Phase 5 & Phase 6 improvements', () => {
         online: false,
         connectionState: 'OFFLINE',
         lastWifiRssi: -79,
+        lastSeenAt: null,
+        lastOfflineAt: null,
       },
     ];
 
@@ -322,6 +326,7 @@ describe('Phase 5 & Phase 6 improvements', () => {
         floor: 3,
         capacity: 60,
         type: 'STUDY_ROOM',
+        timestamp: '2026-12-07T07:59:30Z',
         comfortScore: {
           overall: 85,
           grade: 'Gold',

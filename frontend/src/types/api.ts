@@ -159,6 +159,9 @@ export interface RoomResponse {
   description?: string;
   targetComfortScore?: number;
   type?: RoomType;
+  zoneId?: string | null;
+  publicVisible?: boolean | null;
+  structuralColumns?: Point2D[];
   thresholds?: RoomThresholdConfig | null;
   boundaryPolygon?: Point2D[];
   createdAt?: string;
@@ -172,6 +175,9 @@ export interface PublicRoomStatusResponse {
   floor: number;
   capacity?: number;
   type?: RoomType;
+  zoneId?: string;
+  publicVisible?: boolean;
+  structuralColumns?: Point2D[];
   boundaryPolygon?: Point2D[];
   timestamp?: string | null;
   acoustics?: AcousticMetrics | null;
@@ -188,6 +194,9 @@ export interface RoomCreationRequest {
   description?: string;
   targetComfortScore?: number;
   type?: RoomType;
+  zoneId?: string;
+  publicVisible?: boolean;
+  structuralColumns?: Point2D[];
   boundaryPolygon?: Point2D[];
   thresholds?: RoomThresholdConfig;
 }
@@ -199,6 +208,9 @@ export interface RoomUpdateRequest {
   description?: string;
   targetComfortScore?: number;
   type?: RoomType;
+  zoneId?: string;
+  publicVisible?: boolean;
+  structuralColumns?: Point2D[];
   boundaryPolygon?: Point2D[];
 }
 

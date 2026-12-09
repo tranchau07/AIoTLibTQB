@@ -75,10 +75,15 @@ function makeRoom(
   };
 }
 
-function makeTelemetry(roomId: string, overall: number, noiseAvg = 44): TelemetryResponse {
+function makeTelemetry(
+  roomId: string,
+  overall: number,
+  noiseAvg = 44,
+  timestamp = new Date().toISOString()
+): TelemetryResponse {
   return {
     id: `tel-${roomId}`,
-    timestamp: '2026-12-01T08:00:00.000Z',
+    timestamp,
     metadata: {
       deviceId: `dev-${roomId}`,
       hardwareId: `ESP32-${roomId}`,
@@ -102,9 +107,10 @@ function makeTelemetry(roomId: string, overall: number, noiseAvg = 44): Telemetr
 function makePublicStatus(
   room: RoomResponse,
   overall: number,
-  noiseAvg: number
+  noiseAvg: number,
+  timestamp?: string
 ): PublicRoomStatusResponse {
-  const tel = makeTelemetry(room.id, overall, noiseAvg);
+  const tel = makeTelemetry(room.id, overall, noiseAvg, timestamp);
   return {
     id: room.id,
     code: room.code,
@@ -355,5 +361,93 @@ describe('Phase 6 — White-Background Floorplan Map & Light Asymmetric Kiosk', 
     await waitFor(() => {
       expect(screen.getByTestId('kiosk-floor-btn-0')).toHaveTextContent('Tầng 0');
     });
+  });
+
+  it('does not fabricate synthetic telemetry or query private furniture API on /kiosk without session', async () => {
+    useAuthStore.setState({
+      accessToken: null,
+      refreshToken: null,
+      user: null,
+      capabilities: buildCapabilities(parseScopeString('')),
+      hydrated: true,
+      isKioskSession: false,
+    });
+
+    const getPrivateFurnitureSpy = vi.spyOn(roomsApi, 'getFurniture');
+    const getPublicFurnitureSpy = vi.spyOn(roomsApi, 'getPublicFurniture').mockResolvedValue({
+      roomId: 'r-301-nodata',
+      version: 1,
+      items: [],
+      auditHistory: [],
+    });
+    vi.spyOn(roomsApi, 'listPublic').mockResolvedValue([
+      {
+        id: 'r-301-nodata',
+        code: 'TQB_301',
+        name: 'Phòng Đọc Chưa Gắn Cảm Biến',
+        floor: 3,
+        capacity: 60,
+        type: 'STUDY_ROOM',
+        boundaryPolygon: [
+          { x: 0.2, y: 0.2 },
+          { x: 0.6, y: 0.2 },
+          { x: 0.6, y: 0.5 },
+          { x: 0.2, y: 0.5 },
+        ],
+      },
+    ]);
+
+    const qc = makeClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <KioskLobbyPage />
+        </ToastProvider>
+      </QueryClientProvider>
+    );
+
+    const listSection = await screen.findByTestId('kiosk-floor-rooms-list');
+    await waitFor(() => {
+      expect(listSection).toHaveTextContent('Phòng Đọc Chưa Gắn Cảm Biến');
+      expect(getPublicFurnitureSpy).toHaveBeenCalledWith('r-301-nodata');
+    });
+    expect(getPrivateFurnitureSpy).not.toHaveBeenCalled();
+    expect(listSection).toHaveTextContent('--');
+  });
+
+  it('excludes stale rooms from /kiosk best-room ranking and displays stale badge and header connection status', async () => {
+    useAuthStore.setState({
+      accessToken: null,
+      refreshToken: null,
+      user: null,
+      capabilities: buildCapabilities(parseScopeString('')),
+      hydrated: true,
+      isKioskSession: false,
+    });
+
+    const staleTimestamp = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    const freshTimestamp = new Date().toISOString();
+
+    vi.spyOn(roomsApi, 'listPublic').mockResolvedValue([
+      makePublicStatus(roomFloor3A, 96, 38, staleTimestamp),
+      makePublicStatus(roomFloor3B, 82, 44, freshTimestamp),
+    ]);
+
+    const qc = makeClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <KioskLobbyPage />
+        </ToastProvider>
+      </QueryClientProvider>
+    );
+
+    const bestCard = await screen.findByTestId('kiosk-best-room-card');
+    await waitFor(() => {
+      expect(bestCard).toHaveTextContent('TQB_302');
+      expect(bestCard).not.toHaveTextContent('TQB_301');
+    });
+    expect(screen.getByTestId('kiosk-room-stale-r-301')).toBeInTheDocument();
+    expect(screen.getByTestId('kiosk-header-connection')).toBeInTheDocument();
   });
 });

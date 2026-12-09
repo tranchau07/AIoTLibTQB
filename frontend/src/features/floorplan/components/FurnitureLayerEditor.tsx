@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlignCenterHorizontal,
   AlignCenterVertical,
@@ -199,21 +199,35 @@ export function FurnitureLayerEditor({
     onCommitItems(next);
   };
 
-  const handleDuplicateSelected = (countCopies = 1) => {
-    if (selectedItems.length === 0) return;
-    const clones = duplicateFurnitureItemsSmartly(
+  const handleDuplicateSelected = useCallback(
+    (countCopies = 1) => {
+      if (selectedItems.length === 0) return;
+      const clones = duplicateFurnitureItemsSmartly(
+        items,
+        selectedIds,
+        countCopies,
+        roomPolygon,
+        structuralColumns,
+        snapEnabled ? gridStepM : 0,
+        catalog
+      );
+      if (clones.length === 0) return;
+      onCommitItems([...items, ...clones]);
+      onSelectIds(clones.map((c) => c.id));
+    },
+    [
+      selectedItems.length,
       items,
       selectedIds,
-      countCopies,
       roomPolygon,
       structuralColumns,
-      snapEnabled ? gridStepM : 0,
-      catalog
-    );
-    if (clones.length === 0) return;
-    onCommitItems([...items, ...clones]);
-    onSelectIds(clones.map((c) => c.id));
-  };
+      snapEnabled,
+      gridStepM,
+      catalog,
+      onCommitItems,
+      onSelectIds,
+    ]
+  );
 
   const handleToggleLockSelected = () => {
     if (selectedItems.length === 0) return;
@@ -225,7 +239,7 @@ export function FurnitureLayerEditor({
     );
   };
 
-  const handleDeleteSelected = () => {
+  const handleDeleteSelected = useCallback(() => {
     if (!anySelectedUnlocked) return;
     const next = items.filter(
       (it) => !(selectedSet.has(it.id) && !it.locked)
@@ -235,7 +249,7 @@ export function FurnitureLayerEditor({
     );
     onCommitItems(next);
     onSelectIds(remainingSelected);
-  };
+  }, [anySelectedUnlocked, items, selectedSet, selectedIds, onCommitItems, onSelectIds]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -324,7 +338,20 @@ export function FurnitureLayerEditor({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  });
+  }, [
+    canUndo,
+    canRedo,
+    onUndo,
+    onRedo,
+    selectedItems.length,
+    anySelectedUnlocked,
+    handleDuplicateSelected,
+    handleDeleteSelected,
+    onCommitItems,
+    items,
+    selectedSet,
+    gridStepM,
+  ]);
 
   const handleAlign = (mode: FurnitureAlignMode) => {
     const aligned = alignFurnitureItems(items, selectedIds, mode, roomPolygon);

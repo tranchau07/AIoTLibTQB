@@ -8,6 +8,7 @@ import {
   FormField,
   Input,
   PageHeader,
+  PaginationBar,
   Select,
   Skeleton,
   Table,
@@ -36,6 +37,10 @@ function toLocalDateTimeInputValue(date: Date): string {
   )}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+const MAX_RAW_HISTORY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const RAW_TABLE_PAGE_SIZE = 50;
+const BACKEND_RAW_ROW_CAP = 2000;
+
 export default function TelemetryExplorerPage() {
   const { t, locale } = useI18n();
   const { pushToast } = useToast();
@@ -46,6 +51,7 @@ export default function TelemetryExplorerPage() {
   const [targetId, setTargetId] = useState('');
   const [startInput, setStartInput] = useState('');
   const [endInput, setEndInput] = useState('');
+  const [tablePage, setTablePage] = useState(0);
   const [submitted, setSubmitted] = useState<{
     mode: 'room' | 'device';
     targetId: string;
@@ -61,10 +67,10 @@ export default function TelemetryExplorerPage() {
     setStartInput(toLocalDateTimeInputValue(start));
   }, []);
 
-  const roomsQuery = useRoomsQuery({ page: 0, size: 200 }, canReadRaw);
+  const roomsQuery = useRoomsQuery({ page: 0, size: 100 }, canReadRaw);
   const devicesQuery = useDevicesQuery(
-    { page: 0, size: 200 },
-    canReadRaw && (capabilities.canViewDevices || capabilities.canManageDevices)
+    { page: 0, size: 100 },
+    canReadRaw && capabilities.canViewDevices
   );
 
   const rooms = roomsQuery.data?.content ?? [];
@@ -104,6 +110,12 @@ export default function TelemetryExplorerPage() {
       return;
     }
 
+    if (endDate.getTime() - startDate.getTime() > MAX_RAW_HISTORY_WINDOW_MS) {
+      setValidationError(t.telemetryExplorer.maxWindowExceeded);
+      return;
+    }
+
+    setTablePage(0);
     setSubmitted({
       mode,
       targetId,
@@ -121,6 +133,16 @@ export default function TelemetryExplorerPage() {
   });
 
   const rows = useMemo(() => rawQuery.data ?? [], [rawQuery.data]);
+  const totalTablePages = Math.max(
+    1,
+    Math.ceil(rows.length / RAW_TABLE_PAGE_SIZE)
+  );
+  const safeTablePage = Math.min(tablePage, totalTablePages - 1);
+  const pagedRows = useMemo(() => {
+    const startIdx = safeTablePage * RAW_TABLE_PAGE_SIZE;
+    return rows.slice(startIdx, startIdx + RAW_TABLE_PAGE_SIZE);
+  }, [rows, safeTablePage]);
+  const isRowCapReached = rows.length >= BACKEND_RAW_ROW_CAP;
 
   const handleExportCsv = () => {
     if (rows.length === 0) return;
@@ -318,13 +340,6 @@ export default function TelemetryExplorerPage() {
             >
               {t.telemetryExplorer.quickRanges.h24}
             </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => applyQuickRange(24 * 7)}
-            >
-              {t.telemetryExplorer.quickRanges.d7}
-            </Button>
           </div>
 
           {submitted && !rawQuery.isLoading && !rawQuery.isError && (
@@ -353,78 +368,98 @@ export default function TelemetryExplorerPage() {
       ) : rows.length === 0 ? (
         <EmptyState title={t.telemetryExplorer.noResults} />
       ) : (
-        <TableSurface>
-          <TableScroll>
-            <Table>
-              <TableHead>
-                <tr>
-                  <TableHeaderCell>{t.telemetryExplorer.columns.time}</TableHeaderCell>
-                  <TableHeaderCell>{t.telemetryExplorer.columns.device}</TableHeaderCell>
-                  <TableHeaderCell align="right">
-                    {t.telemetryExplorer.columns.temp}
-                  </TableHeaderCell>
-                  <TableHeaderCell align="right">
-                    {t.telemetryExplorer.columns.humidity}
-                  </TableHeaderCell>
-                  <TableHeaderCell align="right">
-                    {t.telemetryExplorer.columns.lux}
-                  </TableHeaderCell>
-                  <TableHeaderCell align="right">
-                    {t.telemetryExplorer.columns.co2}
-                  </TableHeaderCell>
-                  <TableHeaderCell align="right">
-                    {t.telemetryExplorer.columns.noiseAvg}
-                  </TableHeaderCell>
-                  <TableHeaderCell align="right">
-                    {t.telemetryExplorer.columns.noisePeak}
-                  </TableHeaderCell>
-                  <TableHeaderCell align="right">
-                    {t.telemetryExplorer.columns.pm25}
-                  </TableHeaderCell>
-                  <TableHeaderCell align="right">
-                    {t.telemetryExplorer.columns.rssi}
-                  </TableHeaderCell>
-                </tr>
-              </TableHead>
-              <TableBody>
-                {rows.map((row) => (
-                  <TableRow key={row.id}>
-                    <TableCell className="whitespace-nowrap text-ink tabular-nums">
-                      {formatDateTime(row.timestamp, locale)}
-                    </TableCell>
-                    <TableCell className="font-mono text-caption text-ink-muted">
-                      {row.metadata?.hardwareId ?? row.metadata?.deviceId ?? '--'}
-                    </TableCell>
-                    <TableCell align="right" className="tabular-nums text-ink">
-                      {formatNumber(row.environment?.temperature, 1, undefined, locale)}
-                    </TableCell>
-                    <TableCell align="right" className="tabular-nums text-ink">
-                      {formatNumber(row.environment?.humidity, 0, undefined, locale)}
-                    </TableCell>
-                    <TableCell align="right" className="tabular-nums text-ink">
-                      {formatNumber(row.environment?.lux, 0, undefined, locale)}
-                    </TableCell>
-                    <TableCell align="right" className="tabular-nums text-ink">
-                      {formatNumber(row.environment?.co2, 0, undefined, locale)}
-                    </TableCell>
-                    <TableCell align="right" className="tabular-nums text-ink">
-                      {formatNumber(row.acoustics?.noiseAvg, 1, undefined, locale)}
-                    </TableCell>
-                    <TableCell align="right" className="tabular-nums text-ink">
-                      {formatNumber(row.acoustics?.noisePeak, 1, undefined, locale)}
-                    </TableCell>
-                    <TableCell align="right" className="tabular-nums text-ink">
-                      {formatNumber(row.airQuality?.pm2_5, 1, undefined, locale)}
-                    </TableCell>
-                    <TableCell align="right" className="tabular-nums text-ink-muted">
-                      {formatNumber(row.wifiRssi, 0, undefined, locale)}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableScroll>
-        </TableSurface>
+        <div className="space-y-4">
+          {isRowCapReached && (
+            <div
+              role="status"
+              data-testid="telemetry-row-cap-banner"
+              className="rounded-surface border border-status-warn-border bg-status-warn-bg px-3 py-2 text-caption text-status-warn"
+            >
+              {t.telemetryExplorer.truncatedNotice(BACKEND_RAW_ROW_CAP)}
+            </div>
+          )}
+          <TableSurface>
+            <TableScroll>
+              <Table>
+                <TableHead>
+                  <tr>
+                    <TableHeaderCell>{t.telemetryExplorer.columns.time}</TableHeaderCell>
+                    <TableHeaderCell>{t.telemetryExplorer.columns.device}</TableHeaderCell>
+                    <TableHeaderCell align="right">
+                      {t.telemetryExplorer.columns.temp}
+                    </TableHeaderCell>
+                    <TableHeaderCell align="right">
+                      {t.telemetryExplorer.columns.humidity}
+                    </TableHeaderCell>
+                    <TableHeaderCell align="right">
+                      {t.telemetryExplorer.columns.lux}
+                    </TableHeaderCell>
+                    <TableHeaderCell align="right">
+                      {t.telemetryExplorer.columns.co2}
+                    </TableHeaderCell>
+                    <TableHeaderCell align="right">
+                      {t.telemetryExplorer.columns.noiseAvg}
+                    </TableHeaderCell>
+                    <TableHeaderCell align="right">
+                      {t.telemetryExplorer.columns.noisePeak}
+                    </TableHeaderCell>
+                    <TableHeaderCell align="right">
+                      {t.telemetryExplorer.columns.pm25}
+                    </TableHeaderCell>
+                    <TableHeaderCell align="right">
+                      {t.telemetryExplorer.columns.rssi}
+                    </TableHeaderCell>
+                  </tr>
+                </TableHead>
+                <TableBody>
+                  {pagedRows.map((row) => (
+                    <TableRow key={row.id}>
+                      <TableCell className="whitespace-nowrap text-ink tabular-nums">
+                        {formatDateTime(row.timestamp, locale)}
+                      </TableCell>
+                      <TableCell className="font-mono text-caption text-ink-muted">
+                        {row.metadata?.hardwareId ?? row.metadata?.deviceId ?? '--'}
+                      </TableCell>
+                      <TableCell align="right" className="tabular-nums text-ink">
+                        {formatNumber(row.environment?.temperature, 1, undefined, locale)}
+                      </TableCell>
+                      <TableCell align="right" className="tabular-nums text-ink">
+                        {formatNumber(row.environment?.humidity, 0, undefined, locale)}
+                      </TableCell>
+                      <TableCell align="right" className="tabular-nums text-ink">
+                        {formatNumber(row.environment?.lux, 0, undefined, locale)}
+                      </TableCell>
+                      <TableCell align="right" className="tabular-nums text-ink">
+                        {formatNumber(row.environment?.co2, 0, undefined, locale)}
+                      </TableCell>
+                      <TableCell align="right" className="tabular-nums text-ink">
+                        {formatNumber(row.acoustics?.noiseAvg, 1, undefined, locale)}
+                      </TableCell>
+                      <TableCell align="right" className="tabular-nums text-ink">
+                        {formatNumber(row.acoustics?.noisePeak, 1, undefined, locale)}
+                      </TableCell>
+                      <TableCell align="right" className="tabular-nums text-ink">
+                        {formatNumber(row.airQuality?.pm2_5, 1, undefined, locale)}
+                      </TableCell>
+                      <TableCell align="right" className="tabular-nums text-ink-muted">
+                        {formatNumber(row.wifiRssi, 0, undefined, locale)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableScroll>
+          </TableSurface>
+
+          {totalTablePages > 1 && (
+            <PaginationBar
+              page={safeTablePage}
+              totalPages={totalTablePages}
+              totalElements={rows.length}
+              onPageChange={setTablePage}
+            />
+          )}
+        </div>
       )}
     </div>
   );

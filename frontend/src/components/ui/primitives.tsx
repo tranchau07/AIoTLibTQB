@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -445,6 +446,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [audioMuted, setAudioMutedState] = useState<boolean>(false);
   const [audioUnlocked, setAudioUnlocked] = useState<boolean>(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const dismissTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map()
+  );
 
   useEffect(() => {
     try {
@@ -474,6 +478,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const dismissTimers = dismissTimersRef.current;
     const unlock = () => setAudioUnlocked(true);
     window.addEventListener('pointerdown', unlock, { once: true });
     window.addEventListener('keydown', unlock, { once: true });
@@ -485,6 +490,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       if (existingCtx && typeof existingCtx.close === 'function') {
         void existingCtx.close().catch(() => {});
       }
+      for (const timer of dismissTimers.values()) {
+        clearTimeout(timer);
+      }
+      dismissTimers.clear();
     };
   }, []);
 
@@ -520,6 +529,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, [audioMuted, audioUnlocked]);
 
   const dismiss = useCallback((id: string) => {
+    const existingTimer = dismissTimersRef.current.get(id);
+    if (existingTimer !== undefined) {
+      clearTimeout(existingTimer);
+      dismissTimersRef.current.delete(id);
+    }
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
@@ -531,16 +545,23 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         playAlertChime();
       }
       if (shouldAutoDismissToast(item)) {
-        setTimeout(() => dismiss(id), 5000);
+        const timer = setTimeout(() => {
+          dismissTimersRef.current.delete(id);
+          dismiss(id);
+        }, 5000);
+        dismissTimersRef.current.set(id, timer);
       }
     },
     [dismiss, playAlertChime]
   );
 
+  const contextValue = useMemo(
+    () => ({ pushToast, playAlertChime, audioMuted, setAudioMuted }),
+    [pushToast, playAlertChime, audioMuted, setAudioMuted]
+  );
+
   return (
-    <ToastContext.Provider
-      value={{ pushToast, playAlertChime, audioMuted, setAudioMuted }}
-    >
+    <ToastContext.Provider value={contextValue}>
       {children}
       <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-full max-w-sm flex-col gap-2">
         {toasts.map((item) => (

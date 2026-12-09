@@ -46,7 +46,7 @@ export function unwrapEnvelope<T>(
     });
   }
 
-  return payload.result as T;
+  return (payload.result === undefined ? null : payload.result) as T;
 }
 
 const NON_REFRESHABLE_PATHS = ['/auth/login', '/auth/refresh', '/auth/logout'];

@@ -1382,14 +1382,14 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
     expect(screen.getByText('Bàn dài số 4')).toBeInTheDocument();
   });
 
-  it('Phase 3-4: Tự khởi tạo phòng thật từ PRESET_ khi ADMIN bấm Lưu bố cục nội thất', async () => {
+  it('Phase 3-4: Không tự khởi tạo ngầm phòng thật từ PRESET_ khi bật CAD; chỉ cho phép lưu nội thất với phòng thật trong DB', async () => {
     installCanvas2DMock();
     setupAuthRole(
       'ADMIN',
       'ADMIN READ_SENSOR_DATA VIEW_ZONE_SUMMARY MANAGE_ZONES EDIT_FURNITURE VIEW_ALERTS MANAGE_DEVICES VIEW_DEVICE_STATUS VIEW_ALL_ZONES'
     );
     const p301 = TQB_ROOM_PRESETS.find((p) => p.code === 'TQB_301')!;
-    const createdRoom: RoomResponse = {
+    const realRoom301: RoomResponse = {
       id: 'real-room-301',
       code: p301.code,
       name: p301.name,
@@ -1400,11 +1400,11 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
     };
 
     vi.spyOn(roomsApi, 'list').mockResolvedValue({
-      content: [],
+      content: [realRoom301],
       page: 0,
       size: 100,
-      totalElements: 0,
-      totalPages: 0,
+      totalElements: 1,
+      totalPages: 1,
       last: true,
     });
     vi.spyOn(devicesApi, 'list').mockResolvedValue({
@@ -1423,14 +1423,18 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
       totalPages: 0,
       last: true,
     });
-    const createSpy = vi
-      .spyOn(roomsApi, 'create')
-      .mockResolvedValue(createdRoom);
+    vi.spyOn(roomsApi, 'getFurniture').mockResolvedValue({
+      roomId: 'real-room-301',
+      version: 0,
+      items: [],
+      auditHistory: [],
+    });
+    const createSpy = vi.spyOn(roomsApi, 'create');
     const updateFurnSpy = vi
       .spyOn(roomsApi, 'updateFurniture')
       .mockImplementation(async (roomId, body) => ({
         roomId,
-        version: 0,
+        version: 1,
         items: body.items,
         updatedBy: 'user_admin',
         updatedAt: '2026-11-25T07:00:00Z',
@@ -1451,9 +1455,9 @@ describe('Phase 8: Lớp Nội Thất 1:100, Chỉnh Sửa Theo Quyền & Optimi
     });
 
     await waitFor(() => {
-      expect(createSpy).toHaveBeenCalledTimes(1);
       expect(updateFurnSpy).toHaveBeenCalledTimes(1);
     });
+    expect(createSpy).not.toHaveBeenCalled();
     expect(updateFurnSpy.mock.calls[0][0]).toBe('real-room-301');
   });
 

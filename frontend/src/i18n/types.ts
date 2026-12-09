@@ -230,6 +230,9 @@ export interface Messages {
       readonly actions: string;
     };
     readonly loadError: string;
+    readonly telemetryLoadError: string;
+    readonly updatedLabel: string;
+    readonly truncatedRoomsNotice: (shown: number, total: number) => string;
     readonly simulatedBadge: string;
     readonly staleBadge: string;
   };
@@ -424,6 +427,8 @@ export interface Messages {
     readonly createAccount: string;
     readonly creatingAccount: string;
     readonly registerSuccess: string;
+    readonly contactAdminHint: string;
+    readonly openKioskLink: string;
   };
   readonly kiosk: {
     readonly title: string;
@@ -526,6 +531,8 @@ export interface Messages {
     readonly emptyPrompt: string;
     readonly noResults: string;
     readonly invalidRange: string;
+    readonly maxWindowExceeded: string;
+    readonly truncatedNotice: (limit: number) => string;
     readonly loadError: string;
     readonly exportedToast: (count: number) => string;
     readonly totalRecords: (count: number) => string;

@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { EmptyState } from '@/components/ui/primitives';
 import { useI18n } from '@/i18n';
-import { formatDateTime } from '@/lib/format/datetime';
+import { formatChartAxisTick, formatDateTime } from '@/lib/format/datetime';
 import { formatNumber } from '@/lib/format/metrics';
 import type { BucketDataPoint, BucketInterval } from '@/types/api';
 
@@ -163,14 +163,24 @@ export function MinMaxAvgChart({
       lo = Math.min(lo, p.min!);
       hi = Math.max(hi, p.max!);
     }
-    if (lo === hi) {
-      lo = Math.max(0, lo - 5);
-      hi = hi + 5;
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+      return { yMin: 0, yMax: 100, yTicks: [0, 25, 50, 75, 100] };
     }
-    const span = hi - lo;
+    const isNonNegativeMetric = selectedMetric !== 'temp';
+    const isPercentMetric =
+      selectedMetric === 'comfortScore' || selectedMetric === 'humidity';
+    if (lo === hi) {
+      lo = isNonNegativeMetric ? Math.max(0, lo - 5) : lo - 5;
+      hi = isPercentMetric ? Math.min(100, hi + 5) : hi + 5;
+      if (lo === hi) {
+        lo = isNonNegativeMetric ? Math.max(0, lo - 1) : lo - 1;
+        hi = isPercentMetric ? Math.min(100, hi + 1) : hi + 1;
+      }
+    }
+    const span = Math.max(1e-3, hi - lo);
     const pad = span * 0.12;
-    const minBound = selectedMetric === 'comfortScore' ? Math.max(0, lo - pad) : lo - pad;
-    const maxBound = selectedMetric === 'comfortScore' ? Math.min(100, hi + pad) : hi + pad;
+    const minBound = isNonNegativeMetric ? Math.max(0, lo - pad) : lo - pad;
+    const maxBound = isPercentMetric ? Math.min(100, hi + pad) : hi + pad;
     const ticks: number[] = [];
     for (let i = 0; i <= 4; i++) {
       ticks.push(minBound + ((maxBound - minBound) * i) / 4);
@@ -183,10 +193,13 @@ export function MinMaxAvgChart({
     return PAD_LEFT + (i / (count - 1)) * PLOT_W;
   };
 
-  const mapY = (val: number): number => {
-    const ratio = yMax === yMin ? 0.5 : (val - yMin) / (yMax - yMin);
-    return PAD_TOP + PLOT_H - ratio * PLOT_H;
-  };
+  const mapY = useCallback(
+    (val: number): number => {
+      const ratio = yMax === yMin ? 0.5 : (val - yMin) / (yMax - yMin);
+      return PAD_TOP + PLOT_H - ratio * PLOT_H;
+    },
+    [yMin, yMax]
+  );
 
   const { bandPath, avgLinePath } = useMemo(() => {
     if (series.length === 0) {
@@ -210,7 +223,7 @@ export function MinMaxAvgChart({
       .map((p, i) => `${i === 0 ? 'M' : 'L'} ${mapX(i, series.length)} ${mapY(p.avg!)}`)
       .join(' ');
     return { bandPath: area, avgLinePath: avg };
-  }, [series, yMin, yMax]);
+  }, [series, mapY]);
 
   const activePoint =
     hoverIndex !== null && series[hoverIndex]
@@ -371,7 +384,18 @@ export function MinMaxAvgChart({
             {xAxisIndices.map((idx) => {
               const p = series[idx];
               const x = mapX(idx, series.length);
-              const label = formatDateTime(p.bucketTime, locale).slice(-5);
+              const firstMs = new Date(series[0].bucketTime).getTime();
+              const lastMs = new Date(series[series.length - 1].bucketTime).getTime();
+              const spanMs =
+                Number.isFinite(firstMs) && Number.isFinite(lastMs)
+                  ? Math.abs(lastMs - firstMs)
+                  : 0;
+              const isMultiDay = interval === '1d' || spanMs > 24 * 60 * 60 * 1000;
+              const label = formatChartAxisTick(p.bucketTime, {
+                showDate: isMultiDay,
+                showTime: interval !== '1d',
+                locale,
+              });
               return (
                 <text
                   key={`x-${idx}`}

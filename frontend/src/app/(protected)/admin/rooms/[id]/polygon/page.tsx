@@ -64,23 +64,33 @@ export default function RoomPolygonEditorPage() {
   const { pushToast } = useToast();
   const capabilities = useAuthStore((s) => s.capabilities);
 
-  const canManage = capabilities.canManageRooms || capabilities.canManageDevices;
+  const canEditPolygon = capabilities.canManageRooms;
+  const canEditSensors = capabilities.canManageDevices;
+  const canManage = canEditPolygon || canEditSensors;
 
   const roomQuery = useRoomDetailQuery(canManage && roomId ? roomId : undefined);
-  const allRoomsQuery = useRoomsQuery({ page: 0, size: 200 }, canManage);
+  const allRoomsQuery = useRoomsQuery({ page: 0, size: 100 }, canManage);
   const devicesQuery = useDevicesQuery(
     { page: 0, size: 100, roomId: roomId || undefined },
-    Boolean(roomId) && canManage
+    Boolean(roomId) && canManage && capabilities.canViewDevices
   );
 
   const updateRoomMutation = useUpdateRoomMutation();
   const updateDeviceMutation = useUpdateDeviceMutation();
 
   const room = roomQuery.data;
-  const allRooms = allRoomsQuery.data?.content ?? [];
-  const roomDevices = devicesQuery.data?.content ?? [];
+  const allRooms = useMemo(
+    () => allRoomsQuery.data?.content ?? [],
+    [allRoomsQuery.data?.content]
+  );
+  const roomDevices = useMemo(
+    () => devicesQuery.data?.content ?? [],
+    [devicesQuery.data?.content]
+  );
 
-  const [mode, setMode] = useState<EditorMode>('polygon');
+  const [mode, setMode] = useState<EditorMode>(
+    canEditPolygon ? 'polygon' : 'device'
+  );
   const [vertices, setVertices] = useState<Point2D[]>([]);
   const [polygonDirty, setPolygonDirty] = useState(false);
   const [showOtherRooms, setShowOtherRooms] = useState(true);

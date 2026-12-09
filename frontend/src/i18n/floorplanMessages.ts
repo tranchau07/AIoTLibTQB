@@ -302,6 +302,8 @@ export interface FloorplanUiMessages {
     signIn: string;
     exitKiosk: string;
     noData: string;
+    staleBadge: string;
+    connectionLost: string;
   };
 }
 
@@ -353,7 +355,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       lux: '300 – 500 lux',
       co2: '< 800 ppm',
       pm2_5: '< 25 µg/m³',
-      wifiRssi: '≥ -65 dBm',
+      wifiRssi: '≥ -67 dBm',
     },
     metricAttentionRanges: {
       comfortScore: '60 – 74 điểm',
@@ -363,7 +365,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       lux: '150 – 299 lux',
       co2: '800 – 1199 ppm',
       pm2_5: '25 – 50 µg/m³',
-      wifiRssi: '-75 – -65 dBm',
+      wifiRssi: '-75 – -67 dBm',
     },
     metricCriticalRanges: {
       comfortScore: '< 60 điểm',
@@ -500,8 +502,8 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       },
       STALE: {
         badge: 'Dữ liệu trễ',
-        quality: 'Cũ > 5p',
-        tooltip: 'Dữ liệu cũ hơn ngưỡng 5 phút.',
+        quality: 'Cũ > 2p',
+        tooltip: 'Dữ liệu cũ hơn ngưỡng 2 phút.',
       },
     },
     alerts: {
@@ -698,6 +700,8 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       signIn: 'Đăng nhập',
       exitKiosk: 'Thoát Kiosk',
       noData: 'Chưa có dữ liệu',
+      staleBadge: 'Dữ liệu cũ',
+      connectionLost: 'Mất kết nối',
     },
   },
   en: {
@@ -747,7 +751,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       lux: '300 – 500 lux',
       co2: '< 800 ppm',
       pm2_5: '< 25 µg/m³',
-      wifiRssi: '≥ -65 dBm',
+      wifiRssi: '≥ -67 dBm',
     },
     metricAttentionRanges: {
       comfortScore: '60 – 74 pts',
@@ -757,7 +761,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       lux: '150 – 299 lux',
       co2: '800–1199 ppm',
       pm2_5: '25 – 50 µg/m³',
-      wifiRssi: '-75 – -65 dBm',
+      wifiRssi: '-75 – -67 dBm',
     },
     metricCriticalRanges: {
       comfortScore: '< 60 pts',
@@ -894,8 +898,8 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       },
       STALE: {
         badge: 'Delayed data',
-        quality: 'Stale > 5m',
-        tooltip: 'Sensor reading is older than the 5-minute threshold.',
+        quality: 'Stale > 2m',
+        tooltip: 'Sensor reading is older than the 2-minute threshold.',
       },
     },
     alerts: {
@@ -1092,6 +1096,8 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       signIn: 'Sign in',
       exitKiosk: 'Exit kiosk',
       noData: 'No data',
+      staleBadge: 'Stale data',
+      connectionLost: 'Disconnected',
     },
   },
 };

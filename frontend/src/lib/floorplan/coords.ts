@@ -12,9 +12,13 @@ export function normalizedToPixel(
   canvasWidth: number,
   canvasHeight: number
 ): Point2D {
+  const safeW = Number.isFinite(canvasWidth) && canvasWidth > 0 ? canvasWidth : 0;
+  const safeH = Number.isFinite(canvasHeight) && canvasHeight > 0 ? canvasHeight : 0;
+  const safeX = Number.isFinite(point.x) ? Math.max(0, Math.min(1, point.x)) : 0;
+  const safeY = Number.isFinite(point.y) ? Math.max(0, Math.min(1, point.y)) : 0;
   return {
-    x: Math.max(0, Math.min(1, point.x)) * canvasWidth,
-    y: Math.max(0, Math.min(1, point.y)) * canvasHeight,
+    x: safeX * safeW,
+    y: safeY * safeH,
   };
 }
 
@@ -23,7 +27,14 @@ export function pixelToNormalized(
   canvasWidth: number,
   canvasHeight: number
 ): Point2D {
-  if (canvasWidth <= 0 || canvasHeight <= 0) {
+  if (
+    !Number.isFinite(canvasWidth) ||
+    !Number.isFinite(canvasHeight) ||
+    canvasWidth <= 0 ||
+    canvasHeight <= 0 ||
+    !Number.isFinite(pixel.x) ||
+    !Number.isFinite(pixel.y)
+  ) {
     return { x: 0, y: 0 };
   }
   return {
@@ -79,15 +90,18 @@ export function computePinchScale(
   maxScale = 3
 ): number {
   const safeMax = Number.isFinite(maxScale) && maxScale >= 1 ? maxScale : 3;
+  const safeInitialScale = Number.isFinite(initialScale) ? initialScale : 1;
   if (
     !Number.isFinite(initialDistancePx) ||
     !Number.isFinite(currentDistancePx) ||
     initialDistancePx <= 1
   ) {
-    return Math.max(1, Math.min(safeMax, initialScale));
+    return Math.max(1, Math.min(safeMax, safeInitialScale));
   }
   const ratio = currentDistancePx / initialDistancePx;
-  return Number(Math.max(1, Math.min(safeMax, initialScale * ratio)).toFixed(3));
+  return Number(
+    Math.max(1, Math.min(safeMax, safeInitialScale * ratio)).toFixed(3)
+  );
 }
 
 export function fitFloorToViewport(): ViewportTransform {

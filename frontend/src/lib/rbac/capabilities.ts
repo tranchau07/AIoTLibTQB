@@ -22,6 +22,7 @@ export interface CapabilityMatrix {
   canViewAlerts: boolean;
   canAcknowledgeAlert: boolean;
   canResolveAlert: boolean;
+  canManageAlertConfig: boolean;
   canManageUsers: boolean;
   canManageRoles: boolean;
 }
@@ -61,11 +62,7 @@ export function buildCapabilities(scope: ParsedScope): CapabilityMatrix {
     canManageRooms: hasAnyAuthority(scope, 'MANAGE_ZONES'),
     canEditFurniture: hasAnyAuthority(scope, 'EDIT_FURNITURE', 'MANAGE_ZONES'),
     canDeleteRoom: isAdmin,
-    canViewDevices: hasAnyAuthority(
-      scope,
-      'VIEW_DEVICE_STATUS',
-      'MANAGE_DEVICES'
-    ),
+    canViewDevices: hasAnyAuthority(scope, 'VIEW_DEVICE_STATUS'),
     canManageDevices: hasAnyAuthority(scope, 'MANAGE_DEVICES'),
     canDeleteDevice: isAdmin,
     canViewAlerts: hasAnyAuthority(scope, 'VIEW_ALERTS'),
@@ -75,6 +72,7 @@ export function buildCapabilities(scope: ParsedScope): CapabilityMatrix {
       'ACKNOWLEDGE_ALERT',
       'MANAGE_ALERT_CONFIG'
     ),
+    canManageAlertConfig: hasAnyAuthority(scope, 'MANAGE_ALERT_CONFIG'),
     canManageUsers: hasAnyAuthority(scope, 'MANAGE_USERS'),
     canManageRoles: hasAnyAuthority(scope, 'MANAGE_ROLES'),
   };

@@ -6,6 +6,7 @@ import { validateBucketRange } from '@/lib/format/metrics';
 export const telemetryKeys = {
   summary: ['telemetry', 'summary'] as const,
   roomLatest: (roomId: string) => ['telemetry', 'room-latest', roomId] as const,
+  roomsLatest: (roomIdsKey: string) => ['telemetry', 'rooms-latest', roomIdsKey] as const,
   deviceLatest: (deviceId: string) => ['telemetry', 'device-latest', deviceId] as const,
   roomBuckets: (roomId: string, interval: BucketInterval, start: string, end: string) =>
     ['telemetry', 'buckets', roomId, interval, start, end] as const,
@@ -37,6 +38,21 @@ export function useRoomLatestTelemetryQuery(
   });
 }
 
+export function useRoomsLatestTelemetryQuery(
+  roomIds: readonly string[],
+  enabled: boolean,
+  stompConnected: boolean
+) {
+  const normalizedIds = [...new Set(roomIds.filter((id) => Boolean(id) && !id.startsWith('PRESET_')))].sort();
+  const key = normalizedIds.join(',');
+  return useQuery({
+    queryKey: telemetryKeys.roomsLatest(key),
+    queryFn: ({ signal }) => telemetryApi.getRoomsLatest(normalizedIds, { signal }),
+    enabled: enabled && normalizedIds.length > 0,
+    refetchInterval: stompConnected ? false : 15000,
+  });
+}
+
 export function useRoomBucketsQuery(params: {
   roomId: string | undefined;
   interval: BucketInterval;
@@ -51,13 +67,16 @@ export function useRoomBucketsQuery(params: {
       params.start,
       params.end
     ),
-    queryFn: () =>
-      telemetryApi.getRoomBuckets({
-        roomId: params.roomId!,
-        interval: params.interval,
-        start: params.start,
-        end: params.end,
-      }),
+    queryFn: ({ signal }) =>
+      telemetryApi.getRoomBuckets(
+        {
+          roomId: params.roomId!,
+          interval: params.interval,
+          start: params.start,
+          end: params.end,
+        },
+        { signal }
+      ),
     enabled: Boolean(params.roomId) && check.valid,
   });
 }

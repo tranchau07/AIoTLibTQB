@@ -30,6 +30,7 @@ import {
   Textarea,
   useToast,
 } from '@/components/ui/primitives';
+import { resolveRoomThresholds } from '@/config/thresholds';
 import { useAuthStore } from '@/features/auth/store';
 import {
   useCreateRoomMutation,
@@ -71,36 +72,15 @@ function getDefaultThresholdsForType(type: RoomType): Pick<
   | 'humidityMax'
   | 'pm25Max'
 > {
-  if (type === 'BOOK_STORAGE') {
-    return {
-      noiseAvgMax: '70',
-      noisePeakMax: '80',
-      noisePeakImmediate: '85',
-      tempMax: '24',
-      humidityMin: '45',
-      humidityMax: '60',
-      pm25Max: '35',
-    };
-  }
-  if (type === 'CIRCULATION_HALL') {
-    return {
-      noiseAvgMax: '70',
-      noisePeakMax: '80',
-      noisePeakImmediate: '85',
-      tempMax: '32',
-      humidityMin: '35',
-      humidityMax: '70',
-      pm25Max: '50',
-    };
-  }
+  const th = resolveRoomThresholds(type);
   return {
-    noiseAvgMax: '65',
-    noisePeakMax: '75',
-    noisePeakImmediate: '85',
-    tempMax: '32',
-    humidityMin: '35',
-    humidityMax: '70',
-    pm25Max: '50',
+    noiseAvgMax: String(th.noiseAvgMax),
+    noisePeakMax: String(th.noisePeakMax),
+    noisePeakImmediate: String(th.noisePeakImmediate),
+    tempMax: String(th.tempMax),
+    humidityMin: String(th.humidityMin),
+    humidityMax: String(th.humidityMax),
+    pm25Max: String(th.pm25Max),
   };
 }
 
@@ -304,10 +284,12 @@ export default function AdminRoomsPage() {
             description: form.description.trim() || undefined,
           },
         });
-        await updateThresholdsMutation.mutateAsync({
-          id: editingRoom.id,
-          body: thresholdPayload,
-        });
+        if (capabilities.canManageAlertConfig) {
+          await updateThresholdsMutation.mutateAsync({
+            id: editingRoom.id,
+            body: thresholdPayload,
+          });
+        }
         pushToast({
           title: t.rooms.updatedToast,
           message: editingRoom.code,

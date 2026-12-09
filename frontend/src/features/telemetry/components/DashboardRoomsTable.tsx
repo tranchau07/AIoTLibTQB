@@ -1,11 +1,11 @@
 'use client';
 
-import React, { memo, useMemo } from 'react';
+import React, { memo, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useQueries } from '@tanstack/react-query';
 import {
   ButtonLink,
   EmptyState,
+  ErrorBanner,
   GradeBadge,
   RowActionMenu,
   Skeleton,
@@ -18,16 +18,16 @@ import {
   TableScroll,
   TableSurface,
 } from '@/components/ui/primitives';
-import { telemetryApi } from '@/features/telemetry/api';
-import { telemetryKeys } from '@/features/telemetry/queries';
+import { isMetricExceedingAlertThreshold } from '@/config/thresholds';
+import { useRoomsLatestTelemetryQuery } from '@/features/telemetry/queries';
 import { useI18n } from '@/i18n';
-import { isTelemetryStale } from '@/lib/format/datetime';
+import { formatRelativeTime, isTelemetryStale } from '@/lib/format/datetime';
 import { formatNumber, MISSING_METRIC_PLACEHOLDER } from '@/lib/format/metrics';
 import { parseRoomDisplay } from '@/lib/format/roomDisplay';
 import { useRoomTelemetryStream } from '@/lib/realtime/use-room-stream';
 import type { RoomResponse, TelemetryResponse } from '@/types/api';
 
-const RoomStreamBridge = memo(function RoomStreamBridge({
+const RoomStreamBridge = memo(function RoomStreamBridgeInner({
   roomId,
 }: {
   roomId: string;
@@ -43,7 +43,7 @@ export interface RoomWithTelemetry {
 }
 
 function getScoreGroup(score: number | null): number {
-  if (score === null || Number.isNaN(score)) return 3;
+  if (score === null || !Number.isFinite(score)) return 3;
   if (score < 60) return 0;
   if (score < 75) return 1;
   return 2;
@@ -53,8 +53,10 @@ export function sortRoomsBySeverityThenScore(
   items: readonly RoomWithTelemetry[]
 ): RoomWithTelemetry[] {
   return [...items].sort((a, b) => {
-    const scoreA = a.latest?.comfortScore?.overall ?? null;
-    const scoreB = b.latest?.comfortScore?.overall ?? null;
+    const rawA = a.latest?.comfortScore?.overall;
+    const rawB = b.latest?.comfortScore?.overall;
+    const scoreA = typeof rawA === 'number' && Number.isFinite(rawA) ? rawA : null;
+    const scoreB = typeof rawB === 'number' && Number.isFinite(rawB) ? rawB : null;
     const groupA = getScoreGroup(scoreA);
     const groupB = getScoreGroup(scoreB);
     if (groupA !== groupB) {
@@ -77,26 +79,20 @@ export function isRoomMetricBreaching(
   metric: RoomMetricKind,
   value: number | null | undefined
 ): boolean {
-  if (value === null || value === undefined || Number.isNaN(value)) {
-    return false;
-  }
-  const th = room.thresholds;
-  switch (metric) {
-    case 'temp':
-      return value >= (th?.tempMax ?? 32);
-    case 'noise':
-      return value >= (th?.noiseAvgMax ?? 65);
-    case 'pm25':
-      return value >= (th?.pm25Max ?? 50);
-    case 'humidity': {
-      if (room.type !== 'BOOK_STORAGE') return false;
-      const min = th?.humidityMin ?? 45;
-      const max = th?.humidityMax ?? 60;
-      return value < min || value > max;
-    }
-    default:
-      return false;
-  }
+  const canonicalMetric =
+    metric === 'temp'
+      ? 'temperature'
+      : metric === 'noise'
+        ? 'noiseAvg'
+        : metric === 'pm25'
+          ? 'pm2_5'
+          : 'humidity';
+  return isMetricExceedingAlertThreshold(
+    canonicalMetric,
+    value,
+    room.type,
+    room.thresholds
+  );
 }
 
 export interface DashboardRoomsTableProps {
@@ -113,25 +109,33 @@ export function DashboardRoomsTable({
   onResetFloor,
 }: DashboardRoomsTableProps) {
   const { locale, t } = useI18n();
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  const latestQueries = useQueries({
-    queries: rooms.map((room) => ({
-      queryKey: telemetryKeys.roomLatest(room.id),
-      queryFn: () => telemetryApi.getRoomLatest(room.id),
-      enabled: Boolean(room.id),
-      staleTime: 5000,
-      refetchInterval: stompConnected ? false : 15000,
-    })),
-  });
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const roomIds = useMemo(() => rooms.map((r) => r.id), [rooms]);
+  const latestBatchQuery = useRoomsLatestTelemetryQuery(
+    roomIds,
+    rooms.length > 0,
+    stompConnected
+  );
+
+  const hasLatestError = latestBatchQuery.isError;
 
   const sortedRows = useMemo(() => {
-    const combined: RoomWithTelemetry[] = rooms.map((room, idx) => ({
+    const map = latestBatchQuery.data ?? {};
+    const combined: RoomWithTelemetry[] = rooms.map((room) => ({
       room,
-      latest: latestQueries[idx]?.data,
-      isLoading: Boolean(latestQueries[idx]?.isLoading),
+      latest: map[room.id],
+      isLoading: Boolean(latestBatchQuery.isLoading),
     }));
     return sortRoomsBySeverityThenScore(combined);
-  }, [rooms, latestQueries]);
+  }, [rooms, latestBatchQuery.data, latestBatchQuery.isLoading]);
 
   if (isLoadingRooms) {
     return (
@@ -160,6 +164,15 @@ export function DashboardRoomsTable({
       {rooms.map((room) => (
         <RoomStreamBridge key={room.id} roomId={room.id} />
       ))}
+
+      {hasLatestError && (
+        <ErrorBanner
+          message={t.dashboard.telemetryLoadError}
+          onRetry={() => {
+            void latestBatchQuery.refetch();
+          }}
+        />
+      )}
 
       <TableSurface>
         <TableScroll>
@@ -193,7 +206,11 @@ export function DashboardRoomsTable({
             <TableBody>
               {sortedRows.map(({ room, latest, isLoading }) => {
                 const parsed = parseRoomDisplay(room);
-                const score = latest?.comfortScore?.overall ?? null;
+                const rawScore = latest?.comfortScore?.overall;
+                const score =
+                  typeof rawScore === 'number' && Number.isFinite(rawScore)
+                    ? rawScore
+                    : null;
                 const grade = latest?.comfortScore?.grade ?? 'N/A';
                 const temp = latest?.environment?.temperature;
                 const humidity = latest?.environment?.humidity;
@@ -205,13 +222,16 @@ export function DashboardRoomsTable({
                   latest &&
                     isTelemetryStale(
                       latest.timestamp,
-                      Date.now(),
+                      nowMs,
                       latest.isSynthetic
                     )
                 );
 
                 return (
-                  <TableRow key={room.id}>
+                  <TableRow
+                    key={room.id}
+                    className={isStale ? 'opacity-70' : undefined}
+                  >
                     <TableCell className="max-w-[260px]">
                       <div className="min-w-0">
                         <Link
@@ -225,6 +245,11 @@ export function DashboardRoomsTable({
                           <span className="font-mono text-caption text-ink-muted">
                             {parsed.code}
                           </span>
+                          {latest?.timestamp && !isSynthetic && (
+                            <span className="text-caption text-ink-muted tabular-nums">
+                              · {formatRelativeTime(latest.timestamp, nowMs, locale)}
+                            </span>
+                          )}
                           {isSynthetic && (
                             <span className="rounded-badge bg-status-warn-bg px-1.5 py-0.5 text-caption font-medium text-status-warn">
                               {t.dashboard.simulatedBadge}

@@ -66,7 +66,7 @@ export const MESSAGES_EN: Messages = {
       users: 'Users',
       roles: 'Roles & permissions',
       kiosk: 'Kiosk display',
-      settings: 'Settings',
+      settings: 'Display preferences',
       profile: 'Profile',
     },
     accountSubtitle: 'Account',
@@ -90,7 +90,7 @@ export const MESSAGES_EN: Messages = {
     },
   },
   settings: {
-    title: 'Settings',
+    title: 'Display preferences',
     languageSection: 'Display language',
     languageLabel: 'Language',
     languageVi: 'Tiếng Việt',
@@ -272,6 +272,10 @@ export const MESSAGES_EN: Messages = {
       actions: 'Actions',
     },
     loadError: 'Unable to load library overview.',
+    telemetryLoadError: 'Failed to load latest sensor readings for some rooms.',
+    updatedLabel: 'Updated',
+    truncatedRoomsNotice: (shown, total) =>
+      `Showing ${shown} of ${total} rooms (100-room page limit).`,
     simulatedBadge: 'Simulated',
     staleBadge: 'Stale',
   },
@@ -467,6 +471,8 @@ export const MESSAGES_EN: Messages = {
     createAccount: 'Create account',
     creatingAccount: 'Creating account...',
     registerSuccess: 'Account created. Signing in...',
+    contactAdminHint: 'Contact the library administrator to request an operator account.',
+    openKioskLink: 'Open public Kiosk display',
   },
   kiosk: {
     title: 'Ta Quang Buu Library — Reading Space Comfort',
@@ -569,6 +575,10 @@ export const MESSAGES_EN: Messages = {
     emptyPrompt: 'Select a target and time range to query.',
     noResults: 'No records in this time range.',
     invalidRange: 'Start time must be earlier than end time.',
+    maxWindowExceeded:
+      'Raw telemetry queries support at most 24 hours. Open the Room Detail page for multi-day bucketed history.',
+    truncatedNotice: (limit) =>
+      `Result reached the ${limit}-record cap. Narrow the time window to see every record.`,
     loadError: 'Failed to load telemetry records.',
     exportedToast: (count) => `Exported ${count} rows to CSV.`,
     totalRecords: (count) => `${count} records`,

@@ -390,9 +390,11 @@ describe('Phase 7 (GĐ7): Chiều Thời Gian (-1h, Playback, Ngày Điển Hìn
       totalPages: 0,
       last: true,
     });
-    vi.spyOn(telemetryApi, 'getRoomLatest').mockResolvedValue(
-      makeTelemetry('ROOM_301', { score: 68, temperature: 24.6 })
-    );
+    const latestTel301 = makeTelemetry('ROOM_301', { score: 68, temperature: 24.6 });
+    vi.spyOn(telemetryApi, 'getRoomLatest').mockResolvedValue(latestTel301);
+    vi.spyOn(telemetryApi, 'getRoomsLatest').mockResolvedValue({
+      ROOM_301: latestTel301,
+    });
     vi.spyOn(telemetryApi, 'getRoomBuckets').mockResolvedValue({
       roomId: 'ROOM_301',
       interval: '15m',
@@ -415,8 +417,11 @@ describe('Phase 7 (GĐ7): Chiều Thời Gian (-1h, Playback, Ngày Điển Hìn
 
     expect(screen.queryByTestId('time-comparison-bar')).not.toBeInTheDocument();
 
-    const drawerDelta = await screen.findByTestId('drawer-delta-1h');
-    expect(drawerDelta).toHaveTextContent('↓ -14đ so với 1h trước');
+    await waitFor(() => {
+      expect(screen.getByTestId('drawer-delta-1h')).toHaveTextContent(
+        '↓ -14đ so với 1h trước'
+      );
+    });
     window.history.replaceState({}, '', '/floorplan');
   });
 

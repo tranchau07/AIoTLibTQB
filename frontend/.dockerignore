@@ -14,4 +14,10 @@ coverage
 *.secret
 *.pem
 *.key
+*.crt
+*.cer
+*.csr
+*.p12
+*.pfx
+*.jks
 *.log

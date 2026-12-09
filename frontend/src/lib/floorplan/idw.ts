@@ -11,13 +11,19 @@ export function computeIdwValue(
   samples: readonly IdwSamplePoint[],
   epsilon = 1e-6
 ): number | null {
+  if (!Number.isFinite(targetX) || !Number.isFinite(targetY)) {
+    return null;
+  }
+
   const validSamples = samples.filter(
     (s) =>
       s.online !== false &&
       typeof s.value === 'number' &&
       Number.isFinite(s.value) &&
       typeof s.x === 'number' &&
-      typeof s.y === 'number'
+      Number.isFinite(s.x) &&
+      typeof s.y === 'number' &&
+      Number.isFinite(s.y)
   );
 
   if (validSamples.length === 0) {

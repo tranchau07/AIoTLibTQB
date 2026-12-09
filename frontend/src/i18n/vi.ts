@@ -66,7 +66,7 @@ export const MESSAGES_VI: Messages = {
       users: 'Người dùng',
       roles: 'Vai trò & quyền',
       kiosk: 'Màn hình Kiosk',
-      settings: 'Cài đặt',
+      settings: 'Tùy chọn hiển thị',
       profile: 'Hồ sơ',
     },
     accountSubtitle: 'Tài khoản',
@@ -90,7 +90,7 @@ export const MESSAGES_VI: Messages = {
     },
   },
   settings: {
-    title: 'Cài đặt',
+    title: 'Tùy chọn hiển thị',
     languageSection: 'Ngôn ngữ hiển thị',
     languageLabel: 'Ngôn ngữ',
     languageVi: 'Tiếng Việt',
@@ -272,6 +272,10 @@ export const MESSAGES_VI: Messages = {
       actions: 'Thao tác',
     },
     loadError: 'Không thể tải dữ liệu tổng quan.',
+    telemetryLoadError: 'Một số phòng không tải được số liệu cảm biến mới nhất.',
+    updatedLabel: 'Cập nhật',
+    truncatedRoomsNotice: (shown, total) =>
+      `Đang hiển thị ${shown}/${total} phòng (giới hạn 100 phòng mỗi lần tải).`,
     simulatedBadge: 'Mô phỏng',
     staleBadge: 'Dữ liệu cũ',
   },
@@ -467,6 +471,8 @@ export const MESSAGES_VI: Messages = {
     createAccount: 'Tạo tài khoản',
     creatingAccount: 'Đang tạo tài khoản...',
     registerSuccess: 'Đã tạo tài khoản. Đang đăng nhập...',
+    contactAdminHint: 'Liên hệ Quản trị viên thư viện để được cấp tài khoản vận hành.',
+    openKioskLink: 'Mở màn hình tra cứu công cộng (Kiosk)',
   },
   kiosk: {
     title: 'Thư viện Tạ Quang Bửu — Chất lượng không gian đọc',
@@ -569,6 +575,10 @@ export const MESSAGES_VI: Messages = {
     emptyPrompt: 'Chọn đối tượng và khoảng thời gian để tra cứu.',
     noResults: 'Không có bản ghi trong khoảng thời gian này.',
     invalidRange: 'Thời điểm bắt đầu phải nhỏ hơn thời điểm kết thúc.',
+    maxWindowExceeded:
+      'Truy vấn dữ liệu thô chỉ hỗ trợ tối đa 24 giờ. Để xem lịch sử dài ngày, vui lòng mở trang Chi tiết phòng (biểu đồ gộp).',
+    truncatedNotice: (limit) =>
+      `Đã chạm ngưỡng hiển thị tối đa ${limit} bản ghi thô. Hãy thu hẹp khoảng thời gian để xem đầy đủ.`,
     loadError: 'Không thể tải dữ liệu cảm biến.',
     exportedToast: (count) => `Đã xuất ${count} bản ghi ra CSV.`,
     totalRecords: (count) => `${count} bản ghi`,

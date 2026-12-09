@@ -18,6 +18,7 @@ import {
   SummaryStrip,
   useToast,
 } from '@/components/ui/primitives';
+import { classifyWifiRssi } from '@/config/thresholds';
 import { useAuthStore } from '@/features/auth/store';
 import { OneTimeKeyDialog } from '@/features/devices/components/OneTimeKeyDialog';
 import { RoomSensorPositionPicker } from '@/features/devices/components/RoomSensorPositionPicker';
@@ -57,12 +58,13 @@ export default function AdminDeviceDetailPage() {
   const { pushToast } = useToast();
   const capabilities = useAuthStore((s) => s.capabilities);
 
-  const canRead =
-    capabilities.canViewDevices || capabilities.canManageDevices;
+  const canRead = capabilities.canViewDevices;
+  const canEditPolygon =
+    capabilities.canManageRooms || capabilities.canManageDevices;
 
   const deviceQuery = useDeviceDetailQuery(canRead ? deviceId : undefined);
-  const roomsQuery = useRoomsQuery({ page: 0, size: 200 }, canRead);
-  const allDevicesQuery = useDevicesQuery({ page: 0, size: 200 }, canRead);
+  const roomsQuery = useRoomsQuery({ page: 0, size: 100 }, canRead);
+  const allDevicesQuery = useDevicesQuery({ page: 0, size: 100 }, canRead);
   const zonesQuery = useZonesQuery(canRead);
 
   const updateMutation = useUpdateDeviceMutation();
@@ -71,8 +73,14 @@ export default function AdminDeviceDetailPage() {
   const deleteMutation = useDeleteDeviceMutation();
 
   const device = deviceQuery.data;
-  const rooms = roomsQuery.data?.content ?? [];
-  const allDevices = allDevicesQuery.data?.content ?? [];
+  const rooms = useMemo(
+    () => roomsQuery.data?.content ?? [],
+    [roomsQuery.data?.content]
+  );
+  const allDevices = useMemo(
+    () => allDevicesQuery.data?.content ?? [],
+    [allDevicesQuery.data?.content]
+  );
   const zones = useMemo(() => zonesQuery.data ?? [], [zonesQuery.data]);
 
   const [form, setForm] = useState<EditDeviceForm>({
@@ -98,9 +106,7 @@ export default function AdminDeviceDetailPage() {
       name: device.name,
       deviceType: device.deviceType || 'ESP32_MULTI_SENSOR',
       roomId: device.roomId ?? '',
-      zoneId:
-        device.zoneId ||
-        defaultZoneForRoom(device.roomId, allDevices, zones),
+      zoneId: device.zoneId ?? '',
       location: device.location ?? '',
       posX:
         device.posX !== null && device.posX !== undefined
@@ -213,25 +219,25 @@ export default function AdminDeviceDetailPage() {
     {
       key: 'rssi',
       label: t.deviceAdmin.summaryRssi,
-      value:
-        typeof device.lastWifiRssi === 'number'
-          ? `${formatNumber(device.lastWifiRssi, 0, 'dBm', locale)} · ${
-              device.lastWifiRssi >= -65
-                ? t.deviceAdmin.rssiStrong
-                : device.lastWifiRssi >= -80
-                  ? t.deviceAdmin.rssiFair
-                  : t.deviceAdmin.rssiWeak
-            }`
-          : '--',
-      valueTone: (
-        typeof device.lastWifiRssi !== 'number'
-          ? 'default'
-          : device.lastWifiRssi >= -65
-            ? 'ok'
-            : device.lastWifiRssi >= -80
-              ? 'warn'
-              : 'danger'
-      ) as 'default' | 'ok' | 'warn' | 'danger',
+      value: (() => {
+        const wifi = classifyWifiRssi(device.lastWifiRssi);
+        if (wifi.level === 'unknown') return '--';
+        const qualityText =
+          wifi.level === 'strong'
+            ? t.deviceAdmin.rssiStrong
+            : wifi.level === 'fair'
+              ? t.deviceAdmin.rssiFair
+              : t.deviceAdmin.rssiWeak;
+        return `${formatNumber(device.lastWifiRssi, 0, 'dBm', locale)} · ${qualityText}`;
+      })(),
+      valueTone: (() => {
+        const wifi = classifyWifiRssi(device.lastWifiRssi);
+        return (wifi.tone === 'empty' ? 'default' : wifi.tone) as
+          | 'default'
+          | 'ok'
+          | 'warn'
+          | 'danger';
+      })(),
     },
     {
       key: 'position',
@@ -509,7 +515,7 @@ export default function AdminDeviceDetailPage() {
         />
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-base pt-4">
-          {form.roomId && (
+          {form.roomId && canEditPolygon && (
             <ButtonLink
               href={`/admin/rooms/${encodeURIComponent(form.roomId)}/polygon`}
               variant="secondary"

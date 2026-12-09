@@ -2,6 +2,9 @@ import { Client, IMessage, StompSubscription } from '@stomp/stompjs';
 import { ENV } from '@/config/env';
 import type { AlertResponse, TelemetryResponse } from '@/types/api';
 
+const BASE_RECONNECT_DELAY_MS = 5000;
+const MAX_RECONNECT_DELAY_MS = 30000;
+
 export function mergeRealtimeTelemetry(
   current: TelemetryResponse | null | undefined,
   incoming: TelemetryResponse
@@ -11,6 +14,9 @@ export function mergeRealtimeTelemetry(
   }
   const currentMs = new Date(current.timestamp).getTime();
   const incomingMs = new Date(incoming.timestamp).getTime();
+  if (Number.isNaN(incomingMs) && !Number.isNaN(currentMs)) {
+    return current;
+  }
   if (!Number.isNaN(currentMs) && !Number.isNaN(incomingMs) && incomingMs < currentMs) {
     return current;
   }
@@ -87,22 +93,29 @@ export interface AlertSubscriptionTarget {
 }
 
 export type ConnectionListener = (connected: boolean) => void;
+export type ReconnectListener = () => void;
 export type AlertListener = (alert: AlertResponse) => void;
 export type RoomTelemetryListener = (data: TelemetryResponse) => void;
+export type AuthRefreshHandler = () => Promise<boolean>;
 
-class AiotStompManager {
+export class AiotStompManager {
   private client: Client | null = null;
   private connected = false;
   private allowPublicKiosk = false;
   private connectedWithToken = false;
+  private hasConnectedOnce = false;
+  private consecutiveErrors = 0;
+  private isRefreshingAuth = false;
   private tokenGetter: () => string | null = () => null;
   private canSubscribeAlertsGetter: () => boolean = () => false;
   private alertTargetGetter: () => AlertSubscriptionTarget = () => ({
     hasAllZones: false,
     assignedZones: [],
   });
+  private authRefreshHandler: AuthRefreshHandler | null = null;
 
   private connectionListeners = new Set<ConnectionListener>();
+  private reconnectListeners = new Set<ReconnectListener>();
   private alertListeners = new Set<AlertListener>();
   private roomListeners = new Map<string, Set<RoomTelemetryListener>>();
   private activeRoomSubs = new Map<string, StompSubscription>();
@@ -115,11 +128,13 @@ class AiotStompManager {
     getAlertTarget: () => AlertSubscriptionTarget = () => ({
       hasAllZones: false,
       assignedZones: [],
-    })
+    }),
+    onAuthError?: AuthRefreshHandler
   ): void {
     this.tokenGetter = getAccessToken;
     this.canSubscribeAlertsGetter = canSubscribeAlerts;
     this.alertTargetGetter = getAlertTarget;
+    this.authRefreshHandler = onAuthError ?? null;
   }
 
   public activate(allowPublicKiosk = false): void {
@@ -138,7 +153,7 @@ class AiotStompManager {
           ? { Authorization: `Bearer ${token}` }
           : { 'X-Public-Kiosk': 'true' };
         if (this.connected) {
-          this.resubscribeAll();
+          this.refreshAlertSubscriptions();
         }
         return;
       }
@@ -148,7 +163,7 @@ class AiotStompManager {
 
     this.client = new Client({
       brokerURL: ENV.WS_URL,
-      reconnectDelay: 5000,
+      reconnectDelay: BASE_RECONNECT_DELAY_MS,
       heartbeatIncoming: 10000,
       heartbeatOutgoing: 10000,
       beforeConnect: () => {
@@ -170,19 +185,30 @@ class AiotStompManager {
         }
       },
       onConnect: () => {
+        this.consecutiveErrors = 0;
+        if (this.client) {
+          this.client.reconnectDelay = BASE_RECONNECT_DELAY_MS;
+        }
+        const wasReconnect = this.hasConnectedOnce;
+        this.hasConnectedOnce = true;
         this.setConnected(true);
         this.resubscribeAll();
+        if (wasReconnect) {
+          this.reconnectListeners.forEach((cb) => cb());
+        }
       },
       onWebSocketClose: () => {
         this.setConnected(false);
+        this.applyReconnectBackoff();
       },
       onStompError: (frame) => {
-
         console.warn(
           '[STOMP] Broker error:',
           frame.headers['message'] || 'Unknown error'
         );
         this.setConnected(false);
+        this.applyReconnectBackoff();
+        this.handleStompAuthError();
       },
     });
 
@@ -191,10 +217,12 @@ class AiotStompManager {
 
   public deactivate(): void {
     this.clearAlertSubscriptions();
-    this.activeRoomSubs.forEach((sub) => sub.unsubscribe());
-    this.activeRoomSubs.clear();
+    this.clearRoomSubscriptions();
     this.allowPublicKiosk = false;
     this.connectedWithToken = false;
+    this.hasConnectedOnce = false;
+    this.consecutiveErrors = 0;
+    this.isRefreshingAuth = false;
     if (this.client) {
       void this.client.deactivate();
       this.client = null;
@@ -236,6 +264,13 @@ class AiotStompManager {
     };
   }
 
+  public onReconnect(listener: ReconnectListener): () => void {
+    this.reconnectListeners.add(listener);
+    return () => {
+      this.reconnectListeners.delete(listener);
+    };
+  }
+
   public onAlert(listener: AlertListener): () => void {
     this.alertListeners.add(listener);
     this.ensureAlertSubscription();
@@ -268,7 +303,11 @@ class AiotStompManager {
         this.roomListeners.delete(roomId);
         const sub = this.activeRoomSubs.get(roomId);
         if (sub) {
-          sub.unsubscribe();
+          try {
+            sub.unsubscribe();
+          } catch {
+
+          }
           this.activeRoomSubs.delete(roomId);
         }
       }
@@ -289,6 +328,46 @@ class AiotStompManager {
     this.ensureAlertSubscription();
   }
 
+  private applyReconnectBackoff(): void {
+    this.consecutiveErrors += 1;
+    if (!this.client) return;
+    const exponent = Math.min(this.consecutiveErrors - 1, 3);
+    const delay = Math.min(
+      MAX_RECONNECT_DELAY_MS,
+      BASE_RECONNECT_DELAY_MS * Math.pow(2, exponent)
+    );
+    this.client.reconnectDelay = delay;
+  }
+
+  private handleStompAuthError(): void {
+    if (!this.connectedWithToken || !this.authRefreshHandler || this.isRefreshingAuth) {
+      return;
+    }
+    this.isRefreshingAuth = true;
+    const handler = this.authRefreshHandler;
+    void handler()
+      .then((refreshed) => {
+        if (refreshed) {
+          this.consecutiveErrors = 0;
+          const nextToken = this.tokenGetter();
+          if (this.client && nextToken) {
+            this.client.reconnectDelay = BASE_RECONNECT_DELAY_MS;
+            this.client.connectHeaders = {
+              Authorization: `Bearer ${nextToken}`,
+            };
+          }
+        } else {
+          this.deactivate();
+        }
+      })
+      .catch(() => {
+        this.deactivate();
+      })
+      .finally(() => {
+        this.isRefreshingAuth = false;
+      });
+  }
+
   private setConnected(state: boolean): void {
     this.connected = state;
     this.connectionListeners.forEach((cb) => cb(state));
@@ -296,13 +375,24 @@ class AiotStompManager {
 
   private resubscribeAll(): void {
     this.clearAlertSubscriptions();
-    this.activeRoomSubs.clear();
+    this.clearRoomSubscriptions();
     if (this.alertListeners.size > 0) {
       this.ensureAlertSubscription();
     }
     for (const roomId of this.roomListeners.keys()) {
       this.ensureRoomSubscription(roomId);
     }
+  }
+
+  private clearRoomSubscriptions(): void {
+    this.activeRoomSubs.forEach((sub) => {
+      try {
+        sub.unsubscribe();
+      } catch {
+
+      }
+    });
+    this.activeRoomSubs.clear();
   }
 
   private clearAlertSubscriptions(): void {

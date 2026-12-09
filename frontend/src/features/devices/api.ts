@@ -8,20 +8,28 @@ import type {
   PageResponse,
 } from '@/types/api';
 
+export type DeviceListStatusFilter = 'online' | 'offline' | 'weak-wifi';
+
+export interface DeviceListParams {
+  page?: number;
+  size?: number;
+  zoneId?: string;
+  roomId?: string;
+  search?: string;
+  status?: DeviceListStatusFilter;
+}
+
 export const devicesApi = {
-  list: (
-    params: {
-      page?: number;
-      size?: number;
-      zoneId?: string;
-      roomId?: string;
-    } = {}
-  ) => {
+  list: (params: DeviceListParams = {}) => {
     const search = new URLSearchParams();
     search.set('page', String(params.page ?? 0));
     search.set('size', String(params.size ?? 10));
     if (params.zoneId) search.set('zoneId', params.zoneId);
     if (params.roomId) search.set('roomId', params.roomId);
+    if (params.search && params.search.trim().length > 0) {
+      search.set('search', params.search.trim());
+    }
+    if (params.status) search.set('status', params.status);
     return httpClient.get<PageResponse<DeviceResponse>>(
       `/devices?${search.toString()}`
     );

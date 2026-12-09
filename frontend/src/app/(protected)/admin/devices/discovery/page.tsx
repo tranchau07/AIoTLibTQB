@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Button,
   EmptyState,
@@ -22,6 +22,7 @@ import {
   TableSurface,
   useToast,
 } from '@/components/ui/primitives';
+import { classifyWifiRssi } from '@/config/thresholds';
 import { useAuthStore } from '@/features/auth/store';
 import { OneTimeKeyDialog } from '@/features/devices/components/OneTimeKeyDialog';
 import { RoomSensorPositionPicker } from '@/features/devices/components/RoomSensorPositionPicker';
@@ -56,19 +57,18 @@ export default function DeviceDiscoveryPage() {
   const { pushToast } = useToast();
   const capabilities = useAuthStore((s) => s.capabilities);
 
-  const canRead =
-    capabilities.canViewDevices || capabilities.canManageDevices;
+  const canManageDevices = capabilities.canManageDevices;
 
-  const discoveredQuery = useDiscoveredDevicesQuery(canRead);
-  const roomsQuery = useRoomsQuery({ page: 0, size: 200 }, canRead);
-  const zonesQuery = useZonesQuery(capabilities.canManageDevices);
+  const discoveredQuery = useDiscoveredDevicesQuery(canManageDevices);
+  const roomsQuery = useRoomsQuery({ page: 0, size: 100 }, canManageDevices);
+  const zonesQuery = useZonesQuery(canManageDevices);
   const registerMutation = useRegisterDeviceMutation();
 
   const [nowTick, setNowTick] = useState<number>(0);
   const [claimOpen, setClaimOpen] = useState(false);
   const allDevicesQuery = useDevicesQuery(
-    { page: 0, size: 200 },
-    claimOpen && canRead
+    { page: 0, size: 100 },
+    claimOpen && capabilities.canViewDevices
   );
   const [claimError, setClaimError] = useState<string | null>(null);
   const [claimForm, setClaimForm] = useState<ClaimDeviceForm>({
@@ -100,9 +100,15 @@ export default function DeviceDiscoveryPage() {
     return () => window.clearInterval(timer);
   }, []);
 
-  const rooms = roomsQuery.data?.content ?? [];
-  const zones = zonesQuery.data ?? [];
-  const allDevices = allDevicesQuery.data?.content ?? [];
+  const rooms = useMemo(
+    () => roomsQuery.data?.content ?? [],
+    [roomsQuery.data?.content]
+  );
+  const zones = useMemo(() => zonesQuery.data ?? [], [zonesQuery.data]);
+  const allDevices = useMemo(
+    () => allDevicesQuery.data?.content ?? [],
+    [allDevicesQuery.data?.content]
+  );
   const discovered = discoveredQuery.data ?? [];
 
   useEffect(() => {
@@ -180,7 +186,7 @@ export default function DeviceDiscoveryPage() {
     }
   };
 
-  if (!canRead) {
+  if (!canManageDevices) {
     return (
       <div className="space-y-6">
         <PageHeader
@@ -256,24 +262,18 @@ export default function DeviceDiscoveryPage() {
               <TableBody>
                 {discovered.map((item) => {
                   const rssi = item.lastWifiRssi;
-                  const rssiTone =
-                    rssi === null
-                      ? 'empty'
-                      : rssi >= -65
-                        ? 'ok'
-                        : rssi >= -80
-                          ? 'warn'
-                          : 'danger';
+                  const wifi = classifyWifiRssi(rssi);
+                  const rssiTone = wifi.tone;
                   const rssiQuality =
-                    rssi === null
+                    wifi.level === 'unknown'
                       ? '--'
-                      : rssi >= -65
+                      : wifi.level === 'strong'
                         ? t.deviceAdmin.rssiStrong
-                        : rssi >= -80
+                        : wifi.level === 'fair'
                           ? t.deviceAdmin.rssiFair
                           : t.deviceAdmin.rssiWeak;
                   const rssiLabel =
-                    rssi === null
+                    wifi.level === 'unknown'
                       ? '--'
                       : `${formatNumber(rssi, 0, 'dBm', locale)} · ${rssiQuality}`;
 

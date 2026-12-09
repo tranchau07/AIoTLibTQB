@@ -28,6 +28,7 @@ import {
   TableSurface,
   useToast,
 } from '@/components/ui/primitives';
+import { classifyWifiRssi } from '@/config/thresholds';
 import { useAuthStore } from '@/features/auth/store';
 import { OneTimeKeyDialog } from '@/features/devices/components/OneTimeKeyDialog';
 import { RoomSensorPositionPicker } from '@/features/devices/components/RoomSensorPositionPicker';
@@ -93,6 +94,7 @@ function DevicesPageContent() {
 
   const [page, setPage] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'online' | 'offline' | 'weak-wifi'
   >('all');
@@ -128,28 +130,41 @@ function DevicesPageContent() {
     return () => window.clearInterval(timer);
   }, []);
 
-  const canReadDevices =
-    capabilities.canViewDevices || capabilities.canManageDevices;
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  const canReadDevices = capabilities.canViewDevices;
+  const canEditPolygon =
+    capabilities.canManageRooms || capabilities.canManageDevices;
 
   const devicesQuery = useDevicesQuery(
     {
       page,
       size: 10,
       roomId: roomIdFilter || undefined,
+      search: debouncedSearch || undefined,
+      status: statusFilter !== 'all' ? statusFilter : undefined,
     },
     canReadDevices
   );
 
-  const roomsQuery = useRoomsQuery({ page: 0, size: 200 }, canReadDevices);
+  const roomsQuery = useRoomsQuery({ page: 0, size: 100 }, canReadDevices);
   const zonesQuery = useZonesQuery(canReadDevices);
   const allDevicesQuery = useDevicesQuery(
-    { page: 0, size: 200 },
+    { page: 0, size: 100 },
     registerOpen && canReadDevices
   );
   const registerMutation = useRegisterDeviceMutation();
   const toggleStatusMutation = useToggleDeviceStatusMutation();
 
-  const rooms = roomsQuery.data?.content ?? [];
+  const rooms = useMemo(
+    () => roomsQuery.data?.content ?? [],
+    [roomsQuery.data?.content]
+  );
   const zones = useMemo(() => zonesQuery.data ?? [], [zonesQuery.data]);
   const roomMap = useMemo(() => {
     const map = new Map<string, RoomResponse>();
@@ -174,7 +189,7 @@ function DevicesPageContent() {
       if (statusFilter === 'offline' && d.online) return false;
       if (
         statusFilter === 'weak-wifi' &&
-        !(typeof d.lastWifiRssi === 'number' && d.lastWifiRssi < -75)
+        !classifyWifiRssi(d.lastWifiRssi).isWeak
       ) {
         return false;
       }
@@ -193,6 +208,7 @@ function DevicesPageContent() {
 
   const handleResetFilters = () => {
     setSearchQuery('');
+    setDebouncedSearch('');
     setStatusFilter('all');
     setRoomIdFilter('');
     setPage(0);
@@ -329,20 +345,20 @@ function DevicesPageContent() {
       <PageHeader
         title={t.devices.title}
         actions={
-          <>
-            <ButtonLink
-              href="/admin/devices/discovery"
-              variant="secondary"
-              size="md"
-            >
-              {t.devices.discoveryLink}
-            </ButtonLink>
-            {capabilities.canManageDevices && (
+          capabilities.canManageDevices ? (
+            <>
+              <ButtonLink
+                href="/admin/devices/discovery"
+                variant="secondary"
+                size="md"
+              >
+                {t.devices.discoveryLink}
+              </ButtonLink>
               <Button variant="primary" size="md" onClick={openCreateModal}>
                 {t.devices.registerButton}
               </Button>
-            )}
-          </>
+            </>
+          ) : undefined
         }
       />
 
@@ -353,7 +369,10 @@ function DevicesPageContent() {
             aria-label={t.deviceAdmin.searchPlaceholder}
             placeholder={t.deviceAdmin.searchPlaceholder}
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setPage(0);
+            }}
           />
         </div>
 
@@ -361,11 +380,12 @@ function DevicesPageContent() {
           <Select
             aria-label={t.deviceAdmin.filterStatus}
             value={statusFilter}
-            onChange={(e) =>
+            onChange={(e) => {
               setStatusFilter(
                 e.target.value as 'all' | 'online' | 'offline' | 'weak-wifi'
-              )
-            }
+              );
+              setPage(0);
+            }}
           >
             <option value="all">
               {t.deviceAdmin.filterStatus}: {t.deviceAdmin.filterAllStatuses}
@@ -472,7 +492,7 @@ function DevicesPageContent() {
                         label: t.common.details,
                         href: `/admin/devices/${encodeURIComponent(device.id)}`,
                       },
-                      ...(device.roomId
+                      ...(device.roomId && canEditPolygon
                         ? [
                             {
                               key: 'floorplan',
@@ -533,31 +553,29 @@ function DevicesPageContent() {
                           />
                         </TableCell>
                         <TableCell className="whitespace-nowrap">
-                          {typeof device.lastWifiRssi === 'number' ? (
-                            <StatusIndicator
-                              tone={
-                                device.lastWifiRssi >= -65
-                                  ? 'ok'
-                                  : device.lastWifiRssi >= -80
-                                    ? 'warn'
-                                    : 'danger'
-                              }
-                              label={`${formatNumber(
-                                device.lastWifiRssi,
-                                0,
-                                'dBm',
-                                locale
-                              )} · ${
-                                device.lastWifiRssi >= -65
-                                  ? t.deviceAdmin.rssiStrong
-                                  : device.lastWifiRssi >= -80
-                                    ? t.deviceAdmin.rssiFair
-                                    : t.deviceAdmin.rssiWeak
-                              }`}
-                            />
-                          ) : (
-                            <StatusIndicator tone="empty" label="--" />
-                          )}
+                          {(() => {
+                            const wifi = classifyWifiRssi(device.lastWifiRssi);
+                            if (wifi.level === 'unknown') {
+                              return <StatusIndicator tone="empty" label="--" />;
+                            }
+                            const qualityText =
+                              wifi.level === 'strong'
+                                ? t.deviceAdmin.rssiStrong
+                                : wifi.level === 'fair'
+                                  ? t.deviceAdmin.rssiFair
+                                  : t.deviceAdmin.rssiWeak;
+                            return (
+                              <StatusIndicator
+                                tone={wifi.tone}
+                                label={`${formatNumber(
+                                  device.lastWifiRssi,
+                                  0,
+                                  'dBm',
+                                  locale
+                                )} · ${qualityText}`}
+                              />
+                            );
+                          })()}
                         </TableCell>
                         <TableCell>
                           <StatusIndicator

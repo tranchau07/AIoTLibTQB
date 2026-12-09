@@ -15,10 +15,14 @@ export const iamKeys = {
   permissions: ['iam', 'permissions'] as const,
 };
 
-export function useUsersQuery(params: { page?: number; size?: number } = {}) {
+export function useUsersQuery(
+  params: { page?: number; size?: number } = {},
+  enabled = true
+) {
   return useQuery({
     queryKey: iamKeys.users(params),
     queryFn: () => iamApi.listUsers(params),
+    enabled,
   });
 }
 

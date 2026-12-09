@@ -3,16 +3,29 @@ import { getActiveLocale, getMessages, type Locale } from '@/i18n';
 
 const VN_TIMEZONE = 'Asia/Ho_Chi_Minh';
 
+const FORMATTER_EN_US = new Intl.DateTimeFormat('en-US', {
+  timeZone: VN_TIMEZONE,
+  year: 'numeric',
+  month: 'short',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+const FORMATTER_EN_GB = new Intl.DateTimeFormat('en-GB', {
+  timeZone: VN_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
 function extractParts(date: Date, locale: 'en-US' | 'en-GB'): Record<string, string> {
-  const parts = new Intl.DateTimeFormat(locale, {
-    timeZone: VN_TIMEZONE,
-    year: 'numeric',
-    month: locale === 'en-US' ? 'short' : '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).formatToParts(date);
+  const formatter = locale === 'en-US' ? FORMATTER_EN_US : FORMATTER_EN_GB;
+  const parts = formatter.formatToParts(date);
 
   const map: Record<string, string> = {};
   for (const part of parts) {
@@ -49,6 +62,23 @@ export function formatVietnamDateTime(
   return formatDateTime(isoString, locale);
 }
 
+export function formatChartAxisTick(
+  isoString: string | null | undefined,
+  options: { showDate: boolean; showTime: boolean; locale?: Locale }
+): string {
+  if (!isoString) return '--';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '--';
+  const locale = options.locale ?? getActiveLocale();
+  const p = extractParts(date, locale === 'en' ? 'en-US' : 'en-GB');
+  const hour = p.hour === '24' ? '00' : p.hour;
+  const datePart = locale === 'en' ? `${p.month} ${p.day}` : `${p.day}/${p.month}`;
+  const timePart = `${hour}:${p.minute}`;
+  if (options.showDate && options.showTime) return `${datePart} ${timePart}`;
+  if (options.showDate) return datePart;
+  return timePart;
+}
+
 export function formatRelativeTime(
   isoString: string | null | undefined,
   nowMs: number = Date.now(),
@@ -57,9 +87,10 @@ export function formatRelativeTime(
   const msg = getMessages(locale).common;
   if (!isoString) return msg.neverConnected;
   const targetMs = new Date(isoString).getTime();
-  if (Number.isNaN(targetMs)) return msg.neverConnected;
+  if (!Number.isFinite(targetMs)) return msg.neverConnected;
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
 
-  const diffSeconds = Math.max(0, Math.floor((nowMs - targetMs) / 1000));
+  const diffSeconds = Math.max(0, Math.floor((safeNowMs - targetMs) / 1000));
   if (diffSeconds < 15) return msg.justNow;
   if (diffSeconds < 60) return msg.secondsAgo(diffSeconds);
 
@@ -91,6 +122,11 @@ export function isTelemetryStale(
   if (isSynthetic) return false;
   if (!isoString) return false;
   const targetMs = new Date(isoString).getTime();
-  if (Number.isNaN(targetMs)) return false;
-  return nowMs - targetMs > staleTelemetryMs;
+  if (!Number.isFinite(targetMs)) return false;
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const safeThreshold =
+    Number.isFinite(staleTelemetryMs) && staleTelemetryMs >= 0
+      ? staleTelemetryMs
+      : TIMING_CONFIG.staleTelemetryMs;
+  return safeNowMs - targetMs > safeThreshold;
 }

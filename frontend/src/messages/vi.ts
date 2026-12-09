@@ -90,8 +90,8 @@ export const FLOORPLAN_I18N_VI = {
     },
     STALE: {
       badge: 'Dữ liệu trễ',
-      quality: 'Cũ > 5p',
-      tooltip: 'Cảm biến tại khu vực này chưa gửi số liệu mới quá ngưỡng thời gian cấu hình. Đang hiển thị số đo gần nhất.',
+      quality: 'Cũ > 2p',
+      tooltip: 'Cảm biến tại khu vực này chưa gửi số liệu mới quá ngưỡng 2 phút. Đang hiển thị số đo gần nhất.',
     },
   },
   alerts: {

@@ -1034,7 +1034,8 @@ describe('Bước 4 (Hạng Mục 9): Kiểm Thử Nghiệm Thu Tổng Thể 9.1
         { hardwareId: 'ESP32_T3_02', zoneId: 'ZONE_B' },
         6
       );
-      expect(modStep6.noiseOverride).toBe(86.0);
+      expect(modStep6.noisePeakOverride).toBe(88.0);
+      expect(modStep6.noiseAvgOverride).toBe(74.0);
 
       const room302 = makeRoomFromPreset('TQB_302', 'ROOM_TQB_302');
       const dev302 = makeDevice('dev-302', 'ESP32_T3_02', room302.id, 'ZONE_B');
@@ -1046,8 +1047,9 @@ describe('Bước 4 (Hạng Mục 9): Kiểm Thử Nghiệm Thu Tổng Thể 9.1
         type: 'NOISE_EXCEEDED',
         metricType: 'NOISE_PEAK',
         severity: 'CRITICAL',
-        currentValue: modStep6.noiseOverride,
+        currentValue: modStep6.noisePeakOverride,
         threshold: 85.0,
+        message: `Peak noise spike (${modStep6.noisePeakOverride.toFixed(1)} dBA) exceeded threshold (85.0 dBA)`,
       });
 
       const onSelectRoom = vi.fn();
@@ -1059,8 +1061,8 @@ describe('Bước 4 (Hạng Mục 9): Kiểm Thử Nghiệm Thu Tổng Thể 9.1
             roomTelemetryMap={{
               [room302.id]: makeTelemetry(room302.id, {
                 score: 52,
-                noiseAvg: 71.5,
-                noisePeak: modStep6.noiseOverride,
+                noiseAvg: modStep6.noiseAvgOverride,
+                noisePeak: modStep6.noisePeakOverride,
               }),
             }}
             layer="noiseAvg"
@@ -1090,7 +1092,7 @@ describe('Bước 4 (Hạng Mục 9): Kiểm Thử Nghiệm Thu Tổng Thể 9.1
 
       const drawer = screen.getByTestId('alert-inspector-drawer');
       expect(drawer).toHaveTextContent('Khẩn cấp');
-      expect(drawer).toHaveTextContent('86.0 dBA');
+      expect(drawer).toHaveTextContent('88.0 dBA');
       expect(
         screen.queryByTestId(`alert-sop-${spikeAlert.id}`)
       ).not.toBeInTheDocument();
@@ -1444,7 +1446,8 @@ describe('Bước 4 (Hạng Mục 9): Kiểm Thử Nghiệm Thu Tổng Thể 9.1
       const bad3 = generateBadPayloadSample(dummyDev, 3);
 
       expect(bad0.data.environment.temperature).toBe(250.0);
-      expect(bad0.data.acoustics.noise).toBe(999.0);
+      expect(bad0.data.acoustics.noise_avg).toBe(999.0);
+      expect(bad0.data.acoustics.noise_peak).toBe(999.0);
       expect(bad1.data).toEqual({});
       expect(bad2.data.environment.temperature).toBeNull();
       expect(bad3.hardware_id).toBe('SPOOFED_ID_UNKNOWN');
@@ -1546,7 +1549,7 @@ describe('Bước 4 (Hạng Mục 9): Kiểm Thử Nghiệm Thu Tổng Thể 9.1
         { hardwareId: 'ESP32_T3_01', zoneId: 'ZONE_A' },
         8
       );
-      expect(modZoneB.noiseOffset).toBeGreaterThan(modZoneA.noiseOffset);
+      expect(modZoneB.noiseAvgOffset).toBeGreaterThan(modZoneA.noiseAvgOffset);
 
       const nowMs = Date.parse('2026-11-18T15:00:00.000Z');
       const oneHourAgoIso = new Date(nowMs - 60 * 60_000).toISOString();

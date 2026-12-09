@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Crosshair, MapPin } from 'lucide-react';
 import { Button } from '@/components/ui/primitives';
 import {
@@ -108,20 +108,23 @@ export function RoomSensorPositionPicker({
     return { minX: 0, maxX: 1, minY: 0, maxY: 1 };
   }, [polygon, roomBounds]);
 
-  const normToSvg = (p: Point2D): { sx: number; sy: number } => {
-    const drawW = SVG_VIEW_W - PAD * 2;
-    const drawH = SVG_VIEW_H - PAD * 2;
-    const rx =
-      (p.x - viewportBounds.minX) /
-      Math.max(1e-6, viewportBounds.maxX - viewportBounds.minX);
-    const ry =
-      (p.y - viewportBounds.minY) /
-      Math.max(1e-6, viewportBounds.maxY - viewportBounds.minY);
-    return {
-      sx: PAD + rx * drawW,
-      sy: PAD + ry * drawH,
-    };
-  };
+  const normToSvg = useCallback(
+    (p: Point2D): { sx: number; sy: number } => {
+      const drawW = SVG_VIEW_W - PAD * 2;
+      const drawH = SVG_VIEW_H - PAD * 2;
+      const rx =
+        (p.x - viewportBounds.minX) /
+        Math.max(1e-6, viewportBounds.maxX - viewportBounds.minX);
+      const ry =
+        (p.y - viewportBounds.minY) /
+        Math.max(1e-6, viewportBounds.maxY - viewportBounds.minY);
+      return {
+        sx: PAD + rx * drawW,
+        sy: PAD + ry * drawH,
+      };
+    },
+    [viewportBounds]
+  );
 
   const clientToNorm = (clientX: number, clientY: number): Point2D | null => {
     const svg = svgRef.current;
@@ -177,7 +180,7 @@ export function RoomSensorPositionPicker({
         return `${sx.toFixed(1)},${sy.toFixed(1)}`;
       })
       .join(' ');
-  }, [polygon, viewportBounds]);
+  }, [polygon, normToSvg]);
 
   const activeSvg = normToSvg(activeNorm);
 

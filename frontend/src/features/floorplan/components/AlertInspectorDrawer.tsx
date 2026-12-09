@@ -102,8 +102,8 @@ export function AlertWorkflowCard({
   const [showQuickTagDrawer, setShowQuickTagDrawer] = useState<boolean>(false);
 
   useEffect(() => {
-    setDraftStatus(resolveEffectiveWorkflowStatus(alert));
-  }, [alert.id, alert.status, alert.workflowStatus]);
+    setDraftStatus(effectiveStatus);
+  }, [alert.id, effectiveStatus]);
 
   useEffect(() => {
     setAssigneeInput(alert.assignedTo ?? '');

@@ -34,6 +34,10 @@ export function OneTimeKeyDialog({
     return () => {
       if (clipboardTimerRef.current !== null) {
         window.clearTimeout(clipboardTimerRef.current);
+        clipboardTimerRef.current = null;
+        if (typeof navigator !== 'undefined' && navigator.clipboard) {
+          void navigator.clipboard.writeText('').catch(() => {});
+        }
       }
     };
   }, []);
@@ -46,7 +50,15 @@ export function OneTimeKeyDialog({
   }, [open]);
 
   const handleCopy = async () => {
-    if (!rawApiKey || typeof navigator === 'undefined' || !navigator.clipboard) {
+    if (!rawApiKey) {
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.clipboard) {
+      pushToast({
+        title: t.devices.copyKey,
+        message: t.devices.apiKeyOneTimeWarning,
+        variant: 'warning',
+      });
       return;
     }
     try {
@@ -61,13 +73,18 @@ export function OneTimeKeyDialog({
         window.clearTimeout(clipboardTimerRef.current);
       }
       clipboardTimerRef.current = window.setTimeout(() => {
+        clipboardTimerRef.current = null;
         if (typeof navigator !== 'undefined' && navigator.clipboard) {
           void navigator.clipboard.writeText('').catch(() => {});
         }
         setCopied(false);
       }, CLIPBOARD_CLEAR_MS);
     } catch {
-
+      pushToast({
+        title: t.devices.copyKey,
+        message: t.devices.apiKeyOneTimeWarning,
+        variant: 'warning',
+      });
     }
   };
 
