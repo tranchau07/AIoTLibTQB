@@ -20,7 +20,13 @@ public class LatestTelemetryCacheImpl implements LatestTelemetryCache {
         if (roomId == null || roomId.isBlank() || telemetry == null) {
             return;
         }
-        cache.put(roomId, telemetry);
+        cache.compute(roomId, (k, existing) -> {
+            if (existing != null && existing.getTimestamp() != null && telemetry.getTimestamp() != null
+                    && telemetry.getTimestamp().isBefore(existing.getTimestamp())) {
+                return existing;
+            }
+            return telemetry;
+        });
         log.trace("Updated latest telemetry for roomId={}", roomId);
     }
 

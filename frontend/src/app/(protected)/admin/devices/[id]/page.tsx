@@ -34,6 +34,7 @@ import { defaultZoneForRoom } from '@/features/zones/default-zone';
 import { useZonesQuery } from '@/features/zones/queries';
 import { useI18n } from '@/i18n';
 import { formatDateTime } from '@/lib/format/datetime';
+import { formatNumber } from '@/lib/format/metrics';
 import { formatDevicePositionMetersVi } from '@/lib/floorplan/coords';
 import { parseRoomDisplay } from '@/lib/format/roomDisplay';
 import { getFriendlyErrorMessage } from '@/lib/http/error-mapper';
@@ -208,6 +209,29 @@ export default function AdminDeviceDetailPage() {
           {deviceTypeText(device.deviceType)}
         </span>
       ),
+    },
+    {
+      key: 'rssi',
+      label: t.deviceAdmin.summaryRssi,
+      value:
+        typeof device.lastWifiRssi === 'number'
+          ? `${formatNumber(device.lastWifiRssi, 0, 'dBm', locale)} · ${
+              device.lastWifiRssi >= -65
+                ? t.deviceAdmin.rssiStrong
+                : device.lastWifiRssi >= -80
+                  ? t.deviceAdmin.rssiFair
+                  : t.deviceAdmin.rssiWeak
+            }`
+          : '--',
+      valueTone: (
+        typeof device.lastWifiRssi !== 'number'
+          ? 'default'
+          : device.lastWifiRssi >= -65
+            ? 'ok'
+            : device.lastWifiRssi >= -80
+              ? 'warn'
+              : 'danger'
+      ) as 'default' | 'ok' | 'warn' | 'danger',
     },
     {
       key: 'position',

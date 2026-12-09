@@ -68,6 +68,8 @@ export const formatMetrics = {
     formatNumber(v, 0, '%RH', locale),
   lux: (v?: number | null, locale?: Locale) =>
     formatNumber(v, 0, 'lux', locale),
+  co2: (v?: number | null, locale?: Locale) =>
+    formatNumber(v, 0, 'ppm', locale),
   noise: (v?: number | null, locale?: Locale) =>
     formatNumber(v, 1, 'dBA', locale),
   pm: (v?: number | null, locale?: Locale) =>

@@ -144,6 +144,18 @@ test('[LED-01] handleCommandMessage updates deviceLedStates on SET_LED_STATE com
     'ESP32_ROOM_301_NW',
     Buffer.from(
       JSON.stringify({
+        command: 'SET_LED_STATE',
+        led_state: 'OFF_NORMAL',
+        reason: 'ALERT_RESOLVED',
+      })
+    )
+  );
+  assert.equal(sim.deviceLedStates.get('ESP32_ROOM_301_NW'), 'OFF_NORMAL');
+
+  sim.handleCommandMessage(
+    'ESP32_ROOM_301_NW',
+    Buffer.from(
+      JSON.stringify({
         action: 'SET_LED_STATE',
         led_state: 'STAFF_DISPATCHED',
         reason: 'STAFF_CLAIM',
@@ -151,6 +163,15 @@ test('[LED-01] handleCommandMessage updates deviceLedStates on SET_LED_STATE com
     )
   );
   assert.equal(sim.deviceLedStates.get('ESP32_ROOM_301_NW'), 'STAFF_DISPATCHED');
+
+  const samplePkt = generateDeviceTelemetry(
+    { hardwareId: 'ESP32_ROOM_301_NW', zoneId: 'ZONE_A' },
+    'STUDY_ROOM',
+    Date.now(),
+    {}
+  );
+  assert.equal(typeof samplePkt.data.environment.co2, 'number');
+  assert.ok(samplePkt.data.environment.co2 >= 380 && samplePkt.data.environment.co2 <= 1200);
 
   sim.handleCommandMessage('ESP32_ROOM_301_NW', Buffer.from('{bad-json'));
   assert.equal(sim.deviceLedStates.get('ESP32_ROOM_301_NW'), 'STAFF_DISPATCHED');

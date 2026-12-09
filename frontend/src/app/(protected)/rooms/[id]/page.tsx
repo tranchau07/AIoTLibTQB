@@ -499,11 +499,17 @@ export default function RoomDetailPage() {
       </div>
 
       <CollapsibleSection title={t.roomDetail.secondarySection} defaultOpen={false}>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <div className="rounded-control border border-border-base bg-page px-3 py-2.5">
             <p className="text-caption text-ink-muted">{t.roomDetail.luxLabel}</p>
             <p className="mt-1 text-body font-semibold text-ink tabular-nums">
               {formatMetrics.lux(env?.lux, locale)}
+            </p>
+          </div>
+          <div className="rounded-control border border-border-base bg-page px-3 py-2.5">
+            <p className="text-caption text-ink-muted">{t.roomDetail.co2Label}</p>
+            <p className="mt-1 text-body font-semibold text-ink tabular-nums">
+              {formatMetrics.co2(env?.co2, locale)}
             </p>
           </div>
           <div className="rounded-control border border-border-base bg-page px-3 py-2.5">

@@ -454,7 +454,7 @@ class MqttMessageDispatcherServiceTest {
     @DisplayName("Hạng mục 2 Test 5 (Store-and-Forward trễ > 60s): Bản tin timestamp = now - 120s (40°C) vẫn lưu MongoDB nhưng KHÔNG gọi alertService.evaluateTelemetry()")
     void dispatch_telemetry_staleBufferedPacket_savesHistoryButSkipsAlertFsm() {
         when(deviceMetadataCache.get("ESP32_ROOM_101")).thenReturn(Optional.of(mockDevice));
-        when(telemetrySanitizerService.sanitize(eq("dev-1"), any())).thenReturn(
+        when(telemetrySanitizerService.sanitize(eq("dev-1"), any(), eq(false))).thenReturn(
                 new TelemetrySanitizerService.SanitizedMetrics(
                         null, null, EnvironmentMetrics.builder().temperature(40.0).build())
         );
@@ -489,10 +489,10 @@ class MqttMessageDispatcherServiceTest {
     @DisplayName("Hạng mục 2 (Store-and-Forward millis trễ > 60s vs trễ nhẹ 30s): Millis > 60s bỏ qua FSM; bản tin trễ 30s vẫn đánh giá FSM")
     void dispatch_telemetry_staleMillisSkipped_whileRecentWithin60sEvaluated() {
         when(deviceMetadataCache.get("ESP32_ROOM_101")).thenReturn(Optional.of(mockDevice));
-        when(telemetrySanitizerService.sanitize(eq("dev-1"), any())).thenReturn(
-                new TelemetrySanitizerService.SanitizedMetrics(
-                        null, null, EnvironmentMetrics.builder().temperature(39.0).build())
-        );
+        var tempMetrics = new TelemetrySanitizerService.SanitizedMetrics(
+                null, null, EnvironmentMetrics.builder().temperature(39.0).build());
+        when(telemetrySanitizerService.sanitize(eq("dev-1"), any(), eq(false))).thenReturn(tempMetrics);
+        when(telemetrySanitizerService.sanitize(eq("dev-1"), any())).thenReturn(tempMetrics);
 
         long staleMillis = Instant.now().minusSeconds(120).toEpochMilli();
         String staleJson = """
@@ -655,5 +655,86 @@ class MqttMessageDispatcherServiceTest {
         verify(alertService, never()).evaluateSensorHealth(any(), any(), any(), any(), anyBoolean(), anyBoolean(), any());
         verify(alertService, never()).evaluateSensorHealth(any(), any(), any(), any(), anyBoolean(), anyBoolean());
         verify(telemetryRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Gói trễ > 60s KHÔNG ghi đè latestTelemetryCache, trong khi gói Live cập nhật latestTelemetryCache, lastWifiRssi và bỏ qua an toàn khối ups")
+    void dispatch_telemetry_staleSkipsLiveCache_whileLiveUpdatesCacheRssiCo2AndIgnoresUps() {
+        TelemetrySanitizerService realSanitizer = new TelemetrySanitizerService();
+        LatestTelemetryCache mockLatestCache = mock(LatestTelemetryCache.class);
+        MqttMessageDispatcherService realDispatcher = new MqttMessageDispatcherService(
+                objectMapper,
+                deviceMetadataCache,
+                alertService,
+                telemetryRepository,
+                realSanitizer,
+                discoveredDeviceService,
+                comfortScoreService,
+                mongoTemplate
+        );
+        realDispatcher.setDeviceWatchdogService(deviceWatchdogService);
+        realDispatcher.setLatestTelemetryCache(mockLatestCache);
+        when(deviceMetadataCache.get("ESP32_ROOM_101")).thenReturn(Optional.of(mockDevice));
+
+        long staleMillis = Instant.now().minusSeconds(120).toEpochMilli();
+        String staleJson = """
+        {
+          "hardware_id": "ESP32_ROOM_101",
+          "timestamp": %d,
+          "wifi_rssi": -82,
+          "data": {
+            "environment": { "temperature": 29.0, "co2": 950 }
+          },
+          "ups": { "power_mode": 1, "battery_pct": 100 }
+        }
+        """.formatted(staleMillis);
+
+        realDispatcher.dispatch(MessageBuilder.withPayload(staleJson)
+                .setHeader(MqttHeaders.RECEIVED_TOPIC, "devices/ESP32_ROOM_101/telemetry")
+                .build());
+
+        verify(telemetryRepository, times(1)).save(any(TelemetryRecord.class));
+        verify(mockLatestCache, never()).putRoomTelemetry(any(), any());
+        verify(mongoTemplate, never()).updateFirst(
+                any(),
+                argThat((org.springframework.data.mongodb.core.query.Update u) ->
+                        u.getUpdateObject().toString().contains("lastWifiRssi")),
+                eq(Device.class)
+        );
+
+        realDispatcher.lastSeenThrottleCache.invalidateAll();
+        long liveMillis = Instant.now().toEpochMilli();
+        String liveJson = """
+        {
+          "hardware_id": "ESP32_ROOM_101",
+          "timestamp": %d,
+          "wifi_rssi": -61,
+          "data": {
+            "acoustics": { "noise": 44.0 },
+            "environment": { "temperature": 24.5, "humidity": 55.0, "lux": 420.0, "co2": 580 }
+          },
+          "ups": { "power_mode": 1, "battery_pct": 100 }
+        }
+        """.formatted(liveMillis);
+
+        realDispatcher.dispatch(MessageBuilder.withPayload(liveJson)
+                .setHeader(MqttHeaders.RECEIVED_TOPIC, "devices/ESP32_ROOM_101/telemetry")
+                .build());
+
+        ArgumentCaptor<TelemetryRecord> recCaptor = ArgumentCaptor.forClass(TelemetryRecord.class);
+        verify(telemetryRepository, times(2)).save(recCaptor.capture());
+        TelemetryRecord liveRecord = recCaptor.getAllValues().get(1);
+        assertThat(liveRecord.getEnvironment().getCo2()).isEqualTo(580.0);
+
+        verify(mockLatestCache, times(1)).putRoomTelemetry(eq("room-1"), argThat(resp ->
+                resp.getEnvironment() != null && Double.valueOf(580.0).equals(resp.getEnvironment().getCo2())));
+
+        verify(mongoTemplate).updateFirst(
+                any(),
+                argThat((org.springframework.data.mongodb.core.query.Update update) ->
+                        update.getUpdateObject().get("$set", org.bson.Document.class) != null
+                                && Integer.valueOf(-61).equals(update.getUpdateObject().get("$set", org.bson.Document.class).getInteger("lastWifiRssi"))),
+                eq(Device.class)
+        );
     }
 }

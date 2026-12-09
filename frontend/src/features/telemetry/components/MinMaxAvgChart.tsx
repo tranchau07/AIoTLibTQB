@@ -13,7 +13,8 @@ export type ChartMetricKey =
   | 'humidity'
   | 'noise'
   | 'pm25'
-  | 'lux';
+  | 'lux'
+  | 'co2';
 
 interface MetricConfig {
   readonly key: ChartMetricKey;
@@ -73,6 +74,14 @@ const CHART_METRICS: readonly MetricConfig[] = [
     minField: 'luxMin',
     maxField: 'luxMax',
   },
+  {
+    key: 'co2',
+    unit: 'ppm',
+    decimals: 0,
+    avgField: 'co2Avg',
+    minField: 'co2Min',
+    maxField: 'co2Max',
+  },
 ];
 
 export interface MinMaxAvgChartProps {
@@ -121,6 +130,8 @@ export function MinMaxAvgChart({
         return t.chart.pm25;
       case 'lux':
         return t.chart.lux;
+      case 'co2':
+        return t.chart.co2;
     }
   };
 

@@ -22,6 +22,7 @@ public class DeviceResponse {
     String deviceType;
     String location;
     String firmwareVersion;
+    Integer lastWifiRssi;
     boolean isActive;
     Instant lastSeenAt;
     String connectionState;

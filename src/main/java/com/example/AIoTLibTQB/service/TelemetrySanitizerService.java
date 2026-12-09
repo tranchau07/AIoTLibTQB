@@ -39,6 +39,8 @@ public class TelemetrySanitizerService {
     public static final double HUMIDITY_MAX = 100.0;
     public static final double LUX_MIN = 0.0;
     public static final double LUX_MAX = 65535.0;
+    public static final double CO2_MIN = 300.0;
+    public static final double CO2_MAX = 5000.0;
 
     private static final Duration FORWARD_FILL_WINDOW = Duration.ofSeconds(30);
     private static final Duration NOISE_WINDOW = Duration.ofSeconds(30);
@@ -86,6 +88,10 @@ public class TelemetrySanitizerService {
     }
 
     public SanitizedMetrics sanitize(String deviceId, TelemetryPayload.TelemetryData data) {
+        return sanitize(deviceId, data, true);
+    }
+
+    public SanitizedMetrics sanitize(String deviceId, TelemetryPayload.TelemetryData data, boolean updateLiveCaches) {
         if (data == null) {
             return new SanitizedMetrics(null, null, null);
         }
@@ -93,11 +99,11 @@ public class TelemetrySanitizerService {
         Instant now = clock.instant();
         RawValidationTracker tracker = new RawValidationTracker();
 
-        AcousticMetrics acoustics = sanitizeAcoustics(deviceId, data.getAcoustics(), now, tracker);
+        AcousticMetrics acoustics = sanitizeAcoustics(deviceId, data.getAcoustics(), now, tracker, updateLiveCaches);
 
-        AirQualityMetrics airQuality = sanitizeAirQuality(deviceId, data.getAirQuality(), now, tracker);
+        AirQualityMetrics airQuality = sanitizeAirQuality(deviceId, data.getAirQuality(), now, tracker, updateLiveCaches);
 
-        EnvironmentMetrics environment = sanitizeEnvironment(deviceId, data.getEnvironment(), now, tracker);
+        EnvironmentMetrics environment = sanitizeEnvironment(deviceId, data.getEnvironment(), now, tracker, updateLiveCaches);
 
         return new SanitizedMetrics(
                 acoustics,
@@ -113,7 +119,8 @@ public class TelemetrySanitizerService {
             String deviceId,
             TelemetryPayload.AcousticsData in,
             Instant now,
-            RawValidationTracker tracker
+            RawValidationTracker tracker,
+            boolean updateLiveCaches
     ) {
         String safeDeviceKey = deviceId != null ? deviceId : "unknown";
 
@@ -121,6 +128,12 @@ public class TelemetrySanitizerService {
             double rawNoise = in.getNoise();
             if (Double.isFinite(rawNoise) && rawNoise >= NOISE_MIN && rawNoise <= NOISE_PEAK_MAX) {
                 tracker.markValid();
+                if (!updateLiveCaches) {
+                    return AcousticMetrics.builder()
+                            .noiseAvg(roundToOneDecimal(Math.min(rawNoise, NOISE_AVG_MAX)))
+                            .noisePeak(roundToOneDecimal(rawNoise))
+                            .build();
+                }
                 NoiseSlidingWindow window = noiseWindowCache.get(safeDeviceKey, k -> new NoiseSlidingWindow());
                 double computedAvg = window.recordAndAverage(rawNoise, now, NOISE_WINDOW);
                 double noiseAvg = roundToOneDecimal(Math.min(computedAvg, NOISE_AVG_MAX));
@@ -134,6 +147,9 @@ public class TelemetrySanitizerService {
             tracker.markOutOfBounds("acoustics.noise");
             log.warn("Sensor out-of-bounds rejected for device '{}', metric 'acoustics.noise': value={} (expected [{}, {}])",
                     deviceId, rawNoise, NOISE_MIN, NOISE_PEAK_MAX);
+            if (!updateLiveCaches) {
+                return null;
+            }
             Double fallbackAvg = getNoiseWindowAverage(safeDeviceKey, now);
             if (fallbackAvg == null) {
                 return null;
@@ -145,7 +161,7 @@ public class TelemetrySanitizerService {
         }
 
         if (in != null && (in.getNoiseAvg() != null || in.getNoisePeak() != null)) {
-            Double avg = sanitizeField(deviceId, "acoustics.noiseAvg", in.getNoiseAvg(), NOISE_MIN, NOISE_AVG_MAX, now, tracker);
+            Double avg = sanitizeField(deviceId, "acoustics.noiseAvg", in.getNoiseAvg(), NOISE_MIN, NOISE_AVG_MAX, now, tracker, updateLiveCaches, true);
             Double peak = sanitizePeakWithoutForwardFill(deviceId, "acoustics.noisePeak", in.getNoisePeak(), NOISE_MIN, NOISE_PEAK_MAX, tracker);
             if (avg == null && peak == null) {
                 return null;
@@ -156,9 +172,13 @@ public class TelemetrySanitizerService {
                     .build();
         }
 
+        if (!updateLiveCaches) {
+            return null;
+        }
+
         Double avg = getNoiseWindowAverage(safeDeviceKey, now);
         if (avg == null) {
-            avg = sanitizeField(deviceId, "acoustics.noiseAvg", null, NOISE_MIN, NOISE_AVG_MAX, now, tracker);
+            avg = sanitizeField(deviceId, "acoustics.noiseAvg", null, NOISE_MIN, NOISE_AVG_MAX, now, tracker, true, true);
         }
         if (avg == null) {
             return null;
@@ -212,12 +232,13 @@ public class TelemetrySanitizerService {
             String deviceId,
             TelemetryPayload.AirQualityData in,
             Instant now,
-            RawValidationTracker tracker
+            RawValidationTracker tracker,
+            boolean updateLiveCaches
     ) {
-        Double pm1_0 = sanitizeField(deviceId, "airQuality.pm1_0", (in != null ? in.getPm1_0() : null), PM_MIN, PM_MAX, now, tracker);
-        Double pm2_5 = sanitizeField(deviceId, "airQuality.pm2_5", (in != null ? in.getPm2_5() : null), PM_MIN, PM_MAX, now, tracker);
-        Double pm4_0 = sanitizeField(deviceId, "airQuality.pm4_0", (in != null ? in.getPm4_0() : null), PM_MIN, PM_MAX, now, tracker);
-        Double pm10 = sanitizeField(deviceId, "airQuality.pm10", (in != null ? in.getPm10() : null), PM_MIN, PM_MAX, now, tracker);
+        Double pm1_0 = sanitizeField(deviceId, "airQuality.pm1_0", (in != null ? in.getPm1_0() : null), PM_MIN, PM_MAX, now, tracker, updateLiveCaches, true);
+        Double pm2_5 = sanitizeField(deviceId, "airQuality.pm2_5", (in != null ? in.getPm2_5() : null), PM_MIN, PM_MAX, now, tracker, updateLiveCaches, true);
+        Double pm4_0 = sanitizeField(deviceId, "airQuality.pm4_0", (in != null ? in.getPm4_0() : null), PM_MIN, PM_MAX, now, tracker, updateLiveCaches, true);
+        Double pm10 = sanitizeField(deviceId, "airQuality.pm10", (in != null ? in.getPm10() : null), PM_MIN, PM_MAX, now, tracker, updateLiveCaches, true);
 
         if (pm1_0 == null && pm2_5 == null && pm4_0 == null && pm10 == null) {
             return null;
@@ -235,13 +256,15 @@ public class TelemetrySanitizerService {
             String deviceId,
             TelemetryPayload.EnvironmentData in,
             Instant now,
-            RawValidationTracker tracker
+            RawValidationTracker tracker,
+            boolean updateLiveCaches
     ) {
-        Double temp = sanitizeField(deviceId, "env.temperature", (in != null ? in.getTemperature() : null), TEMP_MIN, TEMP_MAX, now, tracker);
-        Double hum = sanitizeField(deviceId, "env.humidity", (in != null ? in.getHumidity() : null), HUMIDITY_MIN, HUMIDITY_MAX, now, tracker);
-        Double lux = sanitizeField(deviceId, "env.lux", (in != null ? in.getLux() : null), LUX_MIN, LUX_MAX, now, tracker);
+        Double temp = sanitizeField(deviceId, "env.temperature", (in != null ? in.getTemperature() : null), TEMP_MIN, TEMP_MAX, now, tracker, updateLiveCaches, true);
+        Double hum = sanitizeField(deviceId, "env.humidity", (in != null ? in.getHumidity() : null), HUMIDITY_MIN, HUMIDITY_MAX, now, tracker, updateLiveCaches, true);
+        Double lux = sanitizeField(deviceId, "env.lux", (in != null ? in.getLux() : null), LUX_MIN, LUX_MAX, now, tracker, updateLiveCaches, true);
+        Double co2 = sanitizeField(deviceId, "env.co2", (in != null ? in.getCo2() : null), CO2_MIN, CO2_MAX, now, tracker, updateLiveCaches, false);
 
-        if (temp == null && hum == null && lux == null) {
+        if (temp == null && hum == null && lux == null && co2 == null) {
             return null;
         }
 
@@ -249,6 +272,7 @@ public class TelemetrySanitizerService {
                 .temperature(temp)
                 .humidity(hum)
                 .lux(lux)
+                .co2(co2)
                 .build();
     }
 
@@ -259,28 +283,38 @@ public class TelemetrySanitizerService {
             double min,
             double max,
             Instant now,
-            RawValidationTracker tracker
+            RawValidationTracker tracker,
+            boolean updateLiveCaches,
+            boolean trackOutOfBounds
     ) {
         String cacheKey = buildCacheKey(deviceId, fieldKey);
-        TimestampedValue lastKnown = fieldCache.getIfPresent(cacheKey);
 
         boolean hasValidIncoming = incomingValue != null
                 && Double.isFinite(incomingValue)
                 && incomingValue >= min
                 && incomingValue <= max;
         if (hasValidIncoming) {
-
-            fieldCache.put(cacheKey, new TimestampedValue(incomingValue, now));
+            if (updateLiveCaches) {
+                fieldCache.put(cacheKey, new TimestampedValue(incomingValue, now));
+            }
             tracker.markValid();
             return incomingValue;
         }
 
-        if (incomingValue != null) {
+        if (incomingValue != null && trackOutOfBounds) {
             tracker.markOutOfBounds(fieldKey);
             log.warn("Sensor out-of-bounds rejected for device '{}', metric '{}': value={} (expected [{}, {}])",
                     deviceId, fieldKey, incomingValue, min, max);
+        } else if (incomingValue != null) {
+            log.debug("Ignored out-of-range metric without fault flag for device '{}', metric '{}': value={} (expected [{}, {}])",
+                    deviceId, fieldKey, incomingValue, min, max);
         }
 
+        if (!updateLiveCaches) {
+            return null;
+        }
+
+        TimestampedValue lastKnown = fieldCache.getIfPresent(cacheKey);
         if (lastKnown != null && Duration.between(lastKnown.timestamp(), now).compareTo(FORWARD_FILL_WINDOW) <= 0) {
             log.debug("Applying forward-fill for device '{}', metric '{}': fallbackValue={}",
                     deviceId, fieldKey, lastKnown.value());

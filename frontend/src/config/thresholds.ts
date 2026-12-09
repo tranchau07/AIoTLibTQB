@@ -114,6 +114,7 @@ export type HeatmapLayerMetric =
   | 'temperature'
   | 'humidity'
   | 'lux'
+  | 'co2'
   | 'wifiRssi';
 
 export function getMetricColorHex(
@@ -146,6 +147,10 @@ export function getMetricColorHex(
     case 'lux':
       if (value >= 240 && value <= 650) return '#2E6B4F';
       if (value >= 160 && value <= 750) return '#7A5600';
+      return '#A33636';
+    case 'co2':
+      if (value < 800) return '#2E6B4F';
+      if (value < 1200) return '#7A5600';
       return '#A33636';
     case 'wifiRssi':
       if (value >= -67) return '#2E6B4F';

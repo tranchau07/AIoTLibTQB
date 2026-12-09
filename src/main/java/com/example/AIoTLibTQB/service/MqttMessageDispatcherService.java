@@ -205,6 +205,10 @@ public class MqttMessageDispatcherService {
                 return;
             }
 
+            Instant now = Instant.now();
+            Instant timestamp = parseAndNormalizeTimestamp(telemetryPayload.getTimestamp(), now, hardwareId);
+            boolean isStalePacket = Duration.between(timestamp, now).compareTo(STALE_ALERT_EVALUATION_THRESHOLD) > 0;
+
             boolean restoredOnline = false;
             if (deviceWatchdogService != null) {
                 restoredOnline = deviceWatchdogService.handleIncomingTelemetry(hardwareId);
@@ -220,6 +224,9 @@ public class MqttMessageDispatcherService {
                     if (deviceWatchdogService == null) {
                         update.set("connectionState", "ONLINE");
                     }
+                    if (!isStalePacket && telemetryPayload.getWifiRssi() != null) {
+                        update.set("lastWifiRssi", telemetryPayload.getWifiRssi());
+                    }
                     mongoTemplate.updateFirst(
                             Query.query(Criteria.where("hardwareId").is(hardwareId)),
                             update,
@@ -229,12 +236,9 @@ public class MqttMessageDispatcherService {
                 }
             }
 
-            TelemetrySanitizerService.SanitizedMetrics sanitized =
-                    telemetrySanitizerService.sanitize(device.getId(), telemetryPayload.getData());
-
-            Instant now = Instant.now();
-            Instant timestamp = parseAndNormalizeTimestamp(telemetryPayload.getTimestamp(), now, hardwareId);
-            boolean isStalePacket = Duration.between(timestamp, now).compareTo(STALE_ALERT_EVALUATION_THRESHOLD) > 0;
+            TelemetrySanitizerService.SanitizedMetrics sanitized = isStalePacket
+                    ? telemetrySanitizerService.sanitize(device.getId(), telemetryPayload.getData(), false)
+                    : telemetrySanitizerService.sanitize(device.getId(), telemetryPayload.getData());
 
             boolean emptyCleanMetrics = isEmptyMetrics(sanitized);
             boolean hasOutOfBoundsSensor = sanitized != null && sanitized.isHasOutOfBoundsSensor();
@@ -290,7 +294,7 @@ public class MqttMessageDispatcherService {
                     return;
                 }
                 telemetryRepository.save(record);
-                if (latestTelemetryCache != null && device.getRoomId() != null) {
+                if (!isStalePacket && latestTelemetryCache != null && device.getRoomId() != null) {
                     TelemetryResponse response = TelemetryResponse.builder()
                             .id(record.getId())
                             .timestamp(record.getTimestamp())
@@ -361,6 +365,7 @@ public class MqttMessageDispatcherService {
                     .temperature(sanitized.getEnvironment().getTemperature())
                     .humidity(sanitized.getEnvironment().getHumidity())
                     .lux(sanitized.getEnvironment().getLux())
+                    .co2(sanitized.getEnvironment().getCo2())
                     .build();
         }
         TelemetryPayload.AirQualityData airQuality = null;

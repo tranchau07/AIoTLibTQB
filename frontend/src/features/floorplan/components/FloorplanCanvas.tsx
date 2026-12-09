@@ -137,6 +137,8 @@ export function extractLayerMetricValue(
       return telemetry.environment?.humidity ?? null;
     case 'lux':
       return telemetry.environment?.lux ?? null;
+    case 'co2':
+      return telemetry.environment?.co2 ?? null;
     case 'wifiRssi':
       return telemetry.wifiRssi ?? null;
   }
@@ -159,6 +161,8 @@ export function formatLayerMetricValue(
       return formatMetrics.humidity(value);
     case 'lux':
       return formatMetrics.lux(value);
+    case 'co2':
+      return formatMetrics.co2(value);
     case 'wifiRssi':
       return formatMetrics.rssi(value);
   }
@@ -281,7 +285,7 @@ const EMPTY_FURNITURE_ITEMS: readonly FurnitureItem[] = [];
 const EMPTY_STRING_IDS: readonly string[] = [];
 const EMPTY_DEVICE_TELEMETRY_MAP: Record<string, TelemetryResponse | null | undefined> = {};
 
-export function FloorplanCanvas({
+function FloorplanCanvasInner({
   rooms,
   devices,
   roomTelemetryMap,
@@ -357,6 +361,9 @@ export function FloorplanCanvas({
     string | null
   >(null);
   const [hoverCursorPx, setHoverCursorPx] = useState<Point2D | null>(null);
+  const hoverRafRef = useRef<number | null>(null);
+  const pendingHoverCursorRef = useRef<Point2D | null>(null);
+  const lastCommittedHoverPxRef = useRef<Point2D | null>(null);
   const [activeAlignGuides, setActiveAlignGuides] = useState<
     readonly AlignmentGuide[]
   >([]);
@@ -2247,6 +2254,15 @@ export function FloorplanCanvas({
     furnitureEditMode,
   ]);
 
+  useEffect(() => {
+    return () => {
+      if (hoverRafRef.current !== null) {
+        window.cancelAnimationFrame(hoverRafRef.current);
+        hoverRafRef.current = null;
+      }
+    };
+  }, []);
+
   const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = dynamicCanvasRef.current;
     if (!canvas) return;
@@ -2255,7 +2271,6 @@ export function FloorplanCanvas({
       x: e.clientX - rect.left,
       y: e.clientY - rect.top,
     };
-    setHoverCursorPx(screenPt);
 
     const rawPx: Point2D = {
       x: (screenPt.x - zoomViewport.tx) / zoomViewport.scale,
@@ -2267,13 +2282,14 @@ export function FloorplanCanvas({
       canvasSize.height
     );
 
+    let nextFurnId: string | null = null;
     if (showFurnitureLayer && !furnitureEditMode && visibleFurnitureItems.length > 0) {
       const hitFurniture = findTopmostFurnitureAtPoint(
         normPt,
         visibleFurnitureItems,
         0.08
       );
-      const nextFurnId = hitFurniture?.id ?? null;
+      nextFurnId = hitFurniture?.id ?? null;
       if (nextFurnId !== hoveredFurnitureId) {
         setHoveredFurnitureId(nextFurnId);
       }
@@ -2293,10 +2309,63 @@ export function FloorplanCanvas({
       setHoveredRoomId(foundRoomId);
       onHoverRoomChange?.(foundRoom);
     }
+
+    const needsCursorTooltip = Boolean(
+      (nextFurnId !== null && showFurnitureLayer && !furnitureEditMode) ||
+        (foundRoomId !== null && !furnitureEditMode && zoomViewport.scale < 1.6)
+    );
+
+    if (!needsCursorTooltip) {
+      pendingHoverCursorRef.current = null;
+      if (hoverRafRef.current !== null) {
+        window.cancelAnimationFrame(hoverRafRef.current);
+        hoverRafRef.current = null;
+      }
+      if (lastCommittedHoverPxRef.current !== null) {
+        lastCommittedHoverPxRef.current = null;
+        setHoverCursorPx(null);
+      }
+      return;
+    }
+
+    const prevCommitted = lastCommittedHoverPxRef.current;
+    if (!prevCommitted) {
+      lastCommittedHoverPxRef.current = screenPt;
+      setHoverCursorPx(screenPt);
+      return;
+    }
+
+    if (
+      Math.abs(screenPt.x - prevCommitted.x) +
+        Math.abs(screenPt.y - prevCommitted.y) <
+      8
+    ) {
+      return;
+    }
+
+    pendingHoverCursorRef.current = screenPt;
+    if (hoverRafRef.current === null) {
+      hoverRafRef.current = window.requestAnimationFrame(() => {
+        hoverRafRef.current = null;
+        const nextPt = pendingHoverCursorRef.current;
+        if (nextPt) {
+          lastCommittedHoverPxRef.current = nextPt;
+          setHoverCursorPx(nextPt);
+        }
+      });
+    }
   };
 
   const handleCanvasMouseLeave = () => {
-    setHoverCursorPx(null);
+    pendingHoverCursorRef.current = null;
+    if (hoverRafRef.current !== null) {
+      window.cancelAnimationFrame(hoverRafRef.current);
+      hoverRafRef.current = null;
+    }
+    if (lastCommittedHoverPxRef.current !== null || hoverCursorPx !== null) {
+      lastCommittedHoverPxRef.current = null;
+      setHoverCursorPx(null);
+    }
     if (hoveredFurnitureId !== null) {
       setHoveredFurnitureId(null);
     }
@@ -4307,12 +4376,18 @@ export function FloorplanCanvas({
                   )}
                 </span>
                 <span>
+                  CO2:{' '}
+                  {formatMetrics.co2(
+                    hoveredDeviceTooltipData.devTel?.environment?.co2
+                  )}
+                </span>
+                <span>
                   LCS:{' '}
                   {formatMetrics.comfortScore(
                     hoveredDeviceTooltipData.devTel?.comfortScore?.overall
                   )}
                 </span>
-                <span className="col-span-2">
+                <span>
                   Wi-Fi:{' '}
                   {formatMetrics.rssi(hoveredDeviceTooltipData.devTel?.wifiRssi)}
                 </span>
@@ -4393,3 +4468,5 @@ export function FloorplanCanvas({
     </div>
   );
 }
+
+export const FloorplanCanvas = React.memo(FloorplanCanvasInner);

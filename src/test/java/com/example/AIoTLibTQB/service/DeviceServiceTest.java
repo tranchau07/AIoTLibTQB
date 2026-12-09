@@ -252,6 +252,17 @@ class DeviceServiceTest {
             assertThat(response.isOnline()).isFalse();
             assertThat(response.getConnectionState()).isEqualTo("OFFLINE");
         }
+
+        @Test
+        @DisplayName("getById() - Ánh xạ đúng lastWifiRssi từ Device sang DeviceResponse")
+        void getById_mapsLastWifiRssi() {
+            Device d = buildDevice("dev-rssi", "EC:DA:3B:11:22:44", "P411");
+            d.setLastWifiRssi(-79);
+            when(deviceRepository.findById("dev-rssi")).thenReturn(Optional.of(d));
+
+            DeviceResponse response = deviceService.getById("dev-rssi");
+            assertThat(response.getLastWifiRssi()).isEqualTo(-79);
+        }
     }
 
     @Nested

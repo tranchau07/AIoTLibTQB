@@ -41,6 +41,7 @@ import { defaultZoneForRoom } from '@/features/zones/default-zone';
 import { useZonesQuery } from '@/features/zones/queries';
 import { useI18n } from '@/i18n';
 import { formatDateTime, formatRelativeTime } from '@/lib/format/datetime';
+import { formatNumber } from '@/lib/format/metrics';
 import { getDefaultDevicePositionForRoom } from '@/lib/floorplan/coords';
 import { parseRoomDisplay } from '@/lib/format/roomDisplay';
 import { getFriendlyErrorMessage } from '@/lib/http/error-mapper';
@@ -92,9 +93,9 @@ function DevicesPageContent() {
 
   const [page, setPage] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'offline'>(
-    'all'
-  );
+  const [statusFilter, setStatusFilter] = useState<
+    'all' | 'online' | 'offline' | 'weak-wifi'
+  >('all');
   const [roomIdFilter, setRoomIdFilter] = useState(initialRoomId);
   const [nowTick, setNowTick] = useState<number>(0);
 
@@ -171,6 +172,12 @@ function DevicesPageContent() {
     return rawDevices.filter((d) => {
       if (statusFilter === 'online' && !d.online) return false;
       if (statusFilter === 'offline' && d.online) return false;
+      if (
+        statusFilter === 'weak-wifi' &&
+        !(typeof d.lastWifiRssi === 'number' && d.lastWifiRssi < -75)
+      ) {
+        return false;
+      }
       if (q) {
         const matchHw = d.hardwareId.toLowerCase().includes(q);
         const matchName = d.name.toLowerCase().includes(q);
@@ -355,7 +362,9 @@ function DevicesPageContent() {
             aria-label={t.deviceAdmin.filterStatus}
             value={statusFilter}
             onChange={(e) =>
-              setStatusFilter(e.target.value as 'all' | 'online' | 'offline')
+              setStatusFilter(
+                e.target.value as 'all' | 'online' | 'offline' | 'weak-wifi'
+              )
             }
           >
             <option value="all">
@@ -363,6 +372,7 @@ function DevicesPageContent() {
             </option>
             <option value="online">{t.deviceAdmin.filterOnline}</option>
             <option value="offline">{t.deviceAdmin.filterOffline}</option>
+            <option value="weak-wifi">{t.deviceAdmin.filterWeakWifi}</option>
           </Select>
         </div>
 
@@ -435,6 +445,9 @@ function DevicesPageContent() {
                     <TableHeaderCell>{t.deviceAdmin.columns.type}</TableHeaderCell>
                     <TableHeaderCell>
                       {t.deviceAdmin.columns.connection}
+                    </TableHeaderCell>
+                    <TableHeaderCell>
+                      {t.deviceAdmin.columns.rssi}
                     </TableHeaderCell>
                     <TableHeaderCell>
                       {t.deviceAdmin.columns.activeState}
@@ -518,6 +531,33 @@ function DevicesPageContent() {
                             online={device.online}
                             connectionState={device.connectionState}
                           />
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          {typeof device.lastWifiRssi === 'number' ? (
+                            <StatusIndicator
+                              tone={
+                                device.lastWifiRssi >= -65
+                                  ? 'ok'
+                                  : device.lastWifiRssi >= -80
+                                    ? 'warn'
+                                    : 'danger'
+                              }
+                              label={`${formatNumber(
+                                device.lastWifiRssi,
+                                0,
+                                'dBm',
+                                locale
+                              )} · ${
+                                device.lastWifiRssi >= -65
+                                  ? t.deviceAdmin.rssiStrong
+                                  : device.lastWifiRssi >= -80
+                                    ? t.deviceAdmin.rssiFair
+                                    : t.deviceAdmin.rssiWeak
+                              }`}
+                            />
+                          ) : (
+                            <StatusIndicator tone="empty" label="--" />
+                          )}
                         </TableCell>
                         <TableCell>
                           <StatusIndicator

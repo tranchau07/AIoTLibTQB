@@ -193,7 +193,7 @@ function makeTelemetry(
       hardwareId: `ESP32_${roomId}`,
       roomId,
     },
-    environment: { temperature, humidity, lux: 400 },
+    environment: { temperature, humidity, lux: 400, co2: 560 },
     acoustics: { noiseAvg: 42.0, noisePeak: 48.0 },
     airQuality: { pm1_0: 8, pm2_5: 12, pm4_0: 15, pm10: 19 },
     comfortScore: {
@@ -335,7 +335,7 @@ describe('Phase 3 (GĐ3): Metric selector, ISA-101 & Colorblind-safe Palette, 45
     expect(legend).toHaveTextContent('≥ 75đ');
   });
 
-  it('TC-G3-02: switches unit, color gradient & palette stop labels across all 7 metrics', async () => {
+  it('TC-G3-02: switches unit, color gradient & palette stop labels across all 8 metrics', async () => {
     installCanvasMock();
     const room301 = makeRoomFromPreset('TQB_301', 'room-301');
     vi.spyOn(roomsApi, 'list').mockResolvedValue({
@@ -376,6 +376,7 @@ describe('Phase 3 (GĐ3): Metric selector, ISA-101 & Colorblind-safe Palette, 45
       'temperature',
       'humidity',
       'lux',
+      'co2',
       'pm2_5',
       'wifiRssi',
     ];

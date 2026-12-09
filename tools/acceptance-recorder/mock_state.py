@@ -265,6 +265,7 @@ def build_initial_devices() -> list[dict[str, Any]]:
             "active": True,
             "online": True,
             "connectionState": "ONLINE",
+            "lastWifiRssi": -52,
             "lastSeenAt": now_2m,
             "lastOfflineAt": None,
         },
@@ -282,6 +283,7 @@ def build_initial_devices() -> list[dict[str, Any]]:
             "active": True,
             "online": True,
             "connectionState": "ONLINE",
+            "lastWifiRssi": -58,
             "lastSeenAt": now_2m,
             "lastOfflineAt": None,
         },
@@ -299,6 +301,7 @@ def build_initial_devices() -> list[dict[str, Any]]:
             "active": True,
             "online": True,
             "connectionState": "ONLINE",
+            "lastWifiRssi": -49,
             "lastSeenAt": now_2m,
             "lastOfflineAt": None,
         },
@@ -316,6 +319,7 @@ def build_initial_devices() -> list[dict[str, Any]]:
             "active": True,
             "online": False,
             "connectionState": "OFFLINE",
+            "lastWifiRssi": -79,
             "lastSeenAt": now_45m,
             "lastOfflineAt": now_45m,
         },
@@ -346,7 +350,7 @@ def build_initial_telemetry() -> dict[str, dict[str, Any]]:
             "id": "tel-room-301",
             "timestamp": now,
             "metadata": {"deviceId": "dev-301", "hardwareId": "ESP32-LIB-T3-01", "roomId": "room-301"},
-            "environment": {"temperature": 27.2, "humidity": 56.0, "lux": 430},
+            "environment": {"temperature": 27.2, "humidity": 56.0, "lux": 430, "co2": 845},
             "acoustics": {"noiseAvg": 71.8, "noisePeak": 84.6},
             "airQuality": {"pm1_0": 11.0, "pm2_5": 19.4, "pm4_0": 21.0, "pm10": 25.0},
             "comfortScore": {"overall": 52, "grade": "Poor", "acousticScore": 42, "airScore": 81, "thermalScore": 76, "lightScore": 85},
@@ -356,7 +360,7 @@ def build_initial_telemetry() -> dict[str, dict[str, Any]]:
             "id": "tel-room-302",
             "timestamp": now,
             "metadata": {"deviceId": "dev-302", "hardwareId": "ESP32-LIB-T3-02", "roomId": "room-302"},
-            "environment": {"temperature": 33.4, "humidity": 61.0, "lux": 405},
+            "environment": {"temperature": 33.4, "humidity": 61.0, "lux": 405, "co2": 920},
             "acoustics": {"noiseAvg": 54.2, "noisePeak": 61.5},
             "airQuality": {"pm1_0": 14.0, "pm2_5": 24.5, "pm4_0": 27.0, "pm10": 31.0},
             "comfortScore": {"overall": 67, "grade": "Silver", "acousticScore": 80, "airScore": 78, "thermalScore": 51, "lightScore": 82},
@@ -366,7 +370,7 @@ def build_initial_telemetry() -> dict[str, dict[str, Any]]:
             "id": "tel-room-402",
             "timestamp": now,
             "metadata": {"deviceId": "dev-402", "hardwareId": "ESP32-LIB-T4-02", "roomId": "room-402"},
-            "environment": {"temperature": 22.6, "humidity": 52.0, "lux": 310},
+            "environment": {"temperature": 22.6, "humidity": 52.0, "lux": 310, "co2": 465},
             "acoustics": {"noiseAvg": 40.5, "noisePeak": 46.2},
             "airQuality": {"pm1_0": 7.5, "pm2_5": 11.8, "pm4_0": 13.5, "pm10": 16.0},
             "comfortScore": {"overall": 91, "grade": "Platinum", "acousticScore": 94, "airScore": 92, "thermalScore": 90, "lightScore": 86},
@@ -376,7 +380,7 @@ def build_initial_telemetry() -> dict[str, dict[str, Any]]:
             "id": "tel-room-201",
             "timestamp": now,
             "metadata": {"deviceId": "dev-201", "hardwareId": "ESP32-LIB-T2-01", "roomId": "room-201"},
-            "environment": {"temperature": 25.1, "humidity": 55.0, "lux": 420},
+            "environment": {"temperature": 25.1, "humidity": 55.0, "lux": 420, "co2": 610},
             "acoustics": {"noiseAvg": 48.0, "noisePeak": 55.0},
             "airQuality": {"pm1_0": 10.0, "pm2_5": 15.2, "pm4_0": 18.0, "pm10": 21.0},
             "comfortScore": {"overall": 82, "grade": "Gold", "acousticScore": 84, "airScore": 84, "thermalScore": 80, "lightScore": 81},
@@ -386,7 +390,7 @@ def build_initial_telemetry() -> dict[str, dict[str, Any]]:
             "id": "tel-room-101",
             "timestamp": now,
             "metadata": {"deviceId": "dev-101", "hardwareId": "ESP32-LIB-T1-01", "roomId": "room-101"},
-            "environment": {"temperature": 25.8, "humidity": 57.0, "lux": 450},
+            "environment": {"temperature": 25.8, "humidity": 57.0, "lux": 450, "co2": 670},
             "acoustics": {"noiseAvg": 52.4, "noisePeak": 60.2},
             "airQuality": {"pm1_0": 11.5, "pm2_5": 17.5, "pm4_0": 20.0, "pm10": 24.0},
             "comfortScore": {"overall": 78, "grade": "Gold", "acousticScore": 76, "airScore": 82, "thermalScore": 77, "lightScore": 84},
@@ -396,7 +400,7 @@ def build_initial_telemetry() -> dict[str, dict[str, Any]]:
             "id": "tel-room-001",
             "timestamp": now,
             "metadata": {"deviceId": "dev-001", "hardwareId": "ESP32-LIB-T0-01", "roomId": "room-001"},
-            "environment": {"temperature": 26.2, "humidity": 58.0, "lux": 460},
+            "environment": {"temperature": 26.2, "humidity": 58.0, "lux": 460, "co2": 640},
             "acoustics": {"noiseAvg": 55.0, "noisePeak": 64.0},
             "airQuality": {"pm1_0": 12.0, "pm2_5": 20.1, "pm4_0": 23.0, "pm10": 27.0},
             "comfortScore": {"overall": 76, "grade": "Gold", "acousticScore": 74, "airScore": 79, "thermalScore": 75, "lightScore": 82},
@@ -406,7 +410,7 @@ def build_initial_telemetry() -> dict[str, dict[str, Any]]:
             "id": "tel-room-501",
             "timestamp": _iso_minutes_ago(45),
             "metadata": {"deviceId": "dev-501", "hardwareId": "ESP32-LIB-T5-01", "roomId": "room-501"},
-            "environment": {"temperature": 24.9, "humidity": 54.0, "lux": 395},
+            "environment": {"temperature": 24.9, "humidity": 54.0, "lux": 395, "co2": 580},
             "acoustics": {"noiseAvg": 44.5, "noisePeak": 51.0},
             "airQuality": {"pm1_0": 9.0, "pm2_5": 58.4, "pm4_0": 62.0, "pm10": 66.0},
             "comfortScore": {"overall": 64, "grade": "Silver", "acousticScore": 88, "airScore": 45, "thermalScore": 80, "lightScore": 79},
@@ -575,6 +579,9 @@ def _build_buckets(room_id: str) -> dict[str, Any]:
                 "luxAvg": 410 + wave * 12,
                 "luxMin": 360 + wave * 10,
                 "luxMax": 460 + wave * 10,
+                "co2Avg": 580 + wave * 35,
+                "co2Min": 500 + wave * 25,
+                "co2Max": 660 + wave * 45,
             }
         )
     return {"roomId": room_id, "interval": "15m", "dataPoints": points}
@@ -595,6 +602,7 @@ def _build_raw_history(room_id: str, device_id: str = "dev-301") -> list[dict[st
                     "temperature": round(26.8 + (idx % 4) * 0.3, 1),
                     "humidity": round(55.0 + (idx % 3) * 1.0, 1),
                     "lux": 420 - idx * 6,
+                    "co2": 540 + (idx % 4) * 55,
                 },
                 "acoustics": {
                     "noiseAvg": round(67.5 + (idx % 5) * 1.1, 1),
@@ -1026,6 +1034,7 @@ class StatefulMockApi:
                 "active": True,
                 "online": True,
                 "connectionState": "ONLINE",
+                "lastWifiRssi": -54,
                 "lastSeenAt": _iso_minutes_ago(0),
                 "lastOfflineAt": None,
             }
@@ -1205,5 +1214,8 @@ class StatefulMockApi:
                         alert["resolutionTag"] = body_data["resolutionTag"]
                     return ok(alert)
             return err(404, 3001, "Alert not found")
+
+        if path == "/zones" and method == "GET":
+            return ok([{"id": f"ZONE_FLOOR_{f}", "name": f"Tầng {f}"} for f in range(6)])
 
         return ok({})

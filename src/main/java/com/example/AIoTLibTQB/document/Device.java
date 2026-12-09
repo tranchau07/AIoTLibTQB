@@ -49,6 +49,8 @@ public class Device {
 
     String firmwareVersion;
 
+    Integer lastWifiRssi;
+
     @Builder.Default
     boolean isActive = true;
 

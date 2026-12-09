@@ -203,6 +203,9 @@ public class TelemetryService {
                 .append("luxAvg", new Document("$avg", "$environment.lux"))
                 .append("luxMin", new Document("$min", "$environment.lux"))
                 .append("luxMax", new Document("$max", "$environment.lux"))
+                .append("co2Avg", new Document("$avg", "$environment.co2"))
+                .append("co2Min", new Document("$min", "$environment.co2"))
+                .append("co2Max", new Document("$max", "$environment.co2"))
                 .append("sampleCount", new Document("$sum", 1));
 
         AggregationOperation groupStage = context -> new Document("$group", groupFields);
@@ -233,6 +236,9 @@ public class TelemetryService {
                 .luxAvg(extractDouble(doc, "luxAvg"))
                 .luxMin(extractDouble(doc, "luxMin"))
                 .luxMax(extractDouble(doc, "luxMax"))
+                .co2Avg(extractDouble(doc, "co2Avg"))
+                .co2Min(extractDouble(doc, "co2Min"))
+                .co2Max(extractDouble(doc, "co2Max"))
                 .build();
     }
 

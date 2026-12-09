@@ -24,6 +24,7 @@ import {
   resolveAlertValueFormat,
 } from '@/features/alerts/components/AlertBadges';
 import { resolveAlertFloorplanTarget } from '@/features/alerts/navigation';
+import { resolveAlertActionHint } from '@/features/alerts/actionHints';
 import {
   type QuickResolutionTagOption,
   resolveQuickTagsForAlert,
@@ -520,6 +521,21 @@ export function AlertBellPopover({
 
                     <div className="space-y-1">
                       <p className="text-body text-ink">{formattedMessage}</p>
+                      {!isResolved && (
+                        <p
+                          data-testid={`alert-action-hint-${alert.id}`}
+                          className="text-caption leading-snug text-ink-muted"
+                        >
+                          <span className="font-medium text-ink">
+                            {t.alerts.actionHintLabel}:
+                          </span>{' '}
+                          {resolveAlertActionHint(
+                            alert,
+                            rooms.find((r) => r.id === alert.roomId)?.type ?? null,
+                            locale
+                          )}
+                        </p>
+                      )}
                       {!valueFmt.isOffline &&
                         (alert.currentValue != null ||
                           alert.threshold != null) && (

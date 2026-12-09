@@ -21,6 +21,7 @@ import {
   resolveQuickTagsForAlert,
   resolveResolutionTagLabelVi,
 } from '@/features/alerts/quickTags';
+import { resolveAlertActionHint } from '@/features/alerts/actionHints';
 import {
   WORKFLOW_STEPS,
   WORKFLOW_STEP_INDEX,
@@ -78,7 +79,7 @@ export function AlertWorkflowCard({
   onUpdateWorkflow,
   onFlyToAlert,
 }: AlertWorkflowCardProps) {
-  const { fp } = useFloorplanI18n();
+  const { fp, locale } = useFloorplanI18n();
   const txt = fp.alerts;
   const sevLabels = fp.summary.severityLabels;
   const effectiveStatus = resolveEffectiveWorkflowStatus(alert);
@@ -212,6 +213,15 @@ export function AlertWorkflowCard({
       <p className="mt-2 font-semibold leading-snug text-ink">
         {summary.headlineVi}
       </p>
+      {!isClosed && (
+        <p
+          data-testid={`alert-action-hint-${alert.id}`}
+          className="mt-1 text-caption leading-snug text-ink-muted"
+        >
+          <span className="font-medium text-ink">{txt.actionHintLabel}:</span>{' '}
+          {resolveAlertActionHint(alert, room?.type ?? null, locale)}
+        </p>
+      )}
       {(alert.hardwareId || spreadNodes.length > 0) && (
         <p className="mt-0.5 font-mono text-caption text-ink-muted">
           {alert.hardwareId ? alert.hardwareId : ''}

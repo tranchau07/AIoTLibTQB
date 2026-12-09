@@ -47,6 +47,7 @@ const STABLE_DEADBANDS: Record<HeatmapLayerMetric, number> = {
   humidity: 2.0,
   pm2_5: 2.0,
   lux: 20.0,
+  co2: 50.0,
   wifiRssi: 3.0,
 };
 
@@ -74,6 +75,9 @@ export function extractBucketMetricValue(
       break;
     case 'lux':
       val = dp.luxAvg;
+      break;
+    case 'co2':
+      val = dp.co2Avg;
       break;
     case 'wifiRssi':
       val = dp.wifiRssiAvg;
@@ -105,6 +109,11 @@ function formatMetricDeltaText(
       const decimals = Math.abs(delta - Math.round(delta)) < 0.05 ? 0 : 1;
       const formatted = decimals === 0 ? String(Math.round(delta)) : delta.toFixed(1);
       return `${sign}${formatted} lx`;
+    }
+    case 'co2': {
+      const decimals = Math.abs(delta - Math.round(delta)) < 0.05 ? 0 : 1;
+      const formatted = decimals === 0 ? String(Math.round(delta)) : delta.toFixed(1);
+      return `${sign}${formatted} ppm`;
     }
     case 'wifiRssi': {
       const decimals = Math.abs(delta - Math.round(delta)) < 0.05 ? 0 : 1;
@@ -245,6 +254,10 @@ export function bucketPointToTelemetryResponse(
     typeof dp.luxAvg === 'number' && Number.isFinite(dp.luxAvg)
       ? Math.round(dp.luxAvg)
       : fallbackTelemetry?.environment?.lux ?? null;
+  const co2 =
+    typeof dp.co2Avg === 'number' && Number.isFinite(dp.co2Avg)
+      ? Math.round(dp.co2Avg)
+      : fallbackTelemetry?.environment?.co2 ?? null;
   const pm2_5 =
     typeof dp.pm25Avg === 'number' && Number.isFinite(dp.pm25Avg)
       ? Number(dp.pm25Avg.toFixed(1))
@@ -277,6 +290,7 @@ export function bucketPointToTelemetryResponse(
       temperature,
       humidity,
       lux,
+      co2,
     },
     comfortScore: {
       overall,
@@ -552,6 +566,7 @@ export function computeTypicalDayFloorSnapshot(
     const baseHum = baseTel.environment?.humidity ?? 52.0;
     const baseNoise = baseTel.acoustics?.noiseAvg ?? (roomType === 'CIRCULATION_HALL' ? 49 : 41);
     const baseLux = baseTel.environment?.lux ?? 400;
+    const baseCo2 = baseTel.environment?.co2 ?? 540;
     const basePm = baseTel.airQuality?.pm2_5 ?? 12.5;
 
     const modelTemp =
@@ -568,6 +583,10 @@ export function computeTypicalDayFloorSnapshot(
       roomType === 'BOOK_STORAGE'
         ? baseLux
         : baseLux + afternoonSolarCurve * westExposure * 210 + (hour >= 18 ? -40 : 30);
+    const modelCo2 =
+      roomType === 'BOOK_STORAGE'
+        ? baseCo2 + crowdFactor * 45
+        : baseCo2 + crowdFactor * 260;
     const modelPm = basePm + crowdFactor * 5.2;
     const modelHum =
       roomType === 'BOOK_STORAGE'
@@ -586,6 +605,7 @@ export function computeTypicalDayFloorSnapshot(
     let noiseAvg = modelNoise;
     let humidity = modelHum;
     let lux = modelLux;
+    let co2 = modelCo2;
     let pm25 = modelPm;
     let obsWeight = 0;
 
@@ -603,11 +623,13 @@ export function computeTypicalDayFloorSnapshot(
         const oNoise = avgOf((d) => d.noiseAvg);
         const oHum = avgOf((d) => d.humidityAvg);
         const oLux = avgOf((d) => d.luxAvg);
+        const oCo2 = avgOf((d) => d.co2Avg);
         const oPm = avgOf((d) => d.pm25Avg);
         if (oTemp !== null) temp = oTemp * obsWeight + modelTemp * (1 - obsWeight);
         if (oNoise !== null) noiseAvg = oNoise * obsWeight + modelNoise * (1 - obsWeight);
         if (oHum !== null) humidity = oHum * obsWeight + modelHum * (1 - obsWeight);
         if (oLux !== null) lux = oLux * obsWeight + modelLux * (1 - obsWeight);
+        if (oCo2 !== null) co2 = oCo2 * obsWeight + modelCo2 * (1 - obsWeight);
         if (oPm !== null) pm25 = oPm * obsWeight + modelPm * (1 - obsWeight);
       }
     }
@@ -653,6 +675,7 @@ export function computeTypicalDayFloorSnapshot(
         temperature: roundedTemp,
         humidity: Number(humidity.toFixed(1)),
         lux: Math.round(lux),
+        co2: Math.round(co2),
       },
       comfortScore: {
         overall,

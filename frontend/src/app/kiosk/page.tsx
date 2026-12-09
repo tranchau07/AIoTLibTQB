@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useQueries } from '@tanstack/react-query';
@@ -22,7 +22,7 @@ import {
 } from '@/config/tqb-floorplan-presets';
 import { FloorplanCanvas } from '@/features/floorplan/components/FloorplanCanvas';
 import { FloorplanLegend } from '@/features/floorplan/components/FloorplanLegend';
-import { useFloorplanI18n } from '@/i18n';
+import { useFloorplanI18n, type Locale } from '@/i18n';
 import { formatMetrics } from '@/lib/format/metrics';
 import {
   parseRoomDisplay,
@@ -53,11 +53,61 @@ import {
 import { telemetryApi } from '@/features/telemetry/api';
 import type {
   ComfortGrade,
+  DeviceResponse,
   FurnitureItem,
   RoomResponse,
   TelemetryResponse,
   TelemetrySummaryResponse,
 } from '@/types/api';
+
+const EMPTY_DEVICES: DeviceResponse[] = [];
+
+const KioskClock = React.memo(function KioskClock({ locale }: { locale: Locale }) {
+  const [now, setNow] = useState<Date | null>(null);
+
+  useEffect(() => {
+    setNow(new Date());
+    const timer = window.setInterval(() => {
+      setNow(new Date());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const dateLocaleTag = locale === 'en' ? 'en-GB' : 'vi-VN';
+
+  const formattedTime = now
+    ? new Intl.DateTimeFormat(dateLocaleTag, {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      }).format(now)
+    : '--:--:--';
+
+  const formattedDate = now
+    ? new Intl.DateTimeFormat(dateLocaleTag, {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        weekday: 'short',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+      }).format(now)
+    : '---';
+
+  return (
+    <div
+      data-testid="kiosk-clock"
+      className="hidden items-center gap-2 rounded-control border border-border-base bg-page px-2.5 py-1 text-caption tabular-nums sm:flex"
+    >
+      <span className="font-mono font-semibold text-ink">
+        {formattedTime}
+      </span>
+      <span className="text-ink-muted">·</span>
+      <span className="text-ink-muted">{formattedDate}</span>
+    </div>
+  );
+});
 
 function toComfortGrade(
   grade: ComfortGrade | 'N/A' | null | undefined
@@ -76,6 +126,7 @@ const KIOSK_LAYERS: readonly HeatmapLayerMetric[] = [
   'temperature',
   'humidity',
   'lux',
+  'co2',
   'pm2_5',
 ];
 
@@ -90,7 +141,6 @@ export default function KioskLobbyPage() {
   const clearSession = useAuthStore((s) => s.clearSession);
 
   const stompConnected = useStompConnectionState();
-  const [now, setNow] = useState<Date | null>(null);
   const [kioskMapFloor, setKioskMapFloor] = useState<number>(3);
   const [kioskMapLayer, setKioskMapLayer] =
     useState<HeatmapLayerMetric>('comfortScore');
@@ -106,17 +156,14 @@ export default function KioskLobbyPage() {
     router.replace('/login');
   };
 
+  const handleSelectRoom = useCallback((rm: RoomResponse) => {
+    setKioskSelectedRoomId(rm.id);
+    setKioskZoomedRoomId((prev) => (prev === rm.id ? null : rm.id));
+  }, []);
+
   useEffect(() => {
     hydrateFromStorage();
   }, [hydrateFromStorage]);
-
-  useEffect(() => {
-    setNow(new Date());
-    const timer = window.setInterval(() => {
-      setNow(new Date());
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   const hasSession = Boolean(accessToken || refreshToken);
 
@@ -401,7 +448,7 @@ export default function KioskLobbyPage() {
           },
           acoustics: { noiseAvg, noisePeak: +(noiseAvg + 4.5).toFixed(1) },
           airQuality: { pm1_0: 9, pm2_5: 13.5, pm4_0: 16, pm10: 19 },
-          environment: { temperature: temp, humidity: 53, lux: 420 },
+          environment: { temperature: temp, humidity: 53, lux: 420, co2: 520 + (idx % 4) * 35 },
           comfortScore: {
             overall,
             grade: toComfortGrade(resolveGradeFromScore(overall)),
@@ -417,28 +464,6 @@ export default function KioskLobbyPage() {
     });
     return map;
   }, [roomTelemetryMap, kioskFloorRooms, kioskMapFloor]);
-
-  const dateLocaleTag = locale === 'en' ? 'en-GB' : 'vi-VN';
-
-  const formattedTime = now
-    ? new Intl.DateTimeFormat(dateLocaleTag, {
-        timeZone: 'Asia/Ho_Chi_Minh',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false,
-      }).format(now)
-    : '--:--:--';
-
-  const formattedDate = now
-    ? new Intl.DateTimeFormat(dateLocaleTag, {
-        timeZone: 'Asia/Ho_Chi_Minh',
-        weekday: 'short',
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-      }).format(now)
-    : '';
 
   const isLoadingOverview = hasSession
     ? summaryQuery.isLoading || roomsQuery.isLoading
@@ -477,13 +502,7 @@ export default function KioskLobbyPage() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2.5">
-          <div className="hidden items-center gap-2 rounded-control border border-border-base bg-page px-2.5 py-1 text-caption tabular-nums sm:flex">
-            <span className="font-mono font-semibold text-ink">
-              {formattedTime}
-            </span>
-            <span className="text-ink-muted">·</span>
-            <span className="text-ink-muted">{formattedDate}</span>
-          </div>
+          <KioskClock locale={locale} />
 
           <div
             role="group"
@@ -630,16 +649,13 @@ export default function KioskLobbyPage() {
             <div className="relative overflow-hidden rounded-surface border border-border-base bg-[#FFFFFF]">
               <FloorplanCanvas
                 rooms={kioskFloorRooms}
-                devices={[]}
+                devices={EMPTY_DEVICES}
                 roomTelemetryMap={kioskFloorTelemetryMap}
                 layer={kioskMapLayer}
                 selectedRoomId={kioskSelectedRoomId}
                 zoomedRoomId={kioskZoomedRoomId}
                 onZoomRoomChange={setKioskZoomedRoomId}
-                onSelectRoom={(rm) => {
-                  setKioskSelectedRoomId(rm.id);
-                  setKioskZoomedRoomId((prev) => (prev === rm.id ? null : rm.id));
-                }}
+                onSelectRoom={handleSelectRoom}
                 showFurnitureLayer={true}
                 furnitureItems={kioskFloorFurnitureItems}
                 hideSensitiveFurniture={true}

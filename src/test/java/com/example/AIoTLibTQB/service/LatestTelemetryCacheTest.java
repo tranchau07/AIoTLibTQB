@@ -131,4 +131,27 @@ class LatestTelemetryCacheTest {
         conflationService.conflateAndPublish();
         verify(realtimePublisher, times(1)).publishRoomTelemetry(eq("room-B"), any());
     }
+
+    @Test
+    @DisplayName("Monotonic timestamp guard: older timestamp telemetry never overwrites newer cached live state")
+    void putRoomTelemetry_olderTimestampDoesNotOverwriteNewer() {
+        TelemetryResponse newer = TelemetryResponse.builder()
+                .id("t-new")
+                .timestamp(Instant.parse("2026-12-07T10:00:00Z"))
+                .acoustics(AcousticMetrics.builder().noiseAvg(42.0).build())
+                .build();
+        TelemetryResponse older = TelemetryResponse.builder()
+                .id("t-old")
+                .timestamp(Instant.parse("2026-12-07T09:50:00Z"))
+                .acoustics(AcousticMetrics.builder().noiseAvg(79.0).build())
+                .build();
+
+        cache.putRoomTelemetry("room-C", newer);
+        cache.putRoomTelemetry("room-C", older);
+
+        Optional<TelemetryResponse> stored = cache.getRoomTelemetry("room-C");
+        assertThat(stored).isPresent();
+        assertThat(stored.get().getId()).isEqualTo("t-new");
+        assertThat(stored.get().getAcoustics().getNoiseAvg()).isEqualTo(42.0);
+    }
 }

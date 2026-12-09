@@ -133,7 +133,8 @@ export function generateDeviceTelemetry(device, roomType = 'STUDY_ROOM', virtual
       environment: {
         temperature: roundTo(temp, 1),
         humidity: roundTo(hum, 1),
-        lux: roundTo(lux, 1)
+        lux: roundTo(lux, 1),
+        co2: Math.round(clamp(440 + crowdFactor * 220 + randomGaussian(0, 25), 380, 1200))
       }
     }
   };

@@ -77,6 +77,7 @@ export interface AnonymousMicroZone {
     readonly pm2_5: number;
     readonly noiseAvg: number;
     readonly lux: number;
+    readonly co2: number;
     readonly wifiRssi: number;
   };
 }
@@ -2153,6 +2154,7 @@ export function synthesizeAnonymousMicroZones(
   const baseTemp = roomTelemetry?.environment?.temperature ?? 23.2;
   const baseHum = roomTelemetry?.environment?.humidity ?? 54.0;
   const baseLux = roomTelemetry?.environment?.lux ?? 380;
+  const baseCo2 = roomTelemetry?.environment?.co2 ?? 540;
   const basePm25 = roomTelemetry?.airQuality?.pm2_5 ?? 16.0;
   const baseNoise = roomTelemetry?.acoustics?.noiseAvg ?? 41.5;
   const baseRssi = roomTelemetry?.wifiRssi ?? -58;
@@ -2210,6 +2212,9 @@ export function synthesizeAnonymousMicroZones(
           lux: Math.round(
             clamp(baseLux + bay.microOffsets.luxDelta, 40, 1200)
           ),
+          co2: Math.round(
+            clamp(baseCo2 - bay.microOffsets.comfortDelta * 12, 380, 2000)
+          ),
           wifiRssi: Math.round(
             clamp(baseRssi + bay.microOffsets.rssiDelta, -92, -35)
           ),
@@ -2237,6 +2242,7 @@ export function synthesizeAnonymousMicroZones(
         pm2_5: +basePm25.toFixed(1),
         noiseAvg: +Math.max(30, baseNoise - 3.0).toFixed(1),
         lux: Math.round(baseLux + 25),
+        co2: Math.round(baseCo2),
         wifiRssi: Math.round(baseRssi),
       },
     },
@@ -2340,6 +2346,7 @@ export function buildPresetFallbackTelemetry(
         ? 45.5 + (seed % 6.5)
         : 39.2 + (seed % 5.5);
   const lux = isStorage ? 240 + ((seed * 30) % 80) : 390 + ((seed * 45) % 160);
+  const co2 = isStorage ? Math.round(480 + (seed * 18) % 120) : Math.round(540 + (seed * 32) % 240);
   const pm25 = 11.5 + (seed % 7.5);
   const overall = Math.round(
     Math.max(
@@ -2370,6 +2377,7 @@ export function buildPresetFallbackTelemetry(
       temperature: +temp.toFixed(1),
       humidity: +humidity.toFixed(1),
       lux: Math.round(lux),
+      co2,
     },
     comfortScore: {
       overall,

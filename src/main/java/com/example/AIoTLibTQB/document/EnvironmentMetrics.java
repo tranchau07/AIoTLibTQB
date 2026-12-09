@@ -12,4 +12,5 @@ public class EnvironmentMetrics {
     Double temperature;
     Double humidity;
     Double lux;
+    Double co2;
 }

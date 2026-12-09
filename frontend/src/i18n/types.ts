@@ -189,6 +189,7 @@ export interface Messages {
     readonly bellViewAll: string;
     readonly bellEmpty: string;
     readonly bellUnreadLabel: (count: number) => string;
+    readonly actionHintLabel: string;
   };
   readonly quickTags: {
     readonly autoStabilized: string;
@@ -440,6 +441,7 @@ export interface Messages {
       readonly noiseAvg: string;
       readonly temperature: string;
       readonly lux: string;
+      readonly co2: string;
       readonly humidity: string;
       readonly pm25: string;
     };
@@ -462,6 +464,7 @@ export interface Messages {
     readonly humidity: string;
     readonly noise: string;
     readonly lux: string;
+    readonly co2: string;
     readonly pm25: string;
     readonly pm10: string;
     readonly emptyTitle: string;
@@ -494,6 +497,7 @@ export interface Messages {
     };
     readonly secondarySection: string;
     readonly luxLabel: string;
+    readonly co2Label: string;
     readonly pm1Label: string;
     readonly pm10Label: string;
     readonly areaLabel: string;
@@ -531,6 +535,7 @@ export interface Messages {
       readonly temp: string;
       readonly humidity: string;
       readonly lux: string;
+      readonly co2: string;
       readonly noiseAvg: string;
       readonly noisePeak: string;
       readonly pm25: string;
@@ -543,6 +548,7 @@ export interface Messages {
     readonly filterAllStatuses: string;
     readonly filterOnline: string;
     readonly filterOffline: string;
+    readonly filterWeakWifi: string;
     readonly filterRoom: string;
     readonly filterAllRooms: string;
     readonly unassignedRoom: string;
@@ -554,6 +560,7 @@ export interface Messages {
       readonly room: string;
       readonly type: string;
       readonly connection: string;
+      readonly rssi: string;
       readonly activeState: string;
       readonly lastSeen: string;
       readonly actions: string;
@@ -585,6 +592,7 @@ export interface Messages {
     readonly summaryLastSeen: string;
     readonly summaryLastOffline: string;
     readonly summaryFirmware: string;
+    readonly summaryRssi: string;
     readonly summaryMapPos: string;
     readonly mapPlaced: string;
     readonly mapMissing: string;
@@ -707,6 +715,7 @@ export interface Messages {
       readonly temperature: string;
       readonly humidity: string;
       readonly lux: string;
+      readonly co2: string;
       readonly pm2_5: string;
       readonly wifiRssi: string;
     };

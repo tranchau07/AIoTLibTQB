@@ -103,6 +103,7 @@ export interface FloorplanUiMessages {
       temperature: string;
       humidity: string;
       lux: string;
+      co2: string;
       pm2_5: string;
       wifiRssi: string;
     };
@@ -134,6 +135,7 @@ export interface FloorplanUiMessages {
     recoveredPending: string;
     assigneePrefix: string;
     quickResolutionTitle: string;
+    actionHintLabel: string;
     workflowLabels: Record<AlertWorkflowStatus, string>;
   };
   timeAnalysis: {
@@ -257,12 +259,14 @@ export interface FloorplanUiMessages {
       humidity: string;
       pm25: string;
       lux: string;
+      co2: string;
     };
     drawerMetrics: {
       noise: string;
       temperature: string;
       humidity: string;
       lux: string;
+      co2: string;
       pm25: string;
       wifi: string;
     };
@@ -317,6 +321,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       temperature: 'Nhiệt độ',
       humidity: 'Độ ẩm',
       lux: 'Ánh sáng',
+      co2: 'CO2',
       pm2_5: 'PM2.5',
       wifiRssi: 'Wi-Fi RSSI',
     },
@@ -326,6 +331,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       temperature: 'Nhiệt độ không khí',
       humidity: 'Độ ẩm tương đối',
       lux: 'Độ rọi ánh sáng',
+      co2: 'Nồng độ khí CO2',
       pm2_5: 'Bụi mịn PM2.5',
       wifiRssi: 'Cường độ tín hiệu Wi-Fi',
     },
@@ -335,6 +341,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       temperature: '°C',
       humidity: '%RH',
       lux: 'lx',
+      co2: 'ppm',
       pm2_5: 'µg/m³',
       wifiRssi: 'dBm',
     },
@@ -344,6 +351,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       temperature: '20 – 26 °C',
       humidity: '40 – 60 %RH',
       lux: '300 – 500 lux',
+      co2: '< 800 ppm',
       pm2_5: '< 25 µg/m³',
       wifiRssi: '≥ -65 dBm',
     },
@@ -353,6 +361,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       temperature: '26 – 29 °C',
       humidity: '60 – 70 %RH',
       lux: '150 – 299 lux',
+      co2: '800 – 1199 ppm',
       pm2_5: '25 – 50 µg/m³',
       wifiRssi: '-75 – -65 dBm',
     },
@@ -362,6 +371,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       temperature: '> 29 °C',
       humidity: '> 70 %RH',
       lux: '< 150 lux',
+      co2: '≥ 1200 ppm',
       pm2_5: '> 50 µg/m³',
       wifiRssi: '< -75 dBm',
     },
@@ -456,6 +466,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
         temperature: 'Nhiệt độ',
         humidity: 'Độ ẩm',
         lux: 'Ánh sáng',
+        co2: 'CO2',
         pm2_5: 'PM2.5',
         wifiRssi: 'Wi-Fi',
       },
@@ -511,6 +522,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       recoveredPending: 'Đã êm · Chờ đóng',
       assigneePrefix: 'Phụ trách',
       quickResolutionTitle: 'Chọn nhanh nguyên nhân',
+      actionHintLabel: 'Gợi ý xử lý',
       workflowLabels: {
         NEW: 'Mới',
         ACKNOWLEDGED: 'Đã xác nhận',
@@ -639,12 +651,14 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
         humidity: 'Độ ẩm',
         pm25: 'PM2.5',
         lux: 'Ánh sáng',
+        co2: 'CO2',
       },
       drawerMetrics: {
         noise: 'Độ ồn',
         temperature: 'Nhiệt độ',
         humidity: 'Độ ẩm',
         lux: 'Ánh sáng',
+        co2: 'CO2',
         pm25: 'PM2.5',
         wifi: 'Wi-Fi',
       },
@@ -701,6 +715,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       temperature: 'Temperature',
       humidity: 'Humidity',
       lux: 'Illuminance',
+      co2: 'CO2',
       pm2_5: 'PM2.5',
       wifiRssi: 'Wi-Fi RSSI',
     },
@@ -710,6 +725,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       temperature: 'Air Temperature',
       humidity: 'Relative Humidity',
       lux: 'Illuminance',
+      co2: 'CO2 Concentration',
       pm2_5: 'PM2.5 Fine Particulate',
       wifiRssi: 'Wi-Fi Signal Strength',
     },
@@ -719,6 +735,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       temperature: '°C',
       humidity: '%RH',
       lux: 'lx',
+      co2: 'ppm',
       pm2_5: 'µg/m³',
       wifiRssi: 'dBm',
     },
@@ -728,6 +745,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       temperature: '20 – 26 °C',
       humidity: '40 – 60 %RH',
       lux: '300 – 500 lux',
+      co2: '< 800 ppm',
       pm2_5: '< 25 µg/m³',
       wifiRssi: '≥ -65 dBm',
     },
@@ -737,6 +755,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       temperature: '26 – 29 °C',
       humidity: '60 – 70 %RH',
       lux: '150 – 299 lux',
+      co2: '800–1199 ppm',
       pm2_5: '25 – 50 µg/m³',
       wifiRssi: '-75 – -65 dBm',
     },
@@ -746,6 +765,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       temperature: '> 29 °C',
       humidity: '> 70 %RH',
       lux: '< 150 lux',
+      co2: '≥ 1200 ppm',
       pm2_5: '> 50 µg/m³',
       wifiRssi: '< -75 dBm',
     },
@@ -840,6 +860,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
         temperature: 'Temp',
         humidity: 'Humidity',
         lux: 'Light',
+        co2: 'CO2',
         pm2_5: 'PM2.5',
         wifiRssi: 'Wi-Fi',
       },
@@ -895,6 +916,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       recoveredPending: 'Recovered · Ready',
       assigneePrefix: 'Assignee',
       quickResolutionTitle: 'Quick cause',
+      actionHintLabel: 'Next step',
       workflowLabels: {
         NEW: 'New',
         ACKNOWLEDGED: 'Acknowledged',
@@ -1023,12 +1045,14 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
         humidity: 'Humidity',
         pm25: 'PM2.5',
         lux: 'Light',
+        co2: 'CO2',
       },
       drawerMetrics: {
         noise: 'Noise',
         temperature: 'Temperature',
         humidity: 'Humidity',
         lux: 'Light',
+        co2: 'CO2',
         pm25: 'PM2.5',
         wifi: 'Wi-Fi',
       },

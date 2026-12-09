@@ -268,4 +268,81 @@ class TelemetrySanitizerServiceTest {
         assertThat(nullResult.isAllValidReadings()).isFalse();
         assertThat(nullResult.getMalfunctioningSensors()).isEmpty();
     }
+
+    @Test
+    @DisplayName("sanitize() - Lưu giá trị CO2 hợp lệ và bỏ qua âm thầm ngoài dải [300, 5000] không kích hoạt SENSOR_MALFUNCTION")
+    void sanitize_co2_validAndSilentWarmupOutOfBounds() {
+        var validData = TelemetryPayload.TelemetryData.builder()
+                .environment(TelemetryPayload.EnvironmentData.builder()
+                        .temperature(25.0)
+                        .humidity(55.0)
+                        .lux(420.0)
+                        .co2(580.0)
+                        .build())
+                .build();
+        var validResult = sanitizer.sanitize("dev-co2-1", validData);
+        assertThat(validResult.getEnvironment()).isNotNull();
+        assertThat(validResult.getEnvironment().getCo2()).isEqualTo(580.0);
+        assertThat(validResult.isHasOutOfBoundsSensor()).isFalse();
+        assertThat(validResult.getMalfunctioningSensors()).isEmpty();
+
+        var warmupData = TelemetryPayload.TelemetryData.builder()
+                .environment(TelemetryPayload.EnvironmentData.builder()
+                        .temperature(25.0)
+                        .co2(0.0)
+                        .build())
+                .build();
+        var warmupResult = sanitizer.sanitize("dev-co2-2", warmupData);
+        assertThat(warmupResult.getEnvironment()).isNotNull();
+        assertThat(warmupResult.getEnvironment().getCo2()).isNull();
+        assertThat(warmupResult.isHasOutOfBoundsSensor()).isFalse();
+        assertThat(warmupResult.getMalfunctioningSensors()).isEmpty();
+
+        var overMaxData = TelemetryPayload.TelemetryData.builder()
+                .environment(TelemetryPayload.EnvironmentData.builder()
+                        .co2(6500.0)
+                        .build())
+                .build();
+        var overMaxResult = sanitizer.sanitize("dev-co2-3", overMaxData);
+        assertThat(overMaxResult.getEnvironment()).isNull();
+        assertThat(overMaxResult.isHasOutOfBoundsSensor()).isFalse();
+        assertThat(overMaxResult.getMalfunctioningSensors()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("sanitize(..., false) - Gói quá khứ không ghi đè fieldCache/noiseWindowCache và không forward-fill từ luồng Live")
+    void sanitize_updateLiveCachesFalse_doesNotPolluteOrForwardFillLiveCaches() {
+        var mutableClock = new MutableClock(java.time.Instant.parse("2026-12-07T08:00:00Z"));
+        var timedSanitizer = new TelemetrySanitizerService(mutableClock);
+
+        var liveData = TelemetryPayload.TelemetryData.builder()
+                .acoustics(TelemetryPayload.AcousticsData.builder().noise(42.0).build())
+                .environment(TelemetryPayload.EnvironmentData.builder().temperature(25.0).co2(540.0).build())
+                .build();
+        timedSanitizer.sanitize("dev-live-iso", liveData);
+
+        mutableClock.advance(java.time.Duration.ofSeconds(2));
+        var historicalData = TelemetryPayload.TelemetryData.builder()
+                .acoustics(TelemetryPayload.AcousticsData.builder().noise(88.0).build())
+                .environment(TelemetryPayload.EnvironmentData.builder().temperature(null).humidity(65.0).co2(980.0).build())
+                .build();
+        var historicalResult = timedSanitizer.sanitize("dev-live-iso", historicalData, false);
+
+        assertThat(historicalResult.getEnvironment().getTemperature()).isNull();
+        assertThat(historicalResult.getEnvironment().getHumidity()).isEqualTo(65.0);
+        assertThat(historicalResult.getEnvironment().getCo2()).isEqualTo(980.0);
+        assertThat(historicalResult.getAcoustics().getNoiseAvg()).isEqualTo(88.0);
+
+        mutableClock.advance(java.time.Duration.ofSeconds(2));
+        var nextLive = TelemetryPayload.TelemetryData.builder()
+                .acoustics(TelemetryPayload.AcousticsData.builder().noise(44.0).build())
+                .environment(TelemetryPayload.EnvironmentData.builder().temperature(null).humidity(null).build())
+                .build();
+        var nextLiveResult = timedSanitizer.sanitize("dev-live-iso", nextLive);
+
+        assertThat(nextLiveResult.getEnvironment().getTemperature()).isEqualTo(25.0);
+        assertThat(nextLiveResult.getEnvironment().getHumidity()).isNull();
+        assertThat(nextLiveResult.getEnvironment().getCo2()).isEqualTo(540.0);
+        assertThat(nextLiveResult.getAcoustics().getNoiseAvg()).isEqualTo(43.0);
+    }
 }

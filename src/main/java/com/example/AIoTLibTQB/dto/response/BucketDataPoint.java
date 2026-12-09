@@ -42,6 +42,10 @@ public class BucketDataPoint {
     Double luxMin;
     Double luxMax;
 
+    Double co2Avg;
+    Double co2Min;
+    Double co2Max;
+
     @JsonIgnore
     public Instant getTimestamp() {
         return bucketTime;

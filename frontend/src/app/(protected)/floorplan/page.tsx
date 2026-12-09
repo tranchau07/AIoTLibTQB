@@ -166,6 +166,12 @@ const LAYER_OPTIONS: Array<{
     unitLabel: 'lux',
   },
   {
+    key: 'co2',
+    label: 'Nồng độ CO2',
+    shortLabel: 'CO2',
+    unitLabel: 'ppm',
+  },
+  {
     key: 'pm2_5',
     label: 'Bụi mịn PM2.5',
     shortLabel: 'PM2.5',
@@ -621,7 +627,7 @@ export default function FloorplanPage() {
       const q = roomLatestQueries[index];
       const d = q?.data;
       return d
-        ? `${room.id}:${q?.dataUpdatedAt ?? 0}:${d.id}:${d.timestamp}:${d.comfortScore?.overall ?? ''}:${d.environment?.temperature ?? ''}:${d.environment?.humidity ?? ''}:${d.acoustics?.noiseAvg ?? ''}:${d.airQuality?.pm2_5 ?? ''}:${d.environment?.lux ?? ''}:${d.wifiRssi ?? ''}`
+        ? `${room.id}:${q?.dataUpdatedAt ?? 0}:${d.id}:${d.timestamp}:${d.comfortScore?.overall ?? ''}:${d.environment?.temperature ?? ''}:${d.environment?.humidity ?? ''}:${d.acoustics?.noiseAvg ?? ''}:${d.airQuality?.pm2_5 ?? ''}:${d.environment?.lux ?? ''}:${d.environment?.co2 ?? ''}:${d.wifiRssi ?? ''}`
         : `${room.id}:null`;
     })
     .join('|');
@@ -2669,6 +2675,12 @@ export default function FloorplanPage() {
                     </span>
                   </div>
                   <div className="rounded-lg border border-slate-100 bg-slate-50/40 p-2">
+                    <span className="block text-caption text-slate-500">CO2</span>
+                    <span className="mt-0.5 block font-semibold tabular text-slate-800">
+                      {formatMetrics.co2(selectedRoomTelemetry?.environment?.co2)}
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-slate-100 bg-slate-50/40 p-2">
                     <span className="block text-caption text-slate-500">PM2.5</span>
                     <span className="mt-0.5 block font-semibold tabular text-slate-800">
                       {formatMetrics.pm(
@@ -3258,6 +3270,7 @@ export default function FloorplanPage() {
                 <th>Nhiệt độ</th>
                 <th>Độ ẩm</th>
                 <th>Ánh sáng</th>
+                <th>CO2</th>
                 <th>Hạng</th>
                 <th className="text-right">Thao tác</th>
               </tr>
@@ -3302,6 +3315,9 @@ export default function FloorplanPage() {
                     </td>
                     <td className="tabular text-xs">
                       {formatMetrics.lux(tel?.environment?.lux)}
+                    </td>
+                    <td className="tabular text-xs">
+                      {formatMetrics.co2(tel?.environment?.co2)}
                     </td>
                     <td>
                       <GradeBadge

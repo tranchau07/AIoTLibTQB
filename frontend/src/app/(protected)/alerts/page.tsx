@@ -38,6 +38,7 @@ import {
 } from '@/features/alerts/components/AlertBadges';
 import { AlertDetailDrawer } from '@/features/alerts/components/AlertDetailDrawer';
 import { resolveAlertFloorplanTarget } from '@/features/alerts/navigation';
+import { resolveAlertActionHint } from '@/features/alerts/actionHints';
 import { type QuickResolutionTagOption } from '@/features/alerts/quickTags';
 import {
   useAlertsQuery,
@@ -541,7 +542,7 @@ export default function AlertsCenterPage() {
                         <AlertTypeBadge type={alert.type} />
                       </TableCell>
 
-                      <TableCell className="max-w-[240px]">
+                      <TableCell className="max-w-[260px]">
                         <button
                           type="button"
                           onClick={() => setDetailAlertId(alert.id)}
@@ -557,6 +558,21 @@ export default function AlertsCenterPage() {
                             </span>
                           )}
                         </button>
+                        {!isResolved && (
+                          <p
+                            data-testid={`alert-action-hint-${alert.id}`}
+                            className="mt-1 text-caption leading-snug text-ink-muted"
+                          >
+                            <span className="font-medium text-ink">
+                              {t.alerts.actionHintLabel}:
+                            </span>{' '}
+                            {resolveAlertActionHint(
+                              alert,
+                              rooms.find((r) => r.id === alert.roomId)?.type ?? null,
+                              locale
+                            )}
+                          </p>
+                        )}
                       </TableCell>
 
                       <TableCell align="right" numeric nowrap>

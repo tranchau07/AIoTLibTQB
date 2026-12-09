@@ -131,6 +131,7 @@ export default function TelemetryExplorerPage() {
       t.telemetryExplorer.columns.temp,
       t.telemetryExplorer.columns.humidity,
       t.telemetryExplorer.columns.lux,
+      t.telemetryExplorer.columns.co2,
       t.telemetryExplorer.columns.noiseAvg,
       t.telemetryExplorer.columns.noisePeak,
       t.telemetryExplorer.columns.pm25,
@@ -146,6 +147,7 @@ export default function TelemetryExplorerPage() {
           row.environment?.temperature ?? '',
           row.environment?.humidity ?? '',
           row.environment?.lux ?? '',
+          row.environment?.co2 ?? '',
           row.acoustics?.noiseAvg ?? '',
           row.acoustics?.noisePeak ?? '',
           row.airQuality?.pm2_5 ?? '',
@@ -368,6 +370,9 @@ export default function TelemetryExplorerPage() {
                     {t.telemetryExplorer.columns.lux}
                   </TableHeaderCell>
                   <TableHeaderCell align="right">
+                    {t.telemetryExplorer.columns.co2}
+                  </TableHeaderCell>
+                  <TableHeaderCell align="right">
                     {t.telemetryExplorer.columns.noiseAvg}
                   </TableHeaderCell>
                   <TableHeaderCell align="right">
@@ -398,6 +403,9 @@ export default function TelemetryExplorerPage() {
                     </TableCell>
                     <TableCell align="right" className="tabular-nums text-ink">
                       {formatNumber(row.environment?.lux, 0, undefined, locale)}
+                    </TableCell>
+                    <TableCell align="right" className="tabular-nums text-ink">
+                      {formatNumber(row.environment?.co2, 0, undefined, locale)}
                     </TableCell>
                     <TableCell align="right" className="tabular-nums text-ink">
                       {formatNumber(row.acoustics?.noiseAvg, 1, undefined, locale)}

@@ -374,6 +374,7 @@ public class DeviceService {
                 .deviceType(device.getDeviceType())
                 .location(device.getLocation())
                 .firmwareVersion(device.getFirmwareVersion())
+                .lastWifiRssi(device.getLastWifiRssi())
                 .isActive(device.isActive())
                 .lastSeenAt(device.getLastSeenAt())
                 .connectionState(device.getConnectionState())

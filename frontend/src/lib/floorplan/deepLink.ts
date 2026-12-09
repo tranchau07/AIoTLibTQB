@@ -28,6 +28,7 @@ const VALID_LAYERS = new Set<HeatmapLayerMetric>([
   'temperature',
   'humidity',
   'lux',
+  'co2',
   'wifiRssi',
 ]);
 

@@ -59,6 +59,13 @@ export const WEATHER_PALETTES: Record<HeatmapLayerMetric, ColorStop[]> = {
     { val: 600.0, r: 143, g: 180, b: 209, a: 0.85, label: '600 lx' },
     { val: 850.0, r: 111, g: 159, b: 196, a: 0.88, label: '≥ 850 lx' },
   ],
+  co2: [
+    { val: 400.0, r: 237, g: 243, b: 247, a: 0.74, label: '400 ppm' },
+    { val: 600.0, r: 206, g: 222, b: 234, a: 0.78, label: '600' },
+    { val: 800.0, r: 174, g: 201, b: 222, a: 0.82, label: '800' },
+    { val: 1000.0, r: 143, g: 180, b: 209, a: 0.85, label: '1000' },
+    { val: 1200.0, r: 111, g: 159, b: 196, a: 0.88, label: '≥ 1200 ppm' },
+  ],
   wifiRssi: [
     { val: -85.0, r: 237, g: 243, b: 247, a: 0.74, label: '-85 dBm' },
     { val: -75.0, r: 206, g: 222, b: 234, a: 0.78, label: '-75' },
@@ -136,6 +143,15 @@ export const METRIC_LAYER_META: Record<HeatmapLayerMetric, MetricLayerDisplayMet
     normalRangeVi: '240–650 lx',
     attentionThresholdVi: '< 200 hoặc > 650 lx',
     criticalThresholdVi: '< 120 hoặc ≥ 850 lx',
+  },
+  co2: {
+    key: 'co2',
+    label: 'Nồng độ CO2',
+    shortLabel: 'CO2',
+    unitLabel: 'ppm',
+    normalRangeVi: '< 800 ppm',
+    attentionThresholdVi: '800–1199 ppm',
+    criticalThresholdVi: '≥ 1200 ppm',
   },
   pm2_5: {
     key: 'pm2_5',
@@ -265,6 +281,19 @@ export function getMetricStatusSymbol(
         labelVi = value < 220 ? 'Hơi tối (< 220 lx)' : 'Ánh sáng hơi gắt (> 650 lx)';
       } else {
         labelVi = 'Ánh sáng đạt chuẩn';
+      }
+      break;
+    }
+    case 'co2': {
+      thresholdSummaryVi = 'Chuẩn thông thoáng: < 800 ppm';
+      if (value >= 1200) {
+        level = 'CRITICAL';
+        labelVi = 'CO2 cao (≥ 1200 ppm)';
+      } else if (value >= 800) {
+        level = 'WARNING';
+        labelVi = 'CO2 tăng (800–1199 ppm)';
+      } else {
+        labelVi = 'Không khí thông thoáng';
       }
       break;
     }
@@ -601,6 +630,87 @@ function getSharedOffscreenCanvas(
   return sharedOffscreenCanvas;
 }
 
+const MAX_HEATMAP_CACHE_ENTRIES = 192;
+const HEATMAP_BITMAP_CACHE = new Map<string, HTMLCanvasElement>();
+const EVICTED_CANVAS_POOL: HTMLCanvasElement[] = [];
+
+export function clearHeatmapBitmapCache(): void {
+  HEATMAP_BITMAP_CACHE.clear();
+  EVICTED_CANVAS_POOL.length = 0;
+}
+
+function acquireCacheCanvas(width: number, height: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = EVICTED_CANVAS_POOL.pop() ?? document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
+
+function buildHeatmapCacheKey(
+  layer: HeatmapLayerMetric,
+  gridW: number,
+  gridH: number,
+  roomW: number,
+  roomH: number,
+  minX: number,
+  minY: number,
+  canvasWidth: number,
+  canvasHeight: number,
+  sigma: number,
+  revealBlindspots: boolean,
+  reliabilityMode: boolean,
+  roomIsStale: boolean,
+  idwSamples: readonly IdwSamplePoint[]
+): string {
+  const sampleParts: string[] = [];
+  for (let i = 0; i < idwSamples.length; i++) {
+    const s = idwSamples[i];
+    sampleParts.push(`${s.x.toFixed(3)},${s.y.toFixed(3)},${s.value.toFixed(2)}`);
+  }
+  return [
+    layer,
+    gridW,
+    gridH,
+    roomW,
+    roomH,
+    Math.round(minX),
+    Math.round(minY),
+    canvasWidth,
+    canvasHeight,
+    sigma.toFixed(4),
+    revealBlindspots ? 1 : 0,
+    reliabilityMode ? 1 : 0,
+    roomIsStale ? 1 : 0,
+    sampleParts.join(';'),
+  ].join('|');
+}
+
+function getCachedHeatmapBitmap(key: string): HTMLCanvasElement | undefined {
+  const hit = HEATMAP_BITMAP_CACHE.get(key);
+  if (hit) {
+    HEATMAP_BITMAP_CACHE.delete(key);
+    HEATMAP_BITMAP_CACHE.set(key, hit);
+  }
+  return hit;
+}
+
+function setCachedHeatmapBitmap(key: string, canvas: HTMLCanvasElement): void {
+  if (HEATMAP_BITMAP_CACHE.has(key)) {
+    HEATMAP_BITMAP_CACHE.delete(key);
+  } else if (HEATMAP_BITMAP_CACHE.size >= MAX_HEATMAP_CACHE_ENTRIES) {
+    const oldestKey = HEATMAP_BITMAP_CACHE.keys().next().value;
+    if (oldestKey !== undefined) {
+      const evicted = HEATMAP_BITMAP_CACHE.get(oldestKey);
+      HEATMAP_BITMAP_CACHE.delete(oldestKey);
+      if (evicted && EVICTED_CANVAS_POOL.length < 32) {
+        EVICTED_CANVAS_POOL.push(evicted);
+      }
+    }
+  }
+  HEATMAP_BITMAP_CACHE.set(key, canvas);
+}
+
 export function renderWeatherDiffusionHeatmap(
   ctx: CanvasRenderingContext2D,
   pixelVertices: readonly Point2D[],
@@ -702,6 +812,45 @@ export function renderWeatherDiffusionHeatmap(
   const gridW = Math.max(45, Math.min(130, Math.round(roomW / 3.0)));
   const gridH = Math.max(35, Math.min(95, Math.round(roomH / 3.0)));
 
+  const sigma = options?.normalizedPolygon
+    ? computeAdaptiveSigma(options.normalizedPolygon, idwSamples.length, coverageRadius)
+    : Math.max(0.08, coverageRadius * 0.60);
+  const reliabilityMode = Boolean(options?.reliabilityMode);
+  const roomIsStale = Boolean(options?.roomIsStale);
+
+  const blurPx = sigma < 0.09 ? 10 : 16;
+  const pad = blurPx;
+  const cachedW = Math.max(1, roomW + pad * 2);
+  const cachedH = Math.max(1, roomH + pad * 2);
+  const cacheKey = buildHeatmapCacheKey(
+    layer,
+    gridW,
+    gridH,
+    roomW,
+    roomH,
+    minX,
+    minY,
+    canvasWidth,
+    canvasHeight,
+    sigma,
+    revealBlindspots,
+    reliabilityMode,
+    roomIsStale,
+    idwSamples
+  );
+
+  const cached = getCachedHeatmapBitmap(cacheKey);
+  if (cached) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(cached, minX - pad, minY - pad, cachedW, cachedH);
+    if (roomIsStale) {
+      drawStaleStippleOverlay(ctx, minX, minY, maxX, maxY);
+    }
+    ctx.restore();
+    return;
+  }
+
   const offscreen = getSharedOffscreenCanvas(gridW, gridH);
   const offCtx = offscreen.getContext('2d');
   if (!offCtx) {
@@ -715,13 +864,7 @@ export function renderWeatherDiffusionHeatmap(
   const stepX = roomW / (gridW - 1);
   const stepY = roomH / (gridH - 1);
   const aspectFactor = canvasHeight / canvasWidth;
-
-  const sigma = options?.normalizedPolygon
-    ? computeAdaptiveSigma(options.normalizedPolygon, idwSamples.length, coverageRadius)
-    : Math.max(0.08, coverageRadius * 0.60);
   const twoSigmaSq = 2 * sigma * sigma;
-  const reliabilityMode = Boolean(options?.reliabilityMode);
-  const roomIsStale = Boolean(options?.roomIsStale);
 
   let ptr = 0;
   for (let gy = 0; gy < gridH; gy++) {
@@ -748,7 +891,6 @@ export function renderWeatherDiffusionHeatmap(
       const fieldPresence = 1 - Math.exp(-2.2 * sumWeight);
 
       if (revealBlindspots && fieldPresence < 0.25) {
-
         const stripe = (gx + gy) % 3 === 0 ? 1.0 : 0.28;
         data[ptr] = 245;
         data[ptr + 1] = 158;
@@ -760,7 +902,6 @@ export function renderWeatherDiffusionHeatmap(
         if (roomIsStale) {
           [r, g, b, a] = applyStaleDesaturation(r, g, b, a);
         } else if (reliabilityMode) {
-
           a =
             fieldPresence >= 0.55
               ? Math.max(0.84, a)
@@ -783,20 +924,37 @@ export function renderWeatherDiffusionHeatmap(
 
   offCtx.putImageData(imgData, 0, 0);
 
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  const cachedCanvas = acquireCacheCanvas(cachedW, cachedH);
+  const cachedCtx = cachedCanvas ? cachedCanvas.getContext('2d') : null;
 
-  const hasFilter = typeof ctx.filter === 'string';
-  const blurPx = sigma < 0.09 ? 10 : 16;
-  if (hasFilter) {
-    ctx.filter = `blur(${blurPx}px)`;
-  }
+  if (cachedCanvas && cachedCtx) {
+    cachedCtx.imageSmoothingEnabled = true;
+    cachedCtx.imageSmoothingQuality = 'high';
+    const hasCachedFilter = typeof cachedCtx.filter === 'string';
+    if (hasCachedFilter) {
+      cachedCtx.filter = `blur(${blurPx}px)`;
+    }
+    cachedCtx.drawImage(offscreen, 0, 0, cachedW, cachedH);
+    if (hasCachedFilter) {
+      cachedCtx.filter = 'none';
+    }
+    setCachedHeatmapBitmap(cacheKey, cachedCanvas);
 
-  const pad = blurPx;
-  ctx.drawImage(offscreen, minX - pad, minY - pad, roomW + pad * 2, roomH + pad * 2);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(cachedCanvas, minX - pad, minY - pad, cachedW, cachedH);
+  } else {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
-  if (hasFilter) {
-    ctx.filter = 'none';
+    const hasFilter = typeof ctx.filter === 'string';
+    if (hasFilter) {
+      ctx.filter = `blur(${blurPx}px)`;
+    }
+    ctx.drawImage(offscreen, minX - pad, minY - pad, cachedW, cachedH);
+    if (hasFilter) {
+      ctx.filter = 'none';
+    }
   }
 
   if (roomIsStale) {

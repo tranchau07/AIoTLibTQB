@@ -120,7 +120,8 @@ export class IoTCircuitSimulator {
   handleCommandMessage(hardwareId, rawPayload) {
     try {
       const cmd = JSON.parse(rawPayload.toString('utf-8'));
-      if (cmd && cmd.action === 'SET_LED_STATE' && cmd.led_state) {
+      const cmdName = cmd?.command || cmd?.action || cmd?.cmd;
+      if (cmd && cmdName === 'SET_LED_STATE' && cmd.led_state) {
         this.deviceLedStates.set(hardwareId, cmd.led_state);
         console.log(
           `[LED] Device [${hardwareId}] LED -> ${cmd.led_state}` +

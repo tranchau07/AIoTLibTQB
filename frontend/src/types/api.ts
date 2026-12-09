@@ -249,6 +249,7 @@ export interface DeviceResponse {
   deviceType: string;
   location?: string | null;
   firmwareVersion?: string | null;
+  lastWifiRssi?: number | null;
   active: boolean;
   lastSeenAt: string | null;
   connectionState: ConnectionState | string;
@@ -330,6 +331,7 @@ export interface EnvironmentMetrics {
   temperature: number | null;
   humidity: number | null;
   lux: number | null;
+  co2?: number | null;
 }
 
 export interface ComfortScoreRecord {
@@ -398,6 +400,9 @@ export interface BucketDataPoint {
   luxAvg?: number;
   luxMin?: number;
   luxMax?: number;
+  co2Avg?: number;
+  co2Min?: number;
+  co2Max?: number;
 }
 
 export interface TelemetryBucketResponse {

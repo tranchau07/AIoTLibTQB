@@ -302,6 +302,7 @@ def clip_01_auth_kiosk(ctx: ClipContext) -> None:
     ctx.click_cue(p.get_by_test_id("kiosk-floor-btn-4"), wait_ms=900)
     ctx.click_cue(p.get_by_test_id("kiosk-floor-btn-3"), wait_ms=900)
     ctx.click_cue(p.get_by_test_id("kiosk-layer-btn-temperature"), wait_ms=900)
+    ctx.click_cue(p.get_by_test_id("kiosk-layer-btn-co2"), wait_ms=900)
     ctx.click_cue(p.get_by_test_id("kiosk-layer-btn-comfortScore"), wait_ms=900)
     ctx.audit("/kiosk", expect_shell=False)
     ctx.keyframe("clip_01_kiosk.png")
@@ -345,6 +346,7 @@ def clip_03_floorplan(ctx: ClipContext) -> None:
     for layer_id, label in [
         ("layer-btn-temperature", "Chuyển lớp nhiệt: Nhiệt độ (°C)"),
         ("layer-btn-noiseAvg", "Chuyển lớp nhiệt: Độ ồn (dBA)"),
+        ("layer-btn-co2", "Chuyển lớp nhiệt: Nồng độ CO2 (ppm)"),
         ("layer-btn-pm2_5", "Chuyển lớp nhiệt: Bụi mịn PM2.5"),
         ("layer-btn-comfortScore", "Quay lại lớp Điểm tiện nghi (LCS)"),
     ]:
@@ -363,6 +365,7 @@ def clip_03_floorplan(ctx: ClipContext) -> None:
     ctx.scene("Mở bảng chi tiết phòng P.301 & trình biên tập lớp nội thất 1:100")
     ctx.goto("/floorplan?floor=3&roomId=room-301", wait_ms=1100)
     p.get_by_test_id("room-detail-drawer").wait_for(state="visible", timeout=12000)
+    p.get_by_test_id("room-detail-drawer").get_by_text("845 ppm").wait_for(state="visible", timeout=8000)
     p.get_by_test_id("drawer-reliability-card").wait_for(state="visible", timeout=10000)
 
     ctx.click_cue(p.get_by_test_id("drawer-furniture-edit-btn"), wait_ms=900)
@@ -378,8 +381,9 @@ def clip_03_floorplan(ctx: ClipContext) -> None:
 def clip_04_alerts(ctx: ClipContext) -> None:
     p = ctx.page
     ctx.goto("/alerts", wait_ms=1000)
-    ctx.scene("Clip 04 · Trung tâm Cảnh báo: lọc, đơn vị đo & quy trình xử lý sự cố")
+    ctx.scene("Clip 04 · Trung tâm Cảnh báo: lọc, đơn vị đo, gợi ý xử lý & quy trình sự cố")
     p.get_by_test_id("alerts-claim-alert-301").wait_for(state="visible", timeout=12000)
+    p.get_by_test_id("alert-action-hint-alert-301").wait_for(state="visible", timeout=8000)
     ctx.audit("/alerts", expect_shell=True)
     ctx.keyframe("clip_04_alerts_list.png")
 
@@ -412,20 +416,28 @@ def clip_04_alerts(ctx: ClipContext) -> None:
 def clip_05_room_telemetry(ctx: ClipContext) -> None:
     p = ctx.page
     ctx.goto("/rooms/room-301", wait_ms=1100)
-    ctx.scene("Clip 05 · Chi tiết phòng đọc TQB_301, sub-scores & biểu đồ 24h")
+    ctx.scene("Clip 05 · Chi tiết phòng đọc TQB_301, chỉ số CO2 & biểu đồ 24h")
     p.get_by_role("heading", name="Chỉ số tiện nghi").wait_for(state="visible", timeout=12000)
+    co2_chart_btn = p.get_by_role("button", name="CO2", exact=True)
+    if co2_chart_btn.count() > 0:
+        ctx.click_cue(co2_chart_btn.first, wait_ms=700)
+    sec_btn = p.get_by_role("button", name="Thông số chi tiết", exact=False)
+    if sec_btn.count() > 0:
+        ctx.click_cue(sec_btn.first, wait_ms=600)
+        p.get_by_text("845 ppm").wait_for(state="visible", timeout=8000)
     ctx.audit("/rooms/room-301", expect_shell=True)
     ctx.keyframe("clip_05_room_detail.png")
     p.mouse.wheel(0, 460)
     ctx.pause(1100)
 
-    ctx.scene("Trang Khám phá Dữ liệu Cảm biến & Xuất CSV")
+    ctx.scene("Trang Khám phá Dữ liệu Cảm biến (bao gồm CO2) & Xuất CSV")
     ctx.goto("/telemetry-explorer", wait_ms=900)
     ctx.select_cue(p.locator("#telemetry-mode"), "room", wait_ms=500)
     ctx.select_cue(p.locator("#telemetry-target"), "room-301", wait_ms=600)
     ctx.click_cue(p.get_by_role("button", name="24 giờ"), wait_ms=600)
     ctx.click_cue(p.get_by_role("button", name="Tra cứu"), wait_ms=1000)
     p.locator("tbody tr").first.wait_for(state="visible", timeout=12000)
+    p.locator("thead").get_by_text("CO2 (ppm)").wait_for(state="visible", timeout=8000)
     ctx.audit("/telemetry-explorer", expect_shell=True)
     ctx.keyframe("clip_05_telemetry_explorer.png")
     ctx.click_cue(p.get_by_role("button", name="Xuất CSV"), wait_ms=1000)
@@ -507,14 +519,20 @@ def clip_07_devices_discovery(ctx: ClipContext) -> None:
     ctx.click_cue(p.get_by_label("Tôi đã lưu khóa"), wait_ms=500)
     ctx.click_cue(p.get_by_role("button", name="Đóng", exact=True), wait_ms=800)
 
-    ctx.scene("Danh sách thiết bị & chi tiết cấu hình, cấp lại khóa, tạm ngưng")
+    ctx.scene("Danh sách thiết bị: kiểm tra Wi-Fi RSSI, lọc Wi-Fi yếu & chi tiết thiết bị")
     ctx.goto("/admin/devices", wait_ms=900)
     p.get_by_text("ESP32-LIB-T3-01").wait_for(state="visible", timeout=10000)
+    p.get_by_text("-79 dBm").first.wait_for(state="visible", timeout=8000)
+    ctx.select_cue(p.get_by_label("Trạng thái"), "weak-wifi", wait_ms=800)
+    p.get_by_text("ESP32-LIB-T5-01").wait_for(state="visible", timeout=8000)
+    assert p.get_by_text("ESP32-LIB-T3-01").count() == 0, "Expected ESP32-LIB-T3-01 filtered out under weak-wifi"
+    ctx.click_cue(p.get_by_role("button", name="Đặt lại"), wait_ms=600)
     ctx.fill_cue(p.locator('input[type="search"]'), "T3-01", wait_ms=700)
     ctx.click_cue(p.get_by_role("button", name="Đặt lại"), wait_ms=600)
 
     ctx.goto("/admin/devices/dev-301", wait_ms=1000)
     p.locator("#dev-name").wait_for(state="visible", timeout=10000)
+    p.get_by_text("-52 dBm").first.wait_for(state="visible", timeout=8000)
     ctx.audit("/admin/devices/dev-301", expect_shell=True)
     ctx.fill_cue(p.locator("#dev-name"), "Cảm biến T3 - P.301 Cửa Bắc (Hiệu chuẩn)", wait_ms=500)
     ctx.click_cue(p.get_by_role("button", name="Lưu thay đổi"), wait_ms=900)

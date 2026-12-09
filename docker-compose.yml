@@ -93,7 +93,7 @@ services:
       MQTT_ADMIN_PASSWORD: ${MQTT_ADMIN_PASSWORD:-CHANGE_ME_LOCAL_DEV_ADMIN}
       MQTT_DEVICE_PASSWORD: ${MQTT_DEVICE_PASSWORD:-CHANGE_ME_LOCAL_DEV_DEVICE}
     ports:
-      - "127.0.0.1:1883:1883"
+      - "${MQTT_BIND_HOST:-0.0.0.0}:1883:1883"
     volumes:
       - ./mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./mosquitto/config/acl.conf:/mosquitto/config/acl.conf:ro
@@ -202,7 +202,7 @@ services:
       - ADMIN_USERNAME=${MQTT_ADMIN_USERNAME:-admin}
       - ADMIN_PASSWORD=${INITIAL_ADMIN_PASSWORD:-CHANGE_ME_LOCAL_DEV_ADMIN}
       - DEFAULT_SCENARIO=${DEFAULT_SCENARIO:-demo}
-      - SIM_INTERVAL_MS=${SIM_INTERVAL_MS:-500}
+      - SIM_INTERVAL_MS=${SIM_INTERVAL_MS:-2000}
       - SIM_SPEED=${SIM_SPEED:-1}
       - FORCE_REMOTE=${FORCE_REMOTE:-true}
     networks:

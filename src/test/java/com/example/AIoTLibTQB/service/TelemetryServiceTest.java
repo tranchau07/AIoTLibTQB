@@ -332,7 +332,10 @@ class TelemetryServiceTest {
                 .append("pm25Max", 18.5)
                 .append("luxAvg", 345.678)
                 .append("luxMin", 300.0)
-                .append("luxMax", 400.0);
+                .append("luxMax", 400.0)
+                .append("co2Avg", 612.345)
+                .append("co2Min", 480.0)
+                .append("co2Max", 820.0);
 
         @SuppressWarnings("unchecked")
         AggregationResults<Document> mockResults = mock(AggregationResults.class);
@@ -378,5 +381,12 @@ class TelemetryServiceTest {
         assertThat(point.getLuxAvg()).isEqualTo(345.68);
         assertThat(point.getLuxMin()).isEqualTo(300.0);
         assertThat(point.getLuxMax()).isEqualTo(400.0);
+
+        assertThat(point.getCo2Avg()).isEqualTo(612.35);
+        assertThat(point.getCo2Min()).isEqualTo(480.0);
+        assertThat(point.getCo2Max()).isEqualTo(820.0);
+
+        Aggregation agg = telemetryService.buildBucketAggregation("room-1", telemetryService.resolveIntervalConfig("1h"), start, end);
+        assertThat(agg.toDocument("telemetry_records", Aggregation.DEFAULT_CONTEXT).toString()).contains("$environment.co2");
     }
 }

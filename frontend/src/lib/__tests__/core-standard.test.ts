@@ -488,7 +488,7 @@ describe('8. TQB CAD 1:100 Floorplan Presets, 7-Layer Weather Palettes, Adaptive
     }
   });
 
-  it('supports all 7 HeatmapLayerMetric layers across WEATHER_PALETTES, thresholds, and FloorplanCanvas formatters', () => {
+  it('supports all 8 HeatmapLayerMetric layers across WEATHER_PALETTES, thresholds, and FloorplanCanvas formatters', () => {
     const allMetrics: HeatmapLayerMetric[] = [
       'comfortScore',
       'noiseAvg',
@@ -496,6 +496,7 @@ describe('8. TQB CAD 1:100 Floorplan Presets, 7-Layer Weather Palettes, Adaptive
       'temperature',
       'humidity',
       'lux',
+      'co2',
       'wifiRssi',
     ];
 
@@ -511,6 +512,7 @@ describe('8. TQB CAD 1:100 Floorplan Presets, 7-Layer Weather Palettes, Adaptive
         temperature: 24.5,
         humidity: 56.2,
         lux: 420,
+        co2: 580,
       },
       acoustics: {
         noiseAvg: 44.8,
