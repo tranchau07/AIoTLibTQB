@@ -12,6 +12,8 @@ import com.example.AIoTLibTQB.enums.ErrorCode;
 import com.example.AIoTLibTQB.exception.AppException;
 import com.example.AIoTLibTQB.repository.DeviceRepository;
 import com.example.AIoTLibTQB.repository.UserRepository;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -20,6 +22,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
@@ -56,6 +59,18 @@ class DeviceServiceTest {
 
     @InjectMocks DeviceService deviceService;
 
+    @BeforeEach
+    void setUpDefaultAuth() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new TestingAuthenticationToken("admin_test", "n/a", "ADMIN", "VIEW_ALL_ZONES")
+        );
+    }
+
+    @AfterEach
+    void tearDownDefaultAuth() {
+        SecurityContextHolder.clearContext();
+    }
+
     private Device buildDevice(String id, String hardwareId, String zoneId) {
         return Device.builder()
                 .id(id)
@@ -78,12 +93,12 @@ class DeviceServiceTest {
         void register_newDevice_returnsRawKey() {
             DeviceRegistrationRequest request = DeviceRegistrationRequest.builder()
                     .name("Node P411")
-                    .hardwareId("EC:DA:3B:11:22:33")
+                    .hardwareId("ESP32_TQB_P411_01")
                     .zoneId("P411")
                     .deviceType("SENSOR_NODE")
                     .build();
 
-            when(deviceRepository.findByHardwareId("EC:DA:3B:11:22:33")).thenReturn(Optional.empty());
+            when(deviceRepository.findByHardwareId("ESP32_TQB_P411_01")).thenReturn(Optional.empty());
             when(passwordEncoder.encode(anyString())).thenReturn("hashed-key");
             when(deviceRepository.save(any(Device.class))).thenAnswer(inv -> {
                 Device d = inv.getArgument(0);
@@ -94,7 +109,7 @@ class DeviceServiceTest {
             DeviceRegistrationResponse res = deviceService.register(request);
 
             assertThat(res.getId()).isEqualTo("dev-001");
-            assertThat(res.getHardwareId()).isEqualTo("EC:DA:3B:11:22:33");
+            assertThat(res.getHardwareId()).isEqualTo("ESP32_TQB_P411_01");
             assertThat(res.getRawApiKey()).isNotBlank();
             assertThat(res.isAlreadyExisted()).isFalse();
             verify(deviceRepository).save(any(Device.class));
@@ -103,12 +118,12 @@ class DeviceServiceTest {
         @Test
         @DisplayName("Thiết bị đã tồn tại → trả về device cũ, rawApiKey null")
         void register_existingDevice_returnsNullKey() {
-            Device existing = buildDevice("dev-001", "EC:DA:3B:11:22:33", "P411");
+            Device existing = buildDevice("dev-001", "ESP32_TQB_P411_01", "P411");
             DeviceRegistrationRequest request = DeviceRegistrationRequest.builder()
-                    .hardwareId("EC:DA:3B:11:22:33")
+                    .hardwareId("ESP32_TQB_P411_01")
                     .build();
 
-            when(deviceRepository.findByHardwareId("EC:DA:3B:11:22:33")).thenReturn(Optional.of(existing));
+            when(deviceRepository.findByHardwareId("ESP32_TQB_P411_01")).thenReturn(Optional.of(existing));
 
             DeviceRegistrationResponse res = deviceService.register(request);
 
@@ -116,6 +131,29 @@ class DeviceServiceTest {
             assertThat(res.getRawApiKey()).isNull();
             assertThat(res.isAlreadyExisted()).isTrue();
             verify(deviceRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("DeviceRegistrationRequest từ chối hardwareId chứa dấu hai chấm (:) hoặc ký tự không hợp lệ")
+        void hardwareIdValidation_rejectsColonAndAcceptsValidPattern() {
+            var validator = jakarta.validation.Validation.buildDefaultValidatorFactory().getValidator();
+
+            DeviceRegistrationRequest invalidReq = DeviceRegistrationRequest.builder()
+                    .name("Node Bad")
+                    .hardwareId("EC:DA:3B:11:22:33")
+                    .zoneId("ZONE_A")
+                    .deviceType("ESP32_S3")
+                    .build();
+            var invalidViolations = validator.validate(invalidReq);
+            assertThat(invalidViolations).anyMatch(v -> "INVALID_HARDWARE_ID".equals(v.getMessage()));
+
+            DeviceRegistrationRequest validReq = DeviceRegistrationRequest.builder()
+                    .name("Node Good")
+                    .hardwareId("ESP32_TQB_P411-01.a")
+                    .zoneId("ZONE_A")
+                    .deviceType("ESP32_S3")
+                    .build();
+            assertThat(validator.validate(validReq)).isEmpty();
         }
     }
 
@@ -126,7 +164,7 @@ class DeviceServiceTest {
         @Test
         @DisplayName("Cập nhật thông tin thiết bị (tên, zoneId) thành công")
         void update_success() {
-            Device existing = buildDevice("dev-001", "EC:DA:3B:11:22:33", "P411");
+            Device existing = buildDevice("dev-001", "ESP32_TQB_P411_01", "P411");
             DeviceUpdateRequest request = DeviceUpdateRequest.builder()
                     .name("Node Cửa sổ P124")
                     .zoneId("P124")
@@ -229,15 +267,22 @@ class DeviceServiceTest {
     class HeartbeatTests {
 
         @Test
-        @DisplayName("Cập nhật lastSeenAt thành công")
+        @DisplayName("Cập nhật lastSeenAt, chuyển ONLINE, gỡ watchdog/offline alert và invalidate cache")
         void updateLastSeen_updatesTimestamp() {
-            Device d = buildDevice("dev-001", "EC:DA:3B:11:22:33", "P411");
+            Device d = buildDevice("dev-001", "ESP32_TQB_P411_01", "P411");
+            d.setConnectionState("OFFLINE");
             when(deviceRepository.findById("dev-001")).thenReturn(Optional.of(d));
+            DeviceWatchdogService mockWatchdog = mock(DeviceWatchdogService.class);
+            deviceService.setDeviceWatchdogService(mockWatchdog);
 
             deviceService.updateLastSeen("dev-001");
 
             verify(deviceRepository).save(d);
             assertThat(d.getLastSeenAt()).isNotNull();
+            assertThat(d.getConnectionState()).isEqualTo("ONLINE");
+            verify(mockWatchdog).removeOfflineDevice("ESP32_TQB_P411_01");
+            verify(alertService).resolveDeviceOfflineAlert("ESP32_TQB_P411_01");
+            verify(deviceMetadataCache).invalidate("ESP32_TQB_P411_01");
         }
 
         @Test
@@ -371,7 +416,7 @@ class DeviceServiceTest {
 
             DeviceRegistrationRequest request = DeviceRegistrationRequest.builder()
                     .name("Node Legacy")
-                    .hardwareId("AA:BB:CC:DD:EE:01")
+                    .hardwareId("ESP32_TQB_LEGACY_01")
                     .zoneId("ZONE_FLOOR_1")
                     .deviceType("ESP32_MULTI_SENSOR")
                     .build();
@@ -430,6 +475,71 @@ class DeviceServiceTest {
                         .extracting(e -> ((AppException) e).getErrorCode())
                         .isEqualTo(ErrorCode.ZONE_ACCESS_DENIED);
             }
+        }
+
+        @Test
+        @DisplayName("Write Zone ABAC: user thiếu VIEW_ALL_ZONES bị chặn khi register/update/toggleStatus/delete ngoài assignedZones")
+        void writeOperations_enforceZoneAccessControl() {
+            User scoped = User.builder().username("zone_ops").assignedZones(Set.of("ZONE_A")).build();
+            when(userRepository.findByUsername("zone_ops")).thenReturn(Optional.of(scoped));
+            SecurityContextHolder.getContext().setAuthentication(
+                    new TestingAuthenticationToken("zone_ops", "n/a", "MANAGE_DEVICES")
+            );
+
+            Device zoneBDevice = buildDevice("dev-b", "ESP32_TQB_B1", "ZONE_B");
+            when(deviceRepository.findById("dev-b")).thenReturn(Optional.of(zoneBDevice));
+
+            DeviceRegistrationRequest reqZoneB = DeviceRegistrationRequest.builder()
+                    .name("Node B")
+                    .hardwareId("ESP32_TQB_B2")
+                    .zoneId("ZONE_B")
+                    .deviceType("ESP32_S3")
+                    .build();
+            when(deviceRepository.findByHardwareId("ESP32_TQB_B2")).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> deviceService.register(reqZoneB))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.ZONE_ACCESS_DENIED);
+
+            assertThatThrownBy(() -> deviceService.update("dev-b", DeviceUpdateRequest.builder().name("Hacked").build()))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.ZONE_ACCESS_DENIED);
+
+            assertThatThrownBy(() -> deviceService.toggleStatus("dev-b", false))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.ZONE_ACCESS_DENIED);
+
+            assertThatThrownBy(() -> deviceService.delete("dev-b"))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.ZONE_ACCESS_DENIED);
+        }
+
+        @Test
+        @DisplayName("getAll() hỗ trợ lọc theo search và status (online/offline/weak-wifi)")
+        void getAll_withSearchAndStatusFilters() {
+            Device onlineStrong = buildDevice("d1", "ESP32_P411_01", "ZONE_A");
+            onlineStrong.setName("Trạm đọc 411");
+            onlineStrong.setLastWifiRssi(-55);
+
+            Device weakWifi = buildDevice("d2", "ESP32_P411_02", "ZONE_A");
+            weakWifi.setName("Trạm cửa sổ");
+            weakWifi.setLastWifiRssi(-82);
+
+            Device offlineDev = buildDevice("d3", "ESP32_P124_01", "ZONE_A");
+            offlineDev.setName("Trạm hành lang");
+            offlineDev.setConnectionState("OFFLINE");
+
+            when(deviceRepository.findAll()).thenReturn(List.of(onlineStrong, weakWifi, offlineDev));
+
+            PageResponse<DeviceResponse> weakOnly = deviceService.getAll(PageRequest.of(0, 10), null, null, null, "weak-wifi");
+            assertThat(weakOnly.getContent()).extracting(DeviceResponse::getId).containsExactly("d2");
+
+            PageResponse<DeviceResponse> searchMatch = deviceService.getAll(PageRequest.of(0, 10), null, null, "P411_01", null);
+            assertThat(searchMatch.getContent()).extracting(DeviceResponse::getId).containsExactly("d1");
         }
     }
 }

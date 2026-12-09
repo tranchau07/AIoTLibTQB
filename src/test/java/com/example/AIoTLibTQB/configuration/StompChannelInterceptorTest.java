@@ -1,6 +1,9 @@
 package com.example.AIoTLibTQB.configuration;
 
+import com.example.AIoTLibTQB.document.Room;
 import com.example.AIoTLibTQB.document.User;
+import com.example.AIoTLibTQB.enums.RoomType;
+import com.example.AIoTLibTQB.repository.RoomRepository;
 import com.example.AIoTLibTQB.repository.UserRepository;
 import com.example.AIoTLibTQB.service.ZoneAccessService;
 import org.junit.jupiter.api.BeforeEach;
@@ -159,16 +162,26 @@ class StompChannelInterceptorTest {
     }
 
     @Test
-    @DisplayName("SUBSCRIBE to room telemetry with READ_SENSOR_DATA succeeds; missing permission throws MessageDeliveryException")
+    @DisplayName("SUBSCRIBE to room telemetry with READ_SENSOR_DATA + VIEW_ALL_ZONES succeeds; missing permission or zone access throws MessageDeliveryException")
     void subscribe_authenticatedUser_success() {
         StompHeaderAccessor allowedAccessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         allowedAccessor.setLeaveMutable(true);
         allowedAccessor.setDestination("/topic/rooms/room-101/telemetry");
-        allowedAccessor.setUser(new TestingAuthenticationToken("alice", "pass", "READ_SENSOR_DATA"));
+        allowedAccessor.setUser(new TestingAuthenticationToken("alice", "pass", "READ_SENSOR_DATA", "VIEW_ALL_ZONES"));
         Message<byte[]> allowedMessage = MessageBuilder.createMessage(new byte[0], allowedAccessor.getMessageHeaders());
 
         Message<?> result = interceptor.preSend(allowedMessage, messageChannel);
         assertThat(result).isNotNull();
+
+        StompHeaderAccessor scopedDeniedAccessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        scopedDeniedAccessor.setLeaveMutable(true);
+        scopedDeniedAccessor.setDestination("/topic/rooms/room-101/telemetry");
+        scopedDeniedAccessor.setUser(new TestingAuthenticationToken("scoped_no_zone", "pass", "READ_SENSOR_DATA"));
+        Message<byte[]> scopedDeniedMessage = MessageBuilder.createMessage(new byte[0], scopedDeniedAccessor.getMessageHeaders());
+
+        assertThatThrownBy(() -> interceptor.preSend(scopedDeniedMessage, messageChannel))
+                .isInstanceOf(MessageDeliveryException.class)
+                .hasMessageContaining("zone access denied");
 
         StompHeaderAccessor deniedAccessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         deniedAccessor.setLeaveMutable(true);
@@ -396,5 +409,72 @@ class StompChannelInterceptorTest {
         assertThatThrownBy(() -> interceptor.preSend(message, messageChannel))
                 .isInstanceOf(MessageDeliveryException.class)
                 .hasMessageContaining("Access denied: user must be authenticated to subscribe");
+    }
+
+    @Test
+    @DisplayName("Anonymous kiosk SUBSCRIBE to BOOK_STORAGE public topic is rejected when RoomRepository is present")
+    void subscribe_anonymousPublicTopic_bookStorageRejected() {
+        RoomRepository roomRepo = mock(RoomRepository.class);
+        when(roomRepo.findById("room-storage")).thenReturn(Optional.of(
+                Room.builder().id("room-storage").type(RoomType.BOOK_STORAGE).publicVisible(false).build()));
+
+        StompChannelInterceptor strictInterceptor = new StompChannelInterceptor(
+                customJwtDecoder,
+                jwtAuthenticationConverter,
+                new ZoneAccessService(userRepository, null, null, roomRepo),
+                roomRepo
+        );
+
+        StompHeaderAccessor storageAcc = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        storageAcc.setLeaveMutable(true);
+        storageAcc.setDestination("/topic/public/rooms/room-storage/telemetry");
+        storageAcc.setUser(null);
+        Message<byte[]> storageMsg = MessageBuilder.createMessage(new byte[0], storageAcc.getMessageHeaders());
+
+        assertThatThrownBy(() -> strictInterceptor.preSend(storageMsg, messageChannel))
+                .isInstanceOf(MessageDeliveryException.class)
+                .hasMessageContaining("not publicly visible");
+    }
+
+    @Test
+    @DisplayName("SUBSCRIBE re-validates session JWT and rejects revoked token; StompSessionRegistry evicts expired WebSocket with POLICY_VIOLATION")
+    void subscribe_revokedTokenRejected_andRegistryEvictsExpiredSession() throws Exception {
+        StompSessionRegistry registry = new StompSessionRegistry(customJwtDecoder);
+        interceptor.setStompSessionRegistry(registry);
+
+        org.springframework.web.socket.WebSocketSession wsSession = mock(org.springframework.web.socket.WebSocketSession.class);
+        when(wsSession.getId()).thenReturn("sess-1");
+        when(wsSession.isOpen()).thenReturn(true);
+        registry.registerSession(wsSession);
+
+        java.util.Map<String, Object> attrs = new java.util.HashMap<>();
+        StompHeaderAccessor connectAcc = StompHeaderAccessor.create(StompCommand.CONNECT);
+        connectAcc.setLeaveMutable(true);
+        connectAcc.setSessionId("sess-1");
+        connectAcc.setSessionAttributes(attrs);
+        connectAcc.setNativeHeader("Authorization", "Bearer live.jwt.token");
+
+        when(customJwtDecoder.decode("live.jwt.token")).thenReturn(mockJwt);
+        when(jwtAuthenticationConverter.convert(mockJwt))
+                .thenReturn(new TestingAuthenticationToken("alice", "pass", "READ_SENSOR_DATA", "VIEW_ALL_ZONES"));
+
+        interceptor.preSend(MessageBuilder.createMessage(new byte[0], connectAcc.getMessageHeaders()), messageChannel);
+
+        when(customJwtDecoder.decode("live.jwt.token")).thenThrow(new BadJwtException("Token revoked"));
+
+        StompHeaderAccessor subAcc = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        subAcc.setLeaveMutable(true);
+        subAcc.setSessionId("sess-1");
+        subAcc.setSessionAttributes(attrs);
+        subAcc.setDestination("/topic/rooms/room-101/telemetry");
+        subAcc.setUser(new TestingAuthenticationToken("alice", "pass", "READ_SENSOR_DATA", "VIEW_ALL_ZONES"));
+
+        assertThatThrownBy(() -> interceptor.preSend(MessageBuilder.createMessage(new byte[0], subAcc.getMessageHeaders()), messageChannel))
+                .isInstanceOf(MessageDeliveryException.class)
+                .hasMessage("Invalid JWT token");
+
+        int evicted = registry.evictExpiredOrRevokedSessions();
+        assertThat(evicted).isEqualTo(1);
+        verify(wsSession).close(org.springframework.web.socket.CloseStatus.POLICY_VIOLATION);
     }
 }

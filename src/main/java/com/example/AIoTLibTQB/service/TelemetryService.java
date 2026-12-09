@@ -1,6 +1,8 @@
 package com.example.AIoTLibTQB.service;
 
 import com.example.AIoTLibTQB.document.Device;
+import com.example.AIoTLibTQB.document.TelemetryDailyRecord;
+import com.example.AIoTLibTQB.document.TelemetryHourlyRecord;
 import com.example.AIoTLibTQB.document.TelemetryRecord;
 import com.example.AIoTLibTQB.dto.response.BucketDataPoint;
 import com.example.AIoTLibTQB.dto.response.TelemetryBucketResponse;
@@ -15,12 +17,16 @@ import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.aggregation.AggregationOperation;
+import org.springframework.data.mongodb.core.aggregation.AggregationOptions;
 import org.springframework.data.mongodb.core.aggregation.AggregationResults;
 import org.springframework.data.mongodb.core.aggregation.MatchOperation;
 import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 
@@ -29,8 +35,12 @@ import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -66,8 +76,17 @@ public class TelemetryService {
         this.zoneAccessService = zoneAccessService;
     }
 
+    private static final Duration MAX_HISTORY_WINDOW = Duration.ofHours(24);
+    private static final int MAX_HISTORY_RECORDS = 2000;
+    private static final Duration AGGREGATION_MAX_TIME = Duration.ofSeconds(10);
+    private static final Duration HOURLY_ROLLUP_ROUTING_THRESHOLD = Duration.ofDays(7);
+    private static final Duration HOURLY_LIVE_TAIL_WINDOW = Duration.ofHours(2);
+    private static final Duration DAILY_LIVE_TAIL_WINDOW = Duration.ofDays(2);
+
     @PreAuthorize("hasAuthority('READ_SENSOR_DATA')")
     public TelemetryResponse getLatestByDeviceId(String deviceId) {
+        Device device = deviceRepository != null ? deviceRepository.findById(deviceId).orElse(null) : null;
+        resolveZoneAccess().assertDevice(device);
         return telemetryRepository.findTopByMetadataDeviceIdOrderByTimestampDesc(deviceId)
                 .map(this::toResponse)
                 .orElse(null);
@@ -75,9 +94,52 @@ public class TelemetryService {
 
     @PreAuthorize("hasAuthority('READ_SENSOR_DATA')")
     public TelemetryResponse getLatestByRoomId(String roomId) {
+        resolveZoneAccess().assertRoom(roomId);
         return telemetryRepository.findTopByMetadataRoomIdOrderByTimestampDesc(roomId)
                 .map(this::toResponse)
                 .orElse(null);
+    }
+
+    @PreAuthorize("hasAuthority('READ_SENSOR_DATA')")
+    public Map<String, TelemetryResponse> getLatestByRoomIds(java.util.Collection<String> roomIds) {
+        Map<String, TelemetryResponse> result = new LinkedHashMap<>();
+        if (roomIds == null || roomIds.isEmpty()) {
+            return result;
+        }
+        List<String> distinctIds = roomIds.stream()
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .collect(Collectors.toList());
+        if (distinctIds.isEmpty()) {
+            return result;
+        }
+        if (mongoTemplate != null) {
+            Aggregation agg = Aggregation.newAggregation(
+                    Aggregation.match(Criteria.where("metadata.roomId").in(distinctIds)),
+                    Aggregation.sort(Sort.Direction.DESC, "timestamp"),
+                    Aggregation.group("metadata.roomId").first(Aggregation.ROOT).as("latestDoc"),
+                    Aggregation.replaceRoot("latestDoc")
+            ).withOptions(AggregationOptions.builder()
+                    .allowDiskUse(true)
+                    .maxTime(AGGREGATION_MAX_TIME)
+                    .build());
+            AggregationResults<TelemetryRecord> aggResults = mongoTemplate.aggregate(
+                    agg, "telemetry_records", TelemetryRecord.class);
+            if (aggResults != null && aggResults.getMappedResults() != null) {
+                for (TelemetryRecord rec : aggResults.getMappedResults()) {
+                    if (rec != null && rec.getMetadata() != null && rec.getMetadata().getRoomId() != null) {
+                        result.put(rec.getMetadata().getRoomId(), toResponse(rec));
+                    }
+                }
+            }
+            return result;
+        }
+        for (String roomId : distinctIds) {
+            telemetryRepository.findTopByMetadataRoomIdOrderByTimestampDesc(roomId)
+                    .map(this::toResponse)
+                    .ifPresent(resp -> result.put(roomId, resp));
+        }
+        return result;
     }
 
     @PreAuthorize("permitAll()")
@@ -96,11 +158,12 @@ public class TelemetryService {
         }
         Instant actualEnd = (end != null) ? end : Instant.now();
         Instant actualStart = (start != null) ? start : actualEnd.minus(1, ChronoUnit.HOURS);
-        if (actualStart.isAfter(actualEnd)) {
+        if (actualStart.isAfter(actualEnd) || Duration.between(actualStart, actualEnd).compareTo(MAX_HISTORY_WINDOW) > 0) {
             throw new AppException(ErrorCode.INVALID_TIME_RANGE);
         }
 
-        return telemetryRepository.findByMetadataDeviceIdAndTimestampBetweenOrderByTimestampDesc(deviceId, actualStart, actualEnd)
+        return telemetryRepository.findByMetadataDeviceIdAndTimestampBetweenOrderByTimestampDesc(
+                        deviceId, actualStart, actualEnd, PageRequest.of(0, MAX_HISTORY_RECORDS))
                 .stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
@@ -114,11 +177,12 @@ public class TelemetryService {
         }
         Instant actualEnd = (end != null) ? end : Instant.now();
         Instant actualStart = (start != null) ? start : actualEnd.minus(1, ChronoUnit.HOURS);
-        if (actualStart.isAfter(actualEnd)) {
+        if (actualStart.isAfter(actualEnd) || Duration.between(actualStart, actualEnd).compareTo(MAX_HISTORY_WINDOW) > 0) {
             throw new AppException(ErrorCode.INVALID_TIME_RANGE);
         }
 
-        return telemetryRepository.findByMetadataRoomIdAndTimestampBetweenOrderByTimestampDesc(roomId, actualStart, actualEnd)
+        return telemetryRepository.findByMetadataRoomIdAndTimestampBetweenOrderByTimestampDesc(
+                        roomId, actualStart, actualEnd, PageRequest.of(0, MAX_HISTORY_RECORDS))
                 .stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
@@ -150,6 +214,8 @@ public class TelemetryService {
             throw new AppException(ErrorCode.INVALID_TIME_RANGE);
         }
 
+        resolveZoneAccess().assertRoom(roomId);
+
         IntervalConfig config = resolveIntervalConfig(interval);
 
         long durationSeconds = Duration.between(start, end).toSeconds();
@@ -158,17 +224,164 @@ public class TelemetryService {
             throw new AppException(ErrorCode.TOO_MANY_BUCKETS);
         }
 
-        Aggregation aggregation = buildBucketAggregation(roomId, config, start, end);
-        AggregationResults<Document> results = mongoTemplate.aggregate(aggregation, "telemetry_records", Document.class);
-
-        List<BucketDataPoint> points = results.getMappedResults().stream()
-                .map(this::toBucketDataPoint)
-                .collect(Collectors.toList());
+        String normalizedInterval = interval.trim().toLowerCase();
+        List<BucketDataPoint> points = queryBucketsHybrid(roomId, normalizedInterval, config, start, end);
 
         return TelemetryBucketResponse.builder()
                 .roomId(roomId)
-                .interval(interval.trim().toLowerCase())
+                .interval(normalizedInterval)
                 .dataPoints(points)
+                .build();
+    }
+
+    private List<BucketDataPoint> queryBucketsHybrid(
+            String roomId,
+            String normalizedInterval,
+            IntervalConfig config,
+            Instant start,
+            Instant end) {
+        Instant now = Instant.now();
+
+        if ("1d".equals(normalizedInterval)) {
+            List<BucketDataPoint> rollupPoints = queryDailyRollup(roomId, start, end);
+            if (!rollupPoints.isEmpty()) {
+                Instant tailBoundary = now.minus(DAILY_LIVE_TAIL_WINDOW).truncatedTo(ChronoUnit.DAYS);
+                if (end.isAfter(tailBoundary)) {
+                    Instant tailStart = start.isAfter(tailBoundary) ? start : tailBoundary;
+                    List<BucketDataPoint> tailPoints = queryRawBuckets(roomId, config, tailStart, end);
+                    return mergeBucketPoints(rollupPoints, tailPoints);
+                }
+                return rollupPoints;
+            }
+        } else if ("1h".equals(normalizedInterval)
+                && start.isBefore(now.minus(HOURLY_ROLLUP_ROUTING_THRESHOLD))) {
+            List<BucketDataPoint> rollupPoints = queryHourlyRollup(roomId, start, end);
+            if (!rollupPoints.isEmpty()) {
+                Instant tailBoundary = now.minus(HOURLY_LIVE_TAIL_WINDOW).truncatedTo(ChronoUnit.HOURS);
+                if (end.isAfter(tailBoundary)) {
+                    Instant tailStart = start.isAfter(tailBoundary) ? start : tailBoundary;
+                    List<BucketDataPoint> tailPoints = queryRawBuckets(roomId, config, tailStart, end);
+                    return mergeBucketPoints(rollupPoints, tailPoints);
+                }
+                return rollupPoints;
+            }
+        }
+
+        return queryRawBuckets(roomId, config, start, end);
+    }
+
+    private List<BucketDataPoint> queryRawBuckets(
+            String roomId,
+            IntervalConfig config,
+            Instant start,
+            Instant end) {
+        Aggregation aggregation = buildBucketAggregation(roomId, config, start, end);
+        AggregationResults<Document> results = mongoTemplate.aggregate(
+                aggregation, TelemetryRollupService.RAW_COLLECTION, Document.class);
+        if (results == null || results.getMappedResults() == null) {
+            return List.of();
+        }
+        return results.getMappedResults().stream()
+                .map(this::toBucketDataPoint)
+                .collect(Collectors.toList());
+    }
+
+    private List<BucketDataPoint> queryHourlyRollup(String roomId, Instant start, Instant end) {
+        Query query = Query.query(
+                        Criteria.where("roomId").is(roomId)
+                                .and("bucketTime").gte(start).lte(end))
+                .with(Sort.by(Sort.Direction.ASC, "bucketTime"));
+        List<TelemetryHourlyRecord> rows = mongoTemplate.find(query, TelemetryHourlyRecord.class);
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        return rows.stream().map(this::fromHourlyRecord).collect(Collectors.toList());
+    }
+
+    private List<BucketDataPoint> queryDailyRollup(String roomId, Instant start, Instant end) {
+        Query query = Query.query(
+                        Criteria.where("roomId").is(roomId)
+                                .and("bucketTime").gte(start).lte(end))
+                .with(Sort.by(Sort.Direction.ASC, "bucketTime"));
+        List<TelemetryDailyRecord> rows = mongoTemplate.find(query, TelemetryDailyRecord.class);
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        return rows.stream().map(this::fromDailyRecord).collect(Collectors.toList());
+    }
+
+    private List<BucketDataPoint> mergeBucketPoints(
+            List<BucketDataPoint> rollupPoints,
+            List<BucketDataPoint> tailPoints) {
+        Map<Instant, BucketDataPoint> merged = new LinkedHashMap<>();
+        for (BucketDataPoint pt : rollupPoints) {
+            if (pt != null && pt.getBucketTime() != null) {
+                merged.put(pt.getBucketTime(), pt);
+            }
+        }
+        for (BucketDataPoint pt : tailPoints) {
+            if (pt != null && pt.getBucketTime() != null) {
+                merged.put(pt.getBucketTime(), pt);
+            }
+        }
+        List<BucketDataPoint> sorted = new ArrayList<>(merged.values());
+        sorted.sort(Comparator.comparing(BucketDataPoint::getBucketTime));
+        return sorted;
+    }
+
+    private BucketDataPoint fromHourlyRecord(TelemetryHourlyRecord rec) {
+        return BucketDataPoint.builder()
+                .bucketTime(rec.getBucketTime())
+                .sampleCount(rec.getSampleCount() != null ? rec.getSampleCount() : 0L)
+                .comfortScoreAvg(roundTo2Decimals(rec.getComfortScoreAvg()))
+                .comfortScoreMin(roundTo2Decimals(rec.getComfortScoreMin()))
+                .comfortScoreMax(roundTo2Decimals(rec.getComfortScoreMax()))
+                .tempAvg(roundTo2Decimals(rec.getTempAvg()))
+                .tempMin(roundTo2Decimals(rec.getTempMin()))
+                .tempMax(roundTo2Decimals(rec.getTempMax()))
+                .humidityAvg(roundTo2Decimals(rec.getHumidityAvg()))
+                .humidityMin(roundTo2Decimals(rec.getHumidityMin()))
+                .humidityMax(roundTo2Decimals(rec.getHumidityMax()))
+                .noiseAvg(roundTo2Decimals(rec.getNoiseAvg()))
+                .noiseMin(roundTo2Decimals(rec.getNoiseMin()))
+                .noiseMax(roundTo2Decimals(rec.getNoiseMax()))
+                .pm25Avg(roundTo2Decimals(rec.getPm25Avg()))
+                .pm25Min(roundTo2Decimals(rec.getPm25Min()))
+                .pm25Max(roundTo2Decimals(rec.getPm25Max()))
+                .luxAvg(roundTo2Decimals(rec.getLuxAvg()))
+                .luxMin(roundTo2Decimals(rec.getLuxMin()))
+                .luxMax(roundTo2Decimals(rec.getLuxMax()))
+                .co2Avg(roundTo2Decimals(rec.getCo2Avg()))
+                .co2Min(roundTo2Decimals(rec.getCo2Min()))
+                .co2Max(roundTo2Decimals(rec.getCo2Max()))
+                .build();
+    }
+
+    private BucketDataPoint fromDailyRecord(TelemetryDailyRecord rec) {
+        return BucketDataPoint.builder()
+                .bucketTime(rec.getBucketTime())
+                .sampleCount(rec.getSampleCount() != null ? rec.getSampleCount() : 0L)
+                .comfortScoreAvg(roundTo2Decimals(rec.getComfortScoreAvg()))
+                .comfortScoreMin(roundTo2Decimals(rec.getComfortScoreMin()))
+                .comfortScoreMax(roundTo2Decimals(rec.getComfortScoreMax()))
+                .tempAvg(roundTo2Decimals(rec.getTempAvg()))
+                .tempMin(roundTo2Decimals(rec.getTempMin()))
+                .tempMax(roundTo2Decimals(rec.getTempMax()))
+                .humidityAvg(roundTo2Decimals(rec.getHumidityAvg()))
+                .humidityMin(roundTo2Decimals(rec.getHumidityMin()))
+                .humidityMax(roundTo2Decimals(rec.getHumidityMax()))
+                .noiseAvg(roundTo2Decimals(rec.getNoiseAvg()))
+                .noiseMin(roundTo2Decimals(rec.getNoiseMin()))
+                .noiseMax(roundTo2Decimals(rec.getNoiseMax()))
+                .pm25Avg(roundTo2Decimals(rec.getPm25Avg()))
+                .pm25Min(roundTo2Decimals(rec.getPm25Min()))
+                .pm25Max(roundTo2Decimals(rec.getPm25Max()))
+                .luxAvg(roundTo2Decimals(rec.getLuxAvg()))
+                .luxMin(roundTo2Decimals(rec.getLuxMin()))
+                .luxMax(roundTo2Decimals(rec.getLuxMax()))
+                .co2Avg(roundTo2Decimals(rec.getCo2Avg()))
+                .co2Min(roundTo2Decimals(rec.getCo2Min()))
+                .co2Max(roundTo2Decimals(rec.getCo2Max()))
                 .build();
     }
 
@@ -210,8 +423,12 @@ public class TelemetryService {
 
         AggregationOperation groupStage = context -> new Document("$group", groupFields);
         AggregationOperation sortStage = context -> new Document("$sort", new Document("_id", 1));
+        AggregationOptions options = AggregationOptions.builder()
+                .allowDiskUse(true)
+                .maxTime(AGGREGATION_MAX_TIME)
+                .build();
 
-        return Aggregation.newAggregation(matchStage, groupStage, sortStage);
+        return Aggregation.newAggregation(matchStage, groupStage, sortStage).withOptions(options);
     }
 
     private BucketDataPoint toBucketDataPoint(Document doc) {

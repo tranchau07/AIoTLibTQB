@@ -1,6 +1,8 @@
 package com.example.AIoTLibTQB.service;
 
 import com.example.AIoTLibTQB.dto.response.TelemetryResponse;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -8,8 +10,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 @Slf4j
 @Service
@@ -20,7 +22,10 @@ public class TelemetryConflationService {
     LatestTelemetryCache latestTelemetryCache;
     RealtimePublisher realtimePublisher;
 
-    Map<String, String> lastPublishedSignature = new ConcurrentHashMap<>();
+    Cache<String, String> lastPublishedSignature = Caffeine.newBuilder()
+            .maximumSize(2000)
+            .expireAfterAccess(Duration.ofHours(1))
+            .build();
 
     @Scheduled(fixedRateString = "${app.telemetry.conflation-ms:500}")
     public void conflateAndPublish() {
@@ -36,10 +41,9 @@ public class TelemetryConflationService {
                 continue;
             }
 
-            String signature = (telemetry.getId() != null ? telemetry.getId() : "") + ":" +
-                    (telemetry.getTimestamp() != null ? telemetry.getTimestamp().toString() : "");
+            String signature = buildSignature(telemetry);
 
-            String lastSig = lastPublishedSignature.get(roomId);
+            String lastSig = lastPublishedSignature.getIfPresent(roomId);
             if (!signature.equals(lastSig)) {
                 try {
                     realtimePublisher.publishRoomTelemetry(roomId, telemetry);
@@ -52,7 +56,39 @@ public class TelemetryConflationService {
         }
     }
 
+    private String buildSignature(TelemetryResponse t) {
+        StringBuilder sb = new StringBuilder(96);
+        sb.append(t.getId() != null ? t.getId() : "").append(':');
+        sb.append(t.getTimestamp() != null ? t.getTimestamp().toString() : "").append(':');
+        if (t.getComfortScore() != null && t.getComfortScore().getOverall() != null) {
+            sb.append(t.getComfortScore().getOverall());
+        }
+        sb.append(':');
+        if (t.getEnvironment() != null) {
+            sb.append(t.getEnvironment().getTemperature()).append(',')
+                    .append(t.getEnvironment().getHumidity()).append(',')
+                    .append(t.getEnvironment().getLux()).append(',')
+                    .append(t.getEnvironment().getCo2());
+        }
+        sb.append(':');
+        if (t.getAcoustics() != null) {
+            sb.append(t.getAcoustics().getNoiseAvg()).append(',')
+                    .append(t.getAcoustics().getNoisePeak());
+        }
+        sb.append(':');
+        if (t.getAirQuality() != null) {
+            sb.append(t.getAirQuality().getPm2_5());
+        }
+        return sb.toString();
+    }
+
+    public void removeRoomSignature(String roomId) {
+        if (roomId != null) {
+            lastPublishedSignature.invalidate(roomId);
+        }
+    }
+
     public void clearSignatures() {
-        lastPublishedSignature.clear();
+        lastPublishedSignature.invalidateAll();
     }
 }

@@ -24,6 +24,10 @@ public class TelemetryPayload {
     @JsonAlias("wifiRssi")
     Integer wifiRssi;
 
+    @JsonProperty("is_replay")
+    @JsonAlias("isReplay")
+    Boolean isReplay;
+
     TelemetryData data;
 
     @Data

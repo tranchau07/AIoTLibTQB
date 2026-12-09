@@ -1,8 +1,12 @@
 package com.example.AIoTLibTQB.configuration;
 
+import com.example.AIoTLibTQB.document.Device;
 import com.example.AIoTLibTQB.document.User;
+import com.example.AIoTLibTQB.repository.DeviceRepository;
 import com.example.AIoTLibTQB.repository.InvalidatedTokenRepository;
 import com.example.AIoTLibTQB.repository.UserRepository;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.oauth2.core.OAuth2Error;
@@ -13,25 +17,52 @@ import org.springframework.security.oauth2.jwt.*;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Optional;
 
 @Component
 public class CustomJwtDecoder implements JwtDecoder {
 
     private final NimbusJwtDecoder nimbusJwtDecoder;
+    private final Cache<String, Optional<User>> userCache = Caffeine.newBuilder()
+            .expireAfterWrite(Duration.ofSeconds(5))
+            .maximumSize(2000)
+            .build();
+    private final Cache<String, Optional<Device>> deviceCache = Caffeine.newBuilder()
+            .expireAfterWrite(Duration.ofSeconds(5))
+            .maximumSize(2000)
+            .build();
 
     public CustomJwtDecoder(
             @Value("${jwt.secret-key}") String secretKey,
             InvalidatedTokenRepository invalidatedTokenRepository) {
-        this(secretKey, invalidatedTokenRepository, null);
+        this(secretKey, invalidatedTokenRepository, null, null);
+    }
+
+    public CustomJwtDecoder(
+            @Value("${jwt.secret-key}") String secretKey,
+            InvalidatedTokenRepository invalidatedTokenRepository,
+            UserRepository userRepository) {
+        this(secretKey, invalidatedTokenRepository, userRepository, null);
     }
 
     @Autowired
     public CustomJwtDecoder(
             @Value("${jwt.secret-key}") String secretKey,
             InvalidatedTokenRepository invalidatedTokenRepository,
-            @Autowired(required = false) UserRepository userRepository) {
+            @Autowired(required = false) UserRepository userRepository,
+            @Autowired(required = false) DeviceRepository deviceRepository) {
 
-        SecretKeySpec secretKeySpec = new SecretKeySpec(secretKey.getBytes(), "HS512");
+        if (secretKey != null && secretKey.toUpperCase().contains("CHANGE_ME")) {
+            throw new IllegalStateException("JWT secret key must not contain placeholder value CHANGE_ME");
+        }
+        byte[] keyBytes = secretKey != null ? secretKey.getBytes(StandardCharsets.UTF_8) : new byte[0];
+        if (keyBytes.length < 64) {
+            throw new IllegalStateException("JWT secret key must be at least 64 bytes (512 bits) for HS512");
+        }
+
+        SecretKeySpec secretKeySpec = new SecretKeySpec(keyBytes, "HS512");
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(secretKeySpec)
                 .macAlgorithm(MacAlgorithm.HS512)
                 .build();
@@ -62,29 +93,69 @@ public class CustomJwtDecoder implements JwtDecoder {
         };
 
         OAuth2TokenValidator<Jwt> userRevocationValidator = jwt -> {
+            String tokenType = jwt.getClaimAsString("tokenType");
+            if ("DEVICE".equalsIgnoreCase(tokenType)) {
+                if (deviceRepository == null) {
+                    return OAuth2TokenValidatorResult.success();
+                }
+                String deviceId = jwt.getClaimAsString("deviceId");
+                String hardwareId = jwt.getSubject();
+                String lookupKey = (deviceId != null && !deviceId.isBlank()) ? "id:" + deviceId : "hw:" + hardwareId;
+                Optional<Device> deviceOpt = deviceCache.get(lookupKey, k -> {
+                    if (deviceId != null && !deviceId.isBlank()) {
+                        return deviceRepository.findById(deviceId);
+                    }
+                    return hardwareId != null && !hardwareId.isBlank()
+                            ? deviceRepository.findByHardwareId(hardwareId)
+                            : Optional.empty();
+                });
+                if (deviceOpt.isEmpty()) {
+                    return OAuth2TokenValidatorResult.failure(
+                            new OAuth2Error("invalid_token", "Device account no longer exists", null)
+                    );
+                }
+                Device device = deviceOpt.get();
+                if (!device.isActive()) {
+                    return OAuth2TokenValidatorResult.failure(
+                            new OAuth2Error("invalid_token", "Device account is disabled", null)
+                    );
+                }
+                if (device.getCredentialsUpdatedAt() != null && jwt.getIssuedAt() != null
+                        && jwt.getIssuedAt().isBefore(device.getCredentialsUpdatedAt())) {
+                    return OAuth2TokenValidatorResult.failure(
+                            new OAuth2Error("invalid_token", "Device token revoked due to credentials update", null)
+                    );
+                }
+                return OAuth2TokenValidatorResult.success();
+            }
+
             if (userRepository == null) {
                 return OAuth2TokenValidatorResult.success();
             }
-            String tokenType = jwt.getClaimAsString("tokenType");
             if (tokenType == null || "ACCESS".equalsIgnoreCase(tokenType)) {
                 String username = jwt.getSubject();
-                if (username != null) {
-                    var userOpt = userRepository.findByUsername(username);
-                    if (userOpt.isPresent()) {
-                        User user = userOpt.get();
-                        if (!user.isActive()) {
-                            return OAuth2TokenValidatorResult.failure(
-                                    new OAuth2Error("invalid_token", "User account is disabled", null)
-                            );
-                        }
-                        if (user.getCredentialsUpdatedAt() != null && jwt.getIssuedAt() != null) {
-                            if (jwt.getIssuedAt().isBefore(user.getCredentialsUpdatedAt())) {
-                                return OAuth2TokenValidatorResult.failure(
-                                        new OAuth2Error("invalid_token", "Token revoked due to credentials update", null)
-                                );
-                            }
-                        }
-                    }
+                if (username == null || username.isBlank()) {
+                    return OAuth2TokenValidatorResult.failure(
+                            new OAuth2Error("invalid_token", "Missing token subject", null)
+                    );
+                }
+                Optional<User> userOpt = userCache.get(username, userRepository::findByUsername);
+                if (userOpt.isEmpty()) {
+                    return OAuth2TokenValidatorResult.failure(
+                            new OAuth2Error("invalid_token", "User account no longer exists", null)
+                    );
+                }
+                User user = userOpt.get();
+                if (!user.isActive()) {
+                    return OAuth2TokenValidatorResult.failure(
+                            new OAuth2Error("invalid_token", "User account is disabled", null)
+                    );
+                }
+                if (user.getCredentialsUpdatedAt() != null && jwt.getIssuedAt() != null
+                        && jwt.getIssuedAt().isBefore(user.getCredentialsUpdatedAt())) {
+                    return OAuth2TokenValidatorResult.failure(
+                            new OAuth2Error("invalid_token", "Token revoked due to credentials update", null)
+                    );
                 }
             }
             return OAuth2TokenValidatorResult.success();

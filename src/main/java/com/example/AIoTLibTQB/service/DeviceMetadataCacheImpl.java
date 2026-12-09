@@ -68,6 +68,7 @@ public class DeviceMetadataCacheImpl implements DeviceMetadataCache {
                 .zoneId(device.getZoneId())
                 .deviceType(device.getDeviceType())
                 .isActive(device.isActive())
+                .connectionState(device.getConnectionState())
                 .build();
         cache.put(device.getHardwareId(), metadata);
         return metadata;

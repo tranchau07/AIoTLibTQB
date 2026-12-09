@@ -100,6 +100,7 @@ class TelemetrySanitizerServiceTest {
 
         TelemetryPayload.TelemetryData data2 = TelemetryPayload.TelemetryData.builder()
                 .acoustics(TelemetryPayload.AcousticsData.builder().noiseAvg(null).noisePeak(null).build())
+                .environment(TelemetryPayload.EnvironmentData.builder().temperature(25.0).build())
                 .build();
         TelemetrySanitizerService.SanitizedMetrics result2 = sanitizer.sanitize("device-1", data2);
 
@@ -168,12 +169,18 @@ class TelemetrySanitizerServiceTest {
         assertThat(rValid.getAcoustics().getNoisePeak()).isEqualTo(50.0);
 
         mutableClock.advance(java.time.Duration.ofSeconds(5));
-        var rNull = timedSanitizer.sanitize("dev-noise-2", noiseOnlyData(null));
+        var rNull = timedSanitizer.sanitize("dev-noise-2", TelemetryPayload.TelemetryData.builder()
+                .acoustics(TelemetryPayload.AcousticsData.builder().noise(null).build())
+                .environment(TelemetryPayload.EnvironmentData.builder().temperature(25.0).build())
+                .build());
         assertThat(rNull.getAcoustics().getNoiseAvg()).isEqualTo(50.0);
         assertThat(rNull.getAcoustics().getNoisePeak()).isNull();
 
         mutableClock.advance(java.time.Duration.ofSeconds(5));
-        var rOutOfBounds = timedSanitizer.sanitize("dev-noise-2", noiseOnlyData(999.0));
+        var rOutOfBounds = timedSanitizer.sanitize("dev-noise-2", TelemetryPayload.TelemetryData.builder()
+                .acoustics(TelemetryPayload.AcousticsData.builder().noise(999.0).build())
+                .environment(TelemetryPayload.EnvironmentData.builder().temperature(25.0).build())
+                .build());
         assertThat(rOutOfBounds.getAcoustics().getNoiseAvg()).isEqualTo(50.0);
         assertThat(rOutOfBounds.getAcoustics().getNoisePeak()).isNull();
 
@@ -258,7 +265,10 @@ class TelemetrySanitizerServiceTest {
         mutableClock.advance(java.time.Duration.ofSeconds(5));
         var emptyForwardFill = TelemetryPayload.TelemetryData.builder().build();
         var forwardFillOnlyResult = timedSanitizer.sanitize("dev-health-1", emptyForwardFill);
-        assertThat(forwardFillOnlyResult.getEnvironment()).isNotNull();
+        assertThat(forwardFillOnlyResult.getEnvironment()).isNull();
+        assertThat(forwardFillOnlyResult.getAcoustics()).isNull();
+        assertThat(forwardFillOnlyResult.getAirQuality()).isNull();
+        assertThat(forwardFillOnlyResult.isHasValidRawReading()).isFalse();
         assertThat(forwardFillOnlyResult.isHasOutOfBoundsSensor()).isFalse();
         assertThat(forwardFillOnlyResult.isAllValidReadings()).isFalse();
         assertThat(forwardFillOnlyResult.getMalfunctioningSensors()).isEmpty();
@@ -344,5 +354,58 @@ class TelemetrySanitizerServiceTest {
         assertThat(nextLiveResult.getEnvironment().getHumidity()).isNull();
         assertThat(nextLiveResult.getEnvironment().getCo2()).isEqualTo(540.0);
         assertThat(nextLiveResult.getAcoustics().getNoiseAvg()).isEqualTo(43.0);
+    }
+
+    @Test
+    @DisplayName("sanitize() - Ưu tiên noise_avg/noise_peak trước acoustics.noise và giữ noisePeak >= noiseAvg")
+    void sanitize_prefersEdgeNoiseAvgAndPeakOverSingleNoise() {
+        var data = TelemetryPayload.TelemetryData.builder()
+                .acoustics(TelemetryPayload.AcousticsData.builder()
+                        .noise(41.0)
+                        .noiseAvg(52.5)
+                        .noisePeak(78.4)
+                        .build())
+                .build();
+
+        var result = sanitizer.sanitize("dev-edge-1", data);
+
+        assertThat(result.isHasValidRawReading()).isTrue();
+        assertThat(result.getAcoustics()).isNotNull();
+        assertThat(result.getAcoustics().getNoiseAvg()).isEqualTo(52.5);
+        assertThat(result.getAcoustics().getNoisePeak()).isEqualTo(78.4);
+
+        var invertedPeak = TelemetryPayload.TelemetryData.builder()
+                .acoustics(TelemetryPayload.AcousticsData.builder()
+                        .noiseAvg(60.0)
+                        .noisePeak(55.0)
+                        .build())
+                .build();
+        var normalized = sanitizer.sanitize("dev-edge-2", invertedPeak);
+        assertThat(normalized.getAcoustics().getNoiseAvg()).isEqualTo(60.0);
+        assertThat(normalized.getAcoustics().getNoisePeak()).isEqualTo(60.0);
+    }
+
+    @Test
+    @DisplayName("sanitize() - Gói 100% OOB không forward-fill dữ liệu cũ nhưng vẫn giữ cờ malfunctioningSensors")
+    void sanitize_allOutOfBounds_blocksForwardFillButPreservesFaults() {
+        var mutableClock = new MutableClock(java.time.Instant.parse("2026-12-09T09:00:00Z"));
+        var timedSanitizer = new TelemetrySanitizerService(mutableClock);
+
+        timedSanitizer.sanitize("dev-oob-1", TelemetryPayload.TelemetryData.builder()
+                .environment(TelemetryPayload.EnvironmentData.builder().temperature(24.0).humidity(50.0).build())
+                .build());
+
+        mutableClock.advance(java.time.Duration.ofSeconds(5));
+        var allBroken = timedSanitizer.sanitize("dev-oob-1", TelemetryPayload.TelemetryData.builder()
+                .environment(TelemetryPayload.EnvironmentData.builder().temperature(-99.0).humidity(150.0).build())
+                .build());
+
+        assertThat(allBroken.isHasValidRawReading()).isFalse();
+        assertThat(allBroken.getEnvironment()).isNull();
+        assertThat(allBroken.getAcoustics()).isNull();
+        assertThat(allBroken.getAirQuality()).isNull();
+        assertThat(allBroken.isHasOutOfBoundsSensor()).isTrue();
+        assertThat(allBroken.getMalfunctioningSensors())
+                .containsExactlyInAnyOrder("env.temperature", "env.humidity");
     }
 }

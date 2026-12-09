@@ -9,10 +9,13 @@ import com.example.AIoTLibTQB.dto.mqtt.TelemetryPayload;
 import com.example.AIoTLibTQB.dto.response.TelemetryResponse;
 import com.example.AIoTLibTQB.repository.DeviceRepository;
 import com.example.AIoTLibTQB.repository.TelemetryRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.mongodb.client.result.UpdateResult;
+import io.github.bucket4j.Bandwidth;
+import io.github.bucket4j.Bucket;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -22,6 +25,8 @@ import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.integration.StaticMessageHeaderAccessor;
+import org.springframework.integration.acks.AcknowledgmentCallback;
 import org.springframework.integration.annotation.ServiceActivator;
 import org.springframework.integration.mqtt.support.MqttHeaders;
 import org.springframework.messaging.Message;
@@ -68,12 +73,28 @@ public class MqttMessageDispatcherService {
 
     private static final Duration LAST_SEEN_THROTTLE_WINDOW = Duration.ofSeconds(30);
     private static final Duration STALE_ALERT_EVALUATION_THRESHOLD = Duration.ofSeconds(60);
+    private static final Duration TELEMETRY_DEDUP_WINDOW = Duration.ofSeconds(60);
     private static final int MONGO_WRITE_PERMITS = 30;
     private static final long MONGO_ACQUIRE_TIMEOUT_MS = 3000;
+    private static final int MAX_LOG_PAYLOAD_LENGTH = 256;
+    private static final long MQTT_DEVICE_BURST_CAPACITY = 60;
+    private static final long MQTT_DEVICE_REFILL_PER_SEC = 10;
 
     @lombok.experimental.PackagePrivate
     Cache<String, Instant> lastSeenThrottleCache = Caffeine.newBuilder()
             .expireAfterWrite(LAST_SEEN_THROTTLE_WINDOW)
+            .maximumSize(10_000)
+            .build();
+
+    @lombok.experimental.PackagePrivate
+    Cache<String, Boolean> telemetryDedupCache = Caffeine.newBuilder()
+            .expireAfterWrite(TELEMETRY_DEDUP_WINDOW)
+            .maximumSize(50_000)
+            .build();
+
+    @lombok.experimental.PackagePrivate
+    Cache<String, Bucket> mqttDeviceRateLimitBuckets = Caffeine.newBuilder()
+            .expireAfterAccess(Duration.ofMinutes(10))
             .maximumSize(10_000)
             .build();
 
@@ -85,11 +106,13 @@ public class MqttMessageDispatcherService {
 
     @ServiceActivator(inputChannel = "mqttInboundChannel")
     public void dispatch(Message<?> message) {
+        AcknowledgmentCallback ack = StaticMessageHeaderAccessor.getAcknowledgmentCallback(message);
         String topic = (String) message.getHeaders().get(MqttHeaders.RECEIVED_TOPIC);
         Object rawPayload = message.getPayload();
 
         if (topic == null || rawPayload == null) {
             log.warn("Received MQTT message without topic or payload: {}", message);
+            acknowledgeIfPresent(ack);
             return;
         }
 
@@ -97,42 +120,109 @@ public class MqttMessageDispatcherService {
                 ? new String((byte[]) rawPayload, StandardCharsets.UTF_8)
                 : rawPayload.toString();
 
+        boolean shouldAck = true;
         try {
             Matcher statusMatcher = STATUS_TOPIC_PATTERN.matcher(topic);
             if (statusMatcher.matches()) {
                 String topicHardwareId = statusMatcher.group(1);
-                handleStatusMessage(topicHardwareId, payloadStr);
+                shouldAck = handleStatusMessage(topicHardwareId, payloadStr);
                 return;
             }
 
             Matcher telemetryMatcher = TELEMETRY_TOPIC_PATTERN.matcher(topic);
             if (telemetryMatcher.matches()) {
                 String topicHardwareId = telemetryMatcher.group(1);
-                handleTelemetryMessage(topicHardwareId, payloadStr);
+                shouldAck = handleTelemetryMessage(topicHardwareId, payloadStr);
                 return;
             }
 
             log.debug("Ignored unrecognized MQTT topic: {}", topic);
 
         } catch (Exception e) {
+            shouldAck = false;
             log.error("Failed to parse/process MQTT message from topic '{}': payload='{}', error: {}",
-                    topic, payloadStr, e.getMessage(), e);
+                    topic, truncateForLog(payloadStr), e.getMessage(), e);
+        } finally {
+            if (shouldAck) {
+                acknowledgeIfPresent(ack);
+            }
         }
     }
 
-    private void handleStatusMessage(String topicHardwareId, String payloadStr) {
+    private void acknowledgeIfPresent(AcknowledgmentCallback ack) {
+        if (ack != null) {
+            ack.acknowledge();
+        }
+    }
+
+    private boolean consumeDeviceRateLimit(String topicHardwareId) {
+        Bucket bucket = mqttDeviceRateLimitBuckets.get(topicHardwareId, k -> createMqttDeviceBucket());
+        if (!bucket.tryConsume(1)) {
+            log.warn("MQTT per-device rate limit exceeded for hardwareId={}", topicHardwareId);
+            return false;
+        }
+        return true;
+    }
+
+    private Bucket createMqttDeviceBucket() {
+        Bandwidth limit = Bandwidth.builder()
+                .capacity(MQTT_DEVICE_BURST_CAPACITY)
+                .refillGreedy(MQTT_DEVICE_REFILL_PER_SEC, Duration.ofSeconds(1))
+                .build();
+        return Bucket.builder().addLimit(limit).build();
+    }
+
+    private String truncateForLog(String value) {
+        if (value == null) {
+            return "";
+        }
+        if (value.length() <= MAX_LOG_PAYLOAD_LENGTH) {
+            return value;
+        }
+        return value.substring(0, MAX_LOG_PAYLOAD_LENGTH) + "...(truncated)";
+    }
+
+    private boolean handleStatusMessage(String topicHardwareId, String payloadStr) {
         try {
             StatusPayload statusPayload = objectMapper.readValue(payloadStr, StatusPayload.class);
             String hardwareId = topicHardwareId;
 
-            if (statusPayload.getHardwareId() != null && !statusPayload.getHardwareId().isBlank()
-                    && !statusPayload.getHardwareId().equals(topicHardwareId)) {
-                log.warn("Hardware ID spoofing/mismatch detected in status payload: topic='{}', payload='{}'",
+            if (statusPayload.getHardwareId() == null || statusPayload.getHardwareId().isBlank()
+                    || !statusPayload.getHardwareId().equals(topicHardwareId)) {
+                log.warn("Hardware ID missing or mismatch detected in status payload: topic='{}', payload='{}'",
                         topicHardwareId, statusPayload.getHardwareId());
-                return;
+                return true;
             }
 
-            boolean isOffline = "offline".equalsIgnoreCase(statusPayload.getStatus());
+            if (!consumeDeviceRateLimit(topicHardwareId)) {
+                return true;
+            }
+
+            String rawStatus = statusPayload.getStatus();
+            boolean isOffline;
+            if ("offline".equalsIgnoreCase(rawStatus)) {
+                isOffline = true;
+            } else if ("online".equalsIgnoreCase(rawStatus)) {
+                isOffline = false;
+            } else {
+                log.warn("Ignored invalid status value '{}' for hardwareId={}", rawStatus, hardwareId);
+                return true;
+            }
+
+            DeviceMetadata metadata = deviceMetadataCache.get(hardwareId).orElse(null);
+            if (metadata == null) {
+                log.info("Status received from unregistered device: hardwareId={}, status={}",
+                        hardwareId, rawStatus);
+                discoveredDeviceService.recordDiscovered(hardwareId, null);
+                return true;
+            }
+
+            if (!metadata.isActive()) {
+                log.warn("Status rejected from inactive device: id={}, hardwareId={}, status={}",
+                        metadata.getId(), hardwareId, rawStatus);
+                return true;
+            }
+
             Query query = Query.query(Criteria.where("hardwareId").is(hardwareId));
             Update update = new Update();
 
@@ -154,85 +244,85 @@ public class MqttMessageDispatcherService {
             if (result.getMatchedCount() > 0) {
                 deviceMetadataCache.invalidate(hardwareId);
                 log.info("Device status updated: hardwareId={}, status={}, reason={}",
-                        hardwareId, statusPayload.getStatus(), statusPayload.getReason());
+                        hardwareId, rawStatus, statusPayload.getReason());
 
                 if (alertService != null) {
-                    DeviceMetadata metadata = deviceMetadataCache.get(hardwareId).orElse(null);
-                    if (metadata != null && metadata.isActive()) {
-                        if (isOffline) {
-                            alertService.triggerDeviceOfflineAlert(metadata.getId(), metadata.getHardwareId(), metadata.getRoomId(), metadata.getZoneId());
-                            if (deviceWatchdogService != null) {
-                                deviceWatchdogService.recordOfflineDevice(hardwareId);
-                            }
-                        } else {
-                            alertService.resolveDeviceOfflineAlert(hardwareId);
+                    if (isOffline) {
+                        alertService.triggerDeviceOfflineAlert(metadata.getId(), metadata.getHardwareId(), metadata.getRoomId(), metadata.getZoneId());
+                        if (deviceWatchdogService != null) {
+                            deviceWatchdogService.recordOfflineDevice(hardwareId);
                         }
+                    } else {
+                        if (deviceWatchdogService != null) {
+                            deviceWatchdogService.removeOfflineDevice(hardwareId);
+                        }
+                        alertService.resolveDeviceOfflineAlert(hardwareId);
                     }
                 }
             } else {
                 log.info("Status received from unregistered device: hardwareId={}, status={}",
-                        hardwareId, statusPayload.getStatus());
+                        hardwareId, rawStatus);
                 discoveredDeviceService.recordDiscovered(hardwareId, null);
             }
+            return true;
 
+        } catch (JsonProcessingException e) {
+            log.error("Malformed status JSON for hardwareId={}: payload='{}', error: {}",
+                    topicHardwareId, truncateForLog(payloadStr), e.getMessage());
+            return true;
         } catch (Exception e) {
-            log.error("Error handling status message for hardwareId={}: {}", topicHardwareId, e.getMessage(), e);
+            log.error("Error handling status message for hardwareId={}: payload='{}', error: {}",
+                    topicHardwareId, truncateForLog(payloadStr), e.getMessage(), e);
+            return false;
         }
     }
 
-    private void handleTelemetryMessage(String topicHardwareId, String payloadStr) {
+    private boolean handleTelemetryMessage(String topicHardwareId, String payloadStr) {
+        String dedupKey = null;
         try {
             TelemetryPayload telemetryPayload = objectMapper.readValue(payloadStr, TelemetryPayload.class);
             String hardwareId = topicHardwareId;
 
-            if (telemetryPayload.getHardwareId() != null && !telemetryPayload.getHardwareId().isBlank()
-                    && !telemetryPayload.getHardwareId().equals(topicHardwareId)) {
-                log.warn("Hardware ID spoofing/mismatch detected in telemetry payload: topic='{}', payload='{}'",
+            if (telemetryPayload.getHardwareId() == null || telemetryPayload.getHardwareId().isBlank()
+                    || !telemetryPayload.getHardwareId().equals(topicHardwareId)) {
+                log.warn("Hardware ID missing or mismatch detected in telemetry payload: topic='{}', payload='{}'",
                         topicHardwareId, telemetryPayload.getHardwareId());
-                return;
+                return true;
             }
+
+            if (!consumeDeviceRateLimit(topicHardwareId)) {
+                return true;
+            }
+
+            Integer sanitizedWifiRssi = sanitizeWifiRssi(telemetryPayload.getWifiRssi());
 
             DeviceMetadata device = deviceMetadataCache.get(hardwareId).orElse(null);
 
             if (device == null) {
-                discoveredDeviceService.recordDiscovered(hardwareId, telemetryPayload.getWifiRssi());
+                discoveredDeviceService.recordDiscovered(hardwareId, sanitizedWifiRssi);
                 log.debug("Telemetry dropped & recorded into discovery queue: hardwareId={}", hardwareId);
-                return;
+                return true;
             }
 
             if (!device.isActive()) {
                 log.warn("Telemetry rejected from inactive device: id={}, hardwareId={}", device.getId(), hardwareId);
-                return;
+                return true;
             }
 
             Instant now = Instant.now();
-            Instant timestamp = parseAndNormalizeTimestamp(telemetryPayload.getTimestamp(), now, hardwareId);
-            boolean isStalePacket = Duration.between(timestamp, now).compareTo(STALE_ALERT_EVALUATION_THRESHOLD) > 0;
+            Long rawTimestamp = telemetryPayload.getTimestamp();
+            Instant timestamp = parseAndNormalizeTimestamp(rawTimestamp, now, hardwareId);
+            boolean isReplayWithoutValidTs = Boolean.TRUE.equals(telemetryPayload.getIsReplay())
+                    && (rawTimestamp == null || rawTimestamp <= 0);
+            boolean isStalePacket = isReplayWithoutValidTs
+                    || Duration.between(timestamp, now).compareTo(STALE_ALERT_EVALUATION_THRESHOLD) > 0;
 
-            boolean restoredOnline = false;
-            if (deviceWatchdogService != null) {
-                restoredOnline = deviceWatchdogService.handleIncomingTelemetry(hardwareId);
-            }
-
-            if (restoredOnline) {
-                lastSeenThrottleCache.put(hardwareId, Instant.now());
-            } else {
-
-                Instant lastSeenUpdate = lastSeenThrottleCache.getIfPresent(hardwareId);
-                if (lastSeenUpdate == null) {
-                    Update update = new Update().set("lastSeenAt", Instant.now());
-                    if (deviceWatchdogService == null) {
-                        update.set("connectionState", "ONLINE");
-                    }
-                    if (!isStalePacket && telemetryPayload.getWifiRssi() != null) {
-                        update.set("lastWifiRssi", telemetryPayload.getWifiRssi());
-                    }
-                    mongoTemplate.updateFirst(
-                            Query.query(Criteria.where("hardwareId").is(hardwareId)),
-                            update,
-                            Device.class
-                    );
-                    lastSeenThrottleCache.put(hardwareId, Instant.now());
+            if (rawTimestamp != null && rawTimestamp > 0) {
+                dedupKey = hardwareId + ":" + timestamp.toEpochMilli();
+                if (telemetryDedupCache.asMap().putIfAbsent(dedupKey, Boolean.TRUE) != null) {
+                    log.debug("Duplicate QoS 1 telemetry ignored: hardwareId={}, ts={}", hardwareId, timestamp);
+                    dedupKey = null;
+                    return true;
                 }
             }
 
@@ -241,6 +331,7 @@ public class MqttMessageDispatcherService {
                     : telemetrySanitizerService.sanitize(device.getId(), telemetryPayload.getData());
 
             boolean emptyCleanMetrics = isEmptyMetrics(sanitized);
+            boolean hasValidRawReading = sanitized != null && sanitized.isHasValidRawReading();
             boolean hasOutOfBoundsSensor = sanitized != null && sanitized.isHasOutOfBoundsSensor();
             boolean allValidReadings = sanitized != null && sanitized.isAllValidReadings();
 
@@ -256,17 +347,55 @@ public class MqttMessageDispatcherService {
                 );
             }
 
-            if (emptyCleanMetrics) {
+            if (emptyCleanMetrics || !hasValidRawReading) {
                 log.debug("Discarded empty telemetry record with no valid metrics: hardwareId={}", hardwareId);
-                return;
+                return true;
             }
 
-            if (alertService != null && !isStalePacket) {
-                TelemetryPayload.TelemetryData cleanData = toTelemetryData(sanitized);
-                alertService.evaluateTelemetry(device.getId(), device.getHardwareId(), device.getRoomId(), device.getZoneId(), cleanData);
-            } else if (isStalePacket) {
-                log.debug("Skipped FSM alert evaluation for stale buffered telemetry: hardwareId={}, packetTs={}, now={}",
-                        hardwareId, timestamp, now);
+            boolean restoredOnline = false;
+            if (deviceWatchdogService != null) {
+                restoredOnline = (!isStalePacket && sanitizedWifiRssi != null)
+                        ? deviceWatchdogService.handleIncomingTelemetry(hardwareId, sanitizedWifiRssi)
+                        : deviceWatchdogService.handleIncomingTelemetry(hardwareId);
+            }
+            boolean metadataWasOffline = "OFFLINE".equalsIgnoreCase(device.getConnectionState());
+
+            if (restoredOnline) {
+                lastSeenThrottleCache.put(hardwareId, Instant.now());
+            } else if (metadataWasOffline) {
+                Update recoveryUpdate = new Update()
+                        .set("connectionState", "ONLINE")
+                        .set("lastSeenAt", Instant.now());
+                if (!isStalePacket && sanitizedWifiRssi != null) {
+                    recoveryUpdate.set("lastWifiRssi", sanitizedWifiRssi);
+                }
+                mongoTemplate.updateFirst(
+                        Query.query(Criteria.where("hardwareId").is(hardwareId)),
+                        recoveryUpdate,
+                        Device.class
+                );
+                if (alertService != null) {
+                    alertService.resolveDeviceOfflineAlert(hardwareId);
+                }
+                deviceMetadataCache.invalidate(hardwareId);
+                lastSeenThrottleCache.put(hardwareId, Instant.now());
+            } else {
+                Instant lastSeenUpdate = lastSeenThrottleCache.getIfPresent(hardwareId);
+                if (lastSeenUpdate == null) {
+                    Update update = new Update().set("lastSeenAt", Instant.now());
+                    if (deviceWatchdogService == null) {
+                        update.set("connectionState", "ONLINE");
+                    }
+                    if (!isStalePacket && sanitizedWifiRssi != null) {
+                        update.set("lastWifiRssi", sanitizedWifiRssi);
+                    }
+                    mongoTemplate.updateFirst(
+                            Query.query(Criteria.where("hardwareId").is(hardwareId)),
+                            update,
+                            Device.class
+                    );
+                    lastSeenThrottleCache.put(hardwareId, Instant.now());
+                }
             }
 
             ComfortScoreRecord comfortScore = comfortScoreService.calculateForRoom(sanitized, device.getRoomId());
@@ -282,44 +411,72 @@ public class MqttMessageDispatcherService {
                     .airQuality(sanitized.getAirQuality())
                     .environment(sanitized.getEnvironment())
                     .comfortScore(comfortScore)
-                    .wifiRssi(telemetryPayload.getWifiRssi())
+                    .wifiRssi(sanitizedWifiRssi)
                     .build();
 
             boolean acquired = false;
+            boolean persisted = false;
             try {
                 acquired = mongoWriteSemaphore.tryAcquire(MONGO_ACQUIRE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
                 if (!acquired) {
                     log.warn("MongoDB write throttled: semaphore acquisition timed out after {}ms for hardwareId={}",
                             MONGO_ACQUIRE_TIMEOUT_MS, hardwareId);
-                    return;
+                    invalidateDedup(dedupKey);
+                    return false;
                 }
                 telemetryRepository.save(record);
-                if (!isStalePacket && latestTelemetryCache != null && device.getRoomId() != null) {
-                    TelemetryResponse response = TelemetryResponse.builder()
-                            .id(record.getId())
-                            .timestamp(record.getTimestamp())
-                            .metadata(record.getMetadata())
-                            .acoustics(record.getAcoustics())
-                            .airQuality(record.getAirQuality())
-                            .environment(record.getEnvironment())
-                            .comfortScore(record.getComfortScore())
-                            .wifiRssi(record.getWifiRssi())
-                            .build();
-                    latestTelemetryCache.putRoomTelemetry(device.getRoomId(), response);
-                }
+                persisted = true;
                 log.debug("Saved telemetry record for device: hardwareId={}, roomId={}, ts={}",
                         hardwareId, device.getRoomId(), timestamp);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 log.warn("Interrupted while waiting for MongoDB write semaphore for hardwareId={}: {}", hardwareId, e.getMessage());
+                invalidateDedup(dedupKey);
+                return false;
             } finally {
                 if (acquired) {
                     mongoWriteSemaphore.release();
                 }
             }
 
+            if (persisted && alertService != null && !isStalePacket) {
+                TelemetryPayload.TelemetryData cleanData = toTelemetryData(sanitized);
+                alertService.evaluateTelemetry(device.getId(), device.getHardwareId(), device.getRoomId(), device.getZoneId(), cleanData);
+            } else if (isStalePacket) {
+                log.debug("Skipped FSM alert evaluation for stale buffered telemetry: hardwareId={}, packetTs={}, now={}",
+                        hardwareId, timestamp, now);
+            }
+
+            if (persisted && !isStalePacket && latestTelemetryCache != null && device.getRoomId() != null) {
+                TelemetryResponse response = TelemetryResponse.builder()
+                        .id(record.getId())
+                        .timestamp(record.getTimestamp())
+                        .metadata(record.getMetadata())
+                        .acoustics(record.getAcoustics())
+                        .airQuality(record.getAirQuality())
+                        .environment(record.getEnvironment())
+                        .comfortScore(record.getComfortScore())
+                        .wifiRssi(record.getWifiRssi())
+                        .build();
+                latestTelemetryCache.putRoomTelemetry(device.getRoomId(), response);
+            }
+            return persisted;
+
+        } catch (JsonProcessingException e) {
+            log.error("Malformed telemetry JSON for hardwareId={}: payload='{}', error: {}",
+                    topicHardwareId, truncateForLog(payloadStr), e.getMessage());
+            return true;
         } catch (Exception e) {
-            log.error("Error handling telemetry message for hardwareId={}: {}", topicHardwareId, e.getMessage(), e);
+            invalidateDedup(dedupKey);
+            log.error("Error handling telemetry message for hardwareId={}: payload='{}', error: {}",
+                    topicHardwareId, truncateForLog(payloadStr), e.getMessage(), e);
+            return false;
+        }
+    }
+
+    private void invalidateDedup(String dedupKey) {
+        if (dedupKey != null) {
+            telemetryDedupCache.invalidate(dedupKey);
         }
     }
 
@@ -391,5 +548,12 @@ public class MqttMessageDispatcherService {
         return sanitized.getAcoustics() == null
                 && sanitized.getAirQuality() == null
                 && sanitized.getEnvironment() == null;
+    }
+
+    private Integer sanitizeWifiRssi(Integer rawRssi) {
+        if (rawRssi == null || rawRssi < -120 || rawRssi > 0) {
+            return null;
+        }
+        return rawRssi;
     }
 }

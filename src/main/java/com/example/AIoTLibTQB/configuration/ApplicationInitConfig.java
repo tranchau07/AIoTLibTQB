@@ -11,6 +11,7 @@ import lombok.AccessLevel;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -33,6 +34,7 @@ public class ApplicationInitConfig {
     PermissionRepository permissionRepository;
     Environment          environment;
     RoleService          roleService;
+    boolean              syncExistingRoles;
 
     public ApplicationInitConfig(
             PasswordEncoder passwordEncoder,
@@ -40,7 +42,17 @@ public class ApplicationInitConfig {
             RoleRepository roleRepository,
             PermissionRepository permissionRepository,
             Environment environment) {
-        this(passwordEncoder, userRepository, roleRepository, permissionRepository, environment, null);
+        this(passwordEncoder, userRepository, roleRepository, permissionRepository, environment, null, true);
+    }
+
+    public ApplicationInitConfig(
+            PasswordEncoder passwordEncoder,
+            UserRepository userRepository,
+            RoleRepository roleRepository,
+            PermissionRepository permissionRepository,
+            Environment environment,
+            RoleService roleService) {
+        this(passwordEncoder, userRepository, roleRepository, permissionRepository, environment, roleService, true);
     }
 
     @Autowired
@@ -50,13 +62,15 @@ public class ApplicationInitConfig {
             RoleRepository roleRepository,
             PermissionRepository permissionRepository,
             Environment environment,
-            @Autowired(required = false) RoleService roleService) {
+            @Autowired(required = false) RoleService roleService,
+            @Value("${app.seed.sync-existing-roles:true}") boolean syncExistingRoles) {
         this.passwordEncoder = passwordEncoder;
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.permissionRepository = permissionRepository;
         this.environment = environment;
         this.roleService = roleService;
+        this.syncExistingRoles = syncExistingRoles;
     }
 
     @Bean
@@ -198,14 +212,15 @@ public class ApplicationInitConfig {
 
             for (RoleDef def : roleDefs) {
                 Set<Permission> perms = permsOf.apply(def.permissions());
-                Role role = roleRepository.findById(def.name())
+                Optional<Role> existingOpt = roleRepository.findById(def.name());
+                if (existingOpt.isPresent() && !syncExistingRoles) {
+                    continue;
+                }
+                boolean isNewRole = existingOpt.isEmpty();
+                Role role = existingOpt
                         .map(existing -> {
                             existing.setDescription(def.description());
-                            Set<Permission> mergedPerms = new HashSet<>(perms);
-                            if (existing.getPermissions() != null) {
-                                mergedPerms.addAll(existing.getPermissions());
-                            }
-                            existing.setPermissions(mergedPerms);
+                            existing.setPermissions(new HashSet<>(perms));
                             return existing;
                         })
                         .orElseGet(() -> Role.builder()
@@ -215,7 +230,7 @@ public class ApplicationInitConfig {
                                 .build());
                 Role savedRole = roleRepository.save(role);
                 Role targetToSync = savedRole != null ? savedRole : role;
-                if (roleService != null) {
+                if (roleService != null && (syncExistingRoles || isNewRole)) {
                     roleService.syncRoleInUsers(targetToSync);
                 }
                 log.info("Synchronized role: {} ({} permissions)", def.name(), role.getPermissions().size());
@@ -226,10 +241,11 @@ public class ApplicationInitConfig {
 
             userRepository.findByUsername("admin").ifPresentOrElse(
                     adminUser -> {
-
-                        adminUser.setRoles(new HashSet<>(Set.of(adminRole)));
-                        userRepository.save(adminUser);
-                        log.info("Synchronized admin user with updated ADMIN role & permissions");
+                        if (syncExistingRoles || adminUser.getRoles() == null || adminUser.getRoles().isEmpty()) {
+                            adminUser.setRoles(new HashSet<>(Set.of(adminRole)));
+                            userRepository.save(adminUser);
+                            log.info("Synchronized admin user with updated ADMIN role & permissions");
+                        }
                     },
                     () -> {
                         String configuredPassword = environment != null
@@ -243,6 +259,12 @@ public class ApplicationInitConfig {
                         }
 
                         if (!configuredPassword.isEmpty()) {
+                            String[] activeProfiles = environment != null ? environment.getActiveProfiles() : null;
+                            boolean isTestProfile = activeProfiles != null && Arrays.stream(activeProfiles)
+                                    .anyMatch(p -> p.equalsIgnoreCase("test"));
+                            if (!isTestProfile && configuredPassword.toUpperCase().contains("CHANGE_ME")) {
+                                throw new IllegalStateException("CRITICAL SECURITY ERROR: INITIAL_ADMIN_PASSWORD must not contain placeholder CHANGE_ME!");
+                            }
                             User adminUser = User.builder()
                                     .username("admin")
                                     .password(passwordEncoder.encode(configuredPassword))
@@ -252,10 +274,10 @@ public class ApplicationInitConfig {
                             userRepository.save(adminUser);
                             log.info("Admin account 'admin' initialized successfully via environment configuration.");
                         } else {
-                            boolean isProduction = environment != null && Arrays.stream(environment.getActiveProfiles())
-                                    .anyMatch(p -> p.equalsIgnoreCase("prod") || p.equalsIgnoreCase("production"));
+                            boolean isDevOrLocal = environment != null && Arrays.stream(environment.getActiveProfiles())
+                                    .anyMatch(p -> p.equalsIgnoreCase("dev") || p.equalsIgnoreCase("local") || p.equalsIgnoreCase("test"));
 
-                            if (isProduction) {
+                            if (!isDevOrLocal) {
                                 log.error("=================================================================================");
                                 log.error(" [CRITICAL SECURITY VIOLATION] INITIAL_ADMIN_PASSWORD is required in production!");
                                 log.error(" Application startup aborted to prevent unauthorized access.");
@@ -271,20 +293,11 @@ public class ApplicationInitConfig {
                                     .roles(new HashSet<>(Set.of(adminRole)))
                                     .build();
                             userRepository.save(adminUser);
-                            boolean isDevOrLocal = environment != null && (
-                                    environment.getActiveProfiles().length == 0 ||
-                                    Arrays.stream(environment.getActiveProfiles())
-                                            .anyMatch(p -> p.equalsIgnoreCase("dev") || p.equalsIgnoreCase("local") || p.equalsIgnoreCase("test"))
-                            );
                             log.warn("================================================================================");
                             log.warn(" [SECURITY WARNING] No INITIAL_ADMIN_PASSWORD provided for local/dev environment!");
                             log.warn(" A temporary admin account has been created:");
                             log.warn("   Username: admin");
-                            if (isDevOrLocal) {
-                                log.warn("   Password: {}", generatedPassword);
-                            } else {
-                                log.warn("   Password generated dynamically. Set INITIAL_ADMIN_PASSWORD for permanent credentials.");
-                            }
+                            log.warn("   Password: {}", generatedPassword);
                             log.warn(" Please change this password immediately after login or set INITIAL_ADMIN_PASSWORD.");
                             log.warn("================================================================================");
                         }

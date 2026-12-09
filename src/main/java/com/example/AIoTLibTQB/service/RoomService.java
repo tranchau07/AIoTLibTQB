@@ -21,6 +21,7 @@ import com.example.AIoTLibTQB.repository.RoomFurnitureLayoutRepository;
 import com.example.AIoTLibTQB.repository.RoomRepository;
 import lombok.AccessLevel;
 import lombok.experimental.FieldDefaults;
+import lombok.experimental.NonFinal;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -28,6 +29,9 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 
@@ -36,6 +40,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -49,6 +54,23 @@ public class RoomService {
     LatestTelemetryCache latestTelemetryCache;
     AlertRuleEngine alertRuleEngine;
     RoomFurnitureLayoutRepository roomFurnitureLayoutRepository;
+    ZoneAccessService zoneAccessService;
+
+    @NonFinal
+    MongoTemplate mongoTemplate;
+
+    @NonFinal
+    TelemetryConflationService telemetryConflationService;
+
+    @Autowired(required = false)
+    public void setMongoTemplate(MongoTemplate mongoTemplate) {
+        this.mongoTemplate = mongoTemplate;
+    }
+
+    @Autowired(required = false)
+    public void setTelemetryConflationService(TelemetryConflationService telemetryConflationService) {
+        this.telemetryConflationService = telemetryConflationService;
+    }
 
     @Autowired
     public RoomService(RoomRepository roomRepository,
@@ -56,13 +78,24 @@ public class RoomService {
                        @Autowired(required = false) ComfortScoreService comfortScoreService,
                        @Autowired(required = false) LatestTelemetryCache latestTelemetryCache,
                        @Autowired(required = false) AlertRuleEngine alertRuleEngine,
-                       @Autowired(required = false) RoomFurnitureLayoutRepository roomFurnitureLayoutRepository) {
+                       @Autowired(required = false) RoomFurnitureLayoutRepository roomFurnitureLayoutRepository,
+                       @Autowired(required = false) ZoneAccessService zoneAccessService) {
         this.roomRepository = roomRepository;
         this.deviceRepository = deviceRepository;
         this.comfortScoreService = comfortScoreService;
         this.latestTelemetryCache = latestTelemetryCache;
         this.alertRuleEngine = alertRuleEngine;
         this.roomFurnitureLayoutRepository = roomFurnitureLayoutRepository;
+        this.zoneAccessService = zoneAccessService;
+    }
+
+    public RoomService(RoomRepository roomRepository,
+                       DeviceRepository deviceRepository,
+                       ComfortScoreService comfortScoreService,
+                       LatestTelemetryCache latestTelemetryCache,
+                       AlertRuleEngine alertRuleEngine,
+                       RoomFurnitureLayoutRepository roomFurnitureLayoutRepository) {
+        this(roomRepository, deviceRepository, comfortScoreService, latestTelemetryCache, alertRuleEngine, roomFurnitureLayoutRepository, null);
     }
 
     public RoomService(RoomRepository roomRepository,
@@ -70,18 +103,18 @@ public class RoomService {
                        ComfortScoreService comfortScoreService,
                        LatestTelemetryCache latestTelemetryCache,
                        AlertRuleEngine alertRuleEngine) {
-        this(roomRepository, deviceRepository, comfortScoreService, latestTelemetryCache, alertRuleEngine, null);
+        this(roomRepository, deviceRepository, comfortScoreService, latestTelemetryCache, alertRuleEngine, null, null);
     }
 
     public RoomService(RoomRepository roomRepository,
                        DeviceRepository deviceRepository,
                        ComfortScoreService comfortScoreService,
                        LatestTelemetryCache latestTelemetryCache) {
-        this(roomRepository, deviceRepository, comfortScoreService, latestTelemetryCache, null, null);
+        this(roomRepository, deviceRepository, comfortScoreService, latestTelemetryCache, null, null, null);
     }
 
     public RoomService(RoomRepository roomRepository, DeviceRepository deviceRepository) {
-        this(roomRepository, deviceRepository, null, null, null, null);
+        this(roomRepository, deviceRepository, null, null, null, null, null);
     }
 
     @PreAuthorize("hasAuthority('MANAGE_ZONES')")
@@ -103,6 +136,7 @@ public class RoomService {
         if (!FurnitureGeometryValidator.validateBoundaryPolygon(request.getBoundaryPolygon())) {
             throw new AppException(ErrorCode.INVALID_PARAMETER);
         }
+        validateStructuralColumns(request.getStructuralColumns());
 
         String normalizedCode = request.getCode().trim().toUpperCase();
         if (roomRepository.existsByCode(normalizedCode)) {
@@ -110,6 +144,20 @@ public class RoomService {
         }
 
         RoomType resolvedType = request.getType() != null ? request.getType() : RoomType.STUDY_ROOM;
+        String normalizedZoneId = (request.getZoneId() != null && !request.getZoneId().isBlank())
+                ? request.getZoneId().trim()
+                : null;
+        if (zoneAccessService != null) {
+            if (normalizedZoneId != null) {
+                zoneAccessService.assertKnownZone(normalizedZoneId);
+                zoneAccessService.assertZone(normalizedZoneId);
+            } else if (!zoneAccessService.currentScope().fullAccess()) {
+                throw new AppException(ErrorCode.ZONE_ID_REQUIRED);
+            }
+        }
+        Boolean resolvedPublicVisible = request.getPublicVisible() != null
+                ? request.getPublicVisible()
+                : resolvedType != RoomType.BOOK_STORAGE;
         RoomThresholdConfig validatedThresholds = request.getThresholds() != null
                 ? buildAndValidateThresholds(resolvedType, null, request.getThresholds())
                 : null;
@@ -123,6 +171,9 @@ public class RoomService {
                 .targetComfortScore(request.getTargetComfortScore())
                 .boundaryPolygon(request.getBoundaryPolygon())
                 .type(resolvedType)
+                .zoneId(normalizedZoneId)
+                .publicVisible(resolvedPublicVisible)
+                .structuralColumns(request.getStructuralColumns())
                 .thresholds(validatedThresholds)
                 .build();
 
@@ -135,21 +186,95 @@ public class RoomService {
         }
     }
 
+    private boolean isRoomVisibleToCaller(Room room) {
+        if (zoneAccessService == null) {
+            return true;
+        }
+        return zoneAccessService.canAccessRoom(room);
+    }
+
+    private void assertRoomAccess(Room room) {
+        if (zoneAccessService != null) {
+            zoneAccessService.assertRoom(room);
+        }
+    }
+
     public List<RoomResponse> getAll() {
         return roomRepository.findAll().stream()
+                .filter(this::isRoomVisibleToCaller)
                 .map(this::toRoomResponse)
                 .collect(Collectors.toList());
     }
 
     public PageResponse<RoomResponse> getAll(Pageable pageable, Integer floor) {
-        if (floor != null) {
-            List<Room> roomsOnFloor = roomRepository.findByFloor(floor);
-            int start = (int) pageable.getOffset();
-            int end = Math.min(start + pageable.getPageSize(), roomsOnFloor.size());
-            List<Room> sub = (start <= roomsOnFloor.size())
-                    ? roomsOnFloor.subList(start, end)
-                    : List.of();
-            Page<Room> page = new PageImpl<>(sub, pageable, roomsOnFloor.size());
+        ZoneAccessService.ZoneScope scope = zoneAccessService != null ? zoneAccessService.currentScope() : null;
+        if (mongoTemplate != null) {
+            Query query = new Query();
+            if (floor != null) {
+                query.addCriteria(Criteria.where("floor").is(floor));
+            }
+            if (scope != null && !scope.fullAccess()) {
+                Set<String> allowedZones = scope.zones();
+                if (allowedZones.isEmpty()) {
+                    return PageResponse.<RoomResponse>builder()
+                            .content(List.of())
+                            .page(pageable.getPageNumber())
+                            .size(pageable.getPageSize())
+                            .totalElements(0)
+                            .totalPages(0)
+                            .last(true)
+                            .build();
+                }
+                List<String> deviceRoomIds = deviceRepository.findByZoneIdIn(allowedZones).stream()
+                        .filter(Objects::nonNull)
+                        .map(d -> d.getRoomId())
+                        .filter(rid -> rid != null && !rid.isBlank())
+                        .distinct()
+                        .toList();
+                List<Criteria> orCriteria = new ArrayList<>();
+                orCriteria.add(Criteria.where("zoneId").in(allowedZones));
+                if (!deviceRoomIds.isEmpty()) {
+                    orCriteria.add(new Criteria().andOperator(
+                            new Criteria().orOperator(
+                                    Criteria.where("zoneId").is(null),
+                                    Criteria.where("zoneId").is("")
+                            ),
+                            Criteria.where("_id").in(deviceRoomIds)
+                    ));
+                }
+                query.addCriteria(new Criteria().orOperator(orCriteria.toArray(Criteria[]::new)));
+            }
+            long total = mongoTemplate.count(query, Room.class);
+            List<Room> rows = mongoTemplate.find(query.with(pageable), Room.class);
+            int pageSize = pageable.getPageSize() > 0 ? pageable.getPageSize() : 10;
+            int totalPages = (int) Math.ceil((double) total / pageSize);
+            boolean last = (long) (pageable.getPageNumber() + 1) * pageSize >= total;
+            return PageResponse.<RoomResponse>builder()
+                    .content(rows.stream().map(this::toRoomResponse).collect(Collectors.toList()))
+                    .page(pageable.getPageNumber())
+                    .size(pageSize)
+                    .totalElements(total)
+                    .totalPages(totalPages)
+                    .last(last)
+                    .build();
+        }
+
+        if (floor != null || (scope != null && !scope.fullAccess())) {
+            List<Room> matchingRooms = (floor != null ? roomRepository.findByFloor(floor) : roomRepository.findAll())
+                    .stream()
+                    .filter(this::isRoomVisibleToCaller)
+                    .collect(Collectors.toList());
+            long rawOffset = pageable.getOffset();
+            int pageSize = Math.max(1, pageable.getPageSize());
+            List<Room> sub;
+            if (rawOffset < 0 || rawOffset >= matchingRooms.size()) {
+                sub = List.of();
+            } else {
+                int start = (int) rawOffset;
+                int end = (int) Math.min(rawOffset + pageSize, matchingRooms.size());
+                sub = matchingRooms.subList(start, end);
+            }
+            Page<Room> page = new PageImpl<>(sub, pageable, matchingRooms.size());
             return PageResponse.<RoomResponse>builder()
                     .content(page.getContent().stream().map(this::toRoomResponse).collect(Collectors.toList()))
                     .page(page.getNumber())
@@ -172,17 +297,21 @@ public class RoomService {
     }
 
     public RoomResponse getById(String id) {
-        return toRoomResponse(findRoomById(id));
+        Room room = findRoomById(id);
+        assertRoomAccess(room);
+        return toRoomResponse(room);
     }
 
     public RoomResponse getByCode(String code) {
-        return roomRepository.findByCode(code.trim().toUpperCase())
-                .map(this::toRoomResponse)
+        Room room = roomRepository.findByCode(code.trim().toUpperCase())
                 .orElseThrow(() -> new AppException(ErrorCode.ROOM_NOT_EXISTED));
+        assertRoomAccess(room);
+        return toRoomResponse(room);
     }
 
     public List<RoomResponse> getByFloor(Integer floor) {
         return roomRepository.findByFloor(floor).stream()
+                .filter(this::isRoomVisibleToCaller)
                 .map(this::toRoomResponse)
                 .collect(Collectors.toList());
     }
@@ -197,8 +326,25 @@ public class RoomService {
                 && !FurnitureGeometryValidator.validateBoundaryPolygon(request.getBoundaryPolygon())) {
             throw new AppException(ErrorCode.INVALID_PARAMETER);
         }
+        validateStructuralColumns(request.getStructuralColumns());
 
         Room room = findRoomById(id);
+        assertRoomAccess(room);
+
+        if (request.getZoneId() != null && !request.getZoneId().isBlank()) {
+            String normalizedZone = request.getZoneId().trim();
+            if (zoneAccessService != null) {
+                zoneAccessService.assertKnownZone(normalizedZone);
+                zoneAccessService.assertZone(normalizedZone);
+            }
+            room.setZoneId(normalizedZone);
+        }
+        if (request.getPublicVisible() != null) {
+            room.setPublicVisible(request.getPublicVisible());
+        }
+        if (request.getStructuralColumns() != null) {
+            room.setStructuralColumns(request.getStructuralColumns());
+        }
 
         if (request.getName() != null && !request.getName().isBlank()) {
             room.setName(request.getName().trim());
@@ -245,6 +391,7 @@ public class RoomService {
             throw new AppException(ErrorCode.INVALID_REQUEST_PAYLOAD);
         }
         Room room = findRoomById(id);
+        assertRoomAccess(room);
         RoomType rType = room.getType() != null ? room.getType() : RoomType.STUDY_ROOM;
         RoomThresholdConfig merged = buildAndValidateThresholds(rType, room.getThresholds(), request);
 
@@ -270,6 +417,23 @@ public class RoomService {
         }
     }
 
+    private void validateStructuralColumns(List<com.example.AIoTLibTQB.document.Point2D> columns) {
+        if (columns == null) {
+            return;
+        }
+        if (columns.size() > 100) {
+            throw new AppException(ErrorCode.INVALID_PARAMETER);
+        }
+        for (com.example.AIoTLibTQB.document.Point2D pt : columns) {
+            if (pt == null || pt.getX() == null || pt.getY() == null
+                    || !Double.isFinite(pt.getX()) || !Double.isFinite(pt.getY())
+                    || pt.getX() < 0.0 || pt.getX() > 1.0
+                    || pt.getY() < 0.0 || pt.getY() > 1.0) {
+                throw new AppException(ErrorCode.INVALID_PARAMETER);
+            }
+        }
+    }
+
     private RoomThresholdConfig buildAndValidateThresholds(
             RoomType rType,
             RoomThresholdConfig baseConfig,
@@ -278,14 +442,25 @@ public class RoomService {
                 ? baseConfig.mergeWithDefaults(rType)
                 : RoomThresholdConfig.defaultFor(rType);
 
+        Double resolvedHumidityMin = request.getHumidityMin() != null
+                ? request.getHumidityMin()
+                : (rType == RoomType.BOOK_STORAGE
+                        ? base.getHumidityMin()
+                        : (baseConfig != null ? baseConfig.getHumidityMin() : null));
+        Double resolvedHumidityMax = request.getHumidityMax() != null
+                ? request.getHumidityMax()
+                : (rType == RoomType.BOOK_STORAGE
+                        ? base.getHumidityMax()
+                        : (baseConfig != null ? baseConfig.getHumidityMax() : null));
+
         RoomThresholdConfig merged = RoomThresholdConfig.builder()
                 .noiseAvgMax(request.getNoiseAvgMax() != null ? request.getNoiseAvgMax() : base.getNoiseAvgMax())
                 .noisePeakMax(request.getNoisePeakMax() != null ? request.getNoisePeakMax() : base.getNoisePeakMax())
                 .noisePeakImmediate(request.getNoisePeakImmediate() != null ? request.getNoisePeakImmediate() : base.getNoisePeakImmediate())
                 .tempMin(request.getTempMin() != null ? request.getTempMin() : base.getTempMin())
                 .tempMax(request.getTempMax() != null ? request.getTempMax() : base.getTempMax())
-                .humidityMin(request.getHumidityMin() != null ? request.getHumidityMin() : base.getHumidityMin())
-                .humidityMax(request.getHumidityMax() != null ? request.getHumidityMax() : base.getHumidityMax())
+                .humidityMin(resolvedHumidityMin)
+                .humidityMax(resolvedHumidityMax)
                 .pm25Max(request.getPm25Max() != null ? request.getPm25Max() : base.getPm25Max())
                 .build();
 
@@ -293,6 +468,16 @@ public class RoomService {
                 || !isFiniteOrNull(merged.getNoisePeakImmediate()) || !isFiniteOrNull(merged.getTempMin())
                 || !isFiniteOrNull(merged.getTempMax()) || !isFiniteOrNull(merged.getHumidityMin())
                 || !isFiniteOrNull(merged.getHumidityMax()) || !isFiniteOrNull(merged.getPm25Max())) {
+            throw new AppException(ErrorCode.INVALID_PARAMETER);
+        }
+        if ((merged.getNoiseAvgMax() != null && (merged.getNoiseAvgMax() < 30.0 || merged.getNoiseAvgMax() > 120.0))
+                || (merged.getNoisePeakMax() != null && (merged.getNoisePeakMax() < 30.0 || merged.getNoisePeakMax() > 130.0))
+                || (merged.getNoisePeakImmediate() != null && (merged.getNoisePeakImmediate() < 40.0 || merged.getNoisePeakImmediate() > 140.0))
+                || (merged.getTempMin() != null && (merged.getTempMin() < -10.0 || merged.getTempMin() > 50.0))
+                || (merged.getTempMax() != null && (merged.getTempMax() < -10.0 || merged.getTempMax() > 60.0))
+                || (merged.getHumidityMin() != null && (merged.getHumidityMin() < 0.0 || merged.getHumidityMin() > 100.0))
+                || (merged.getHumidityMax() != null && (merged.getHumidityMax() < 0.0 || merged.getHumidityMax() > 100.0))
+                || (merged.getPm25Max() != null && (merged.getPm25Max() < 1.0 || merged.getPm25Max() > 500.0))) {
             throw new AppException(ErrorCode.INVALID_PARAMETER);
         }
         if (merged.getTempMin() != null && merged.getTempMax() != null && merged.getTempMin() >= merged.getTempMax()) {
@@ -307,9 +492,6 @@ public class RoomService {
         if (merged.getNoisePeakMax() != null && merged.getNoisePeakImmediate() != null && merged.getNoisePeakMax() > merged.getNoisePeakImmediate()) {
             throw new AppException(ErrorCode.INVALID_PARAMETER);
         }
-        if (merged.getPm25Max() != null && merged.getPm25Max() <= 0) {
-            throw new AppException(ErrorCode.INVALID_PARAMETER);
-        }
         return merged;
     }
 
@@ -319,9 +501,8 @@ public class RoomService {
 
     @PreAuthorize("hasAuthority('ADMIN')")
     public void delete(String id) {
-        if (!roomRepository.existsById(id)) {
-            throw new AppException(ErrorCode.ROOM_NOT_EXISTED);
-        }
+        Room room = findRoomById(id);
+        assertRoomAccess(room);
         if (!deviceRepository.findByRoomId(id).isEmpty()) {
             throw new AppException(ErrorCode.ROOM_HAS_DEVICES);
         }
@@ -335,6 +516,12 @@ public class RoomService {
         if (latestTelemetryCache != null) {
             latestTelemetryCache.removeRoomTelemetry(id);
         }
+        if (alertRuleEngine != null) {
+            alertRuleEngine.onRoomDeleted(id);
+        }
+        if (telemetryConflationService != null) {
+            telemetryConflationService.removeRoomSignature(id);
+        }
         log.warn("Room deleted: (id={})", id);
     }
 
@@ -344,7 +531,8 @@ public class RoomService {
     }
 
     public RoomFurnitureResponse getFurnitureLayout(String roomId, boolean includeSensitive) {
-        findRoomById(roomId);
+        Room room = findRoomById(roomId);
+        assertRoomAccess(room);
         if (roomFurnitureLayoutRepository == null) {
             return RoomFurnitureResponse.builder()
                     .roomId(roomId)
@@ -372,6 +560,7 @@ public class RoomService {
             throw new AppException(ErrorCode.INVALID_REQUEST_PAYLOAD);
         }
         Room room = findRoomById(roomId);
+        assertRoomAccess(room);
         List<FurnitureItemDoc> sanitizedItems = sanitizeAndValidateFurnitureItems(room, request.getItems());
 
         RoomFurnitureLayout existing = roomFurnitureLayoutRepository != null
@@ -456,7 +645,9 @@ public class RoomService {
     }
 
     private List<FurnitureItemDoc> sanitizeAndValidateFurnitureItems(Room room, List<FurnitureItemDoc> rawItems) {
-        List<Point2D> structuralColumns = TqbPresetColumnsRegistry.getColumnsForRoomCode(room.getCode());
+        List<Point2D> structuralColumns = (room.getStructuralColumns() != null && !room.getStructuralColumns().isEmpty())
+                ? room.getStructuralColumns()
+                : TqbPresetColumnsRegistry.getColumnsForRoomCode(room.getCode());
         List<FurnitureItemDoc> normalized = new ArrayList<>(rawItems.size());
         for (FurnitureItemDoc raw : rawItems) {
             if (raw == null || raw.getId() == null || raw.getId().isBlank()
@@ -548,6 +739,11 @@ public class RoomService {
                 .targetComfortScore(room.getTargetComfortScore())
                 .boundaryPolygon(room.getBoundaryPolygon())
                 .type(rType)
+                .zoneId(room.getZoneId())
+                .publicVisible(room.getPublicVisible() != null ? room.getPublicVisible() : rType != RoomType.BOOK_STORAGE)
+                .structuralColumns((room.getStructuralColumns() != null && !room.getStructuralColumns().isEmpty())
+                        ? room.getStructuralColumns()
+                        : TqbPresetColumnsRegistry.getColumnsForRoomCode(room.getCode()))
                 .thresholds(cfg)
                 .createdAt(room.getCreatedAt())
                 .updatedAt(room.getUpdatedAt())

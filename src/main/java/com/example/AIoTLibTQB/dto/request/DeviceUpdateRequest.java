@@ -1,5 +1,7 @@
 package com.example.AIoTLibTQB.dto.request;
 
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
 
@@ -16,8 +18,12 @@ public class DeviceUpdateRequest {
 
     String roomId;
 
+    @DecimalMin(value = "0.0", message = "INVALID_PARAMETER")
+    @DecimalMax(value = "1.0", message = "INVALID_PARAMETER")
     Double posX;
 
+    @DecimalMin(value = "0.0", message = "INVALID_PARAMETER")
+    @DecimalMax(value = "1.0", message = "INVALID_PARAMETER")
     Double posY;
 
     String deviceType;

@@ -44,6 +44,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Slf4j
 @Component
@@ -74,6 +75,22 @@ public class AlertRuleEngine {
     static final Duration OFFLINE_FLAP_WINDOW = Duration.ofSeconds(30);
     static final int NOISE_PEAK_PULSE_REQUIRED = 3;
     static final int OPTIMISTIC_LOCK_MAX_RETRIES = 3;
+    static final int INCIDENT_LOCK_STRIPES = 256;
+
+    final ReentrantLock[] incidentLocks = createIncidentLocks();
+
+    private static ReentrantLock[] createIncidentLocks() {
+        ReentrantLock[] locks = new ReentrantLock[INCIDENT_LOCK_STRIPES];
+        for (int i = 0; i < INCIDENT_LOCK_STRIPES; i++) {
+            locks[i] = new ReentrantLock();
+        }
+        return locks;
+    }
+
+    private ReentrantLock lockForIncident(String lockKey) {
+        int index = (lockKey != null ? (lockKey.hashCode() & 0x7fffffff) : 0) % INCIDENT_LOCK_STRIPES;
+        return incidentLocks[index];
+    }
 
     static final double THRESHOLD_NOISE_AVG = 65.0;
     static final double THRESHOLD_NOISE_PEAK = 75.0;
@@ -93,17 +110,39 @@ public class AlertRuleEngine {
             .expireAfterWrite(Duration.ofMinutes(10))
             .build();
 
+    final Cache<String, Boolean> explicitHumidityThresholdCache = Caffeine.newBuilder()
+            .maximumSize(1000)
+            .expireAfterWrite(Duration.ofMinutes(10))
+            .build();
+
     @Getter
     final Map<String, FsmState> fsmMap = new ConcurrentHashMap<>();
 
     @Getter
     final Map<String, String> roomIncidentAlertIds = new ConcurrentHashMap<>();
 
-    @Getter
-    final Map<String, List<Instant>> noisePeakPulsesMap = new ConcurrentHashMap<>();
+    final Cache<String, List<Instant>> noisePeakPulsesCache = Caffeine.newBuilder()
+            .maximumSize(10_000)
+            .expireAfterAccess(Duration.ofMinutes(10))
+            .build();
 
-    @Getter
-    final Map<String, Instant> snoozeUntilMap = new ConcurrentHashMap<>();
+    final Cache<String, Instant> snoozeUntilCache = Caffeine.newBuilder()
+            .maximumSize(10_000)
+            .expireAfterWrite(Duration.ofHours(6))
+            .build();
+
+    final Cache<String, Set<String>> snoozedIncidentPendingTargets = Caffeine.newBuilder()
+            .maximumSize(10_000)
+            .expireAfterWrite(Duration.ofHours(6))
+            .build();
+
+    public Map<String, List<Instant>> getNoisePeakPulsesMap() {
+        return noisePeakPulsesCache.asMap();
+    }
+
+    public Map<String, Instant> getSnoozeUntilMap() {
+        return snoozeUntilCache.asMap();
+    }
 
     public AlertRuleEngine(
             AlertRepository alertRepository,
@@ -169,8 +208,25 @@ public class AlertRuleEngine {
             return new RoomAlertContext(RoomType.STUDY_ROOM, RoomThresholdConfig.defaultFor(RoomType.STUDY_ROOM));
         }
         return roomContextCache.get(roomId, id -> roomRepository.findById(id)
-                .map(RoomRuleMapper::fromRoom)
-                .orElseGet(() -> new RoomAlertContext(RoomType.STUDY_ROOM, RoomThresholdConfig.defaultFor(RoomType.STUDY_ROOM))));
+                .map(room -> {
+                    RoomThresholdConfig raw = room.getThresholds();
+                    boolean hasExplicitHumidity = raw != null
+                            && (raw.getHumidityMin() != null || raw.getHumidityMax() != null);
+                    explicitHumidityThresholdCache.put(id, hasExplicitHumidity);
+                    return RoomRuleMapper.fromRoom(room);
+                })
+                .orElseGet(() -> {
+                    explicitHumidityThresholdCache.put(id, false);
+                    return new RoomAlertContext(RoomType.STUDY_ROOM, RoomThresholdConfig.defaultFor(RoomType.STUDY_ROOM));
+                }));
+    }
+
+    private boolean hasExplicitHumidityThresholds(String roomId) {
+        if (roomId == null || roomId.isBlank()) {
+            return false;
+        }
+        Boolean cached = explicitHumidityThresholdCache.getIfPresent(roomId);
+        return Boolean.TRUE.equals(cached);
     }
 
     private static final class RoomRuleMapper {
@@ -186,6 +242,7 @@ public class AlertRuleEngine {
     public void invalidateRoomCache(String roomId) {
         if (roomId != null) {
             roomContextCache.invalidate(roomId);
+            explicitHumidityThresholdCache.invalidate(roomId);
         }
     }
 
@@ -220,7 +277,7 @@ public class AlertRuleEngine {
             List<Alert> activeAlerts = alertRepository.findByStatusIn(List.of(AlertStatus.FIRING, AlertStatus.ACKNOWLEDGED));
             if (activeAlerts != null) {
                 for (Alert alert : activeAlerts) {
-                    if (alert == null || Boolean.TRUE.equals(alert.getSensorRecovered())) {
+                    if (alert == null) {
                         continue;
                     }
                     String fallbackMetricType = resolveMetricType(alert);
@@ -228,6 +285,11 @@ public class AlertRuleEngine {
                     if (incidentKey != null && alert.getId() != null) {
                         roomIncidentAlertIds.put(incidentKey, alert.getId());
                     }
+                    if (Boolean.TRUE.equals(alert.getSensorRecovered())) {
+                        continue;
+                    }
+                    boolean localLedEnabled = supportsLocalLedForAlert(
+                            resolveRoomContext(alert.getRoomId()).roomType(), alert.getType());
 
                     if (alert.getAffectedNodes() != null && !alert.getAffectedNodes().isEmpty()) {
                         for (AffectedNodeSnapshot snap : alert.getAffectedNodes()) {
@@ -253,6 +315,8 @@ public class AlertRuleEngine {
                             state.setHardwareId(snap.getHardwareId());
                             state.setRoomId(alert.getRoomId());
                             state.setZoneId(alert.getZoneId());
+                            state.setLocalLedEnabled(localLedEnabled);
+                            state.setMessage(alert.getMessage());
                             state.setLastEvaluatedAt(clock.instant());
                             fsmMap.put(nodeTarget + ":" + nodeMetric, state);
                         }
@@ -279,14 +343,51 @@ public class AlertRuleEngine {
                     state.setHardwareId(alert.getHardwareId());
                     state.setRoomId(alert.getRoomId());
                     state.setZoneId(alert.getZoneId());
+                    state.setLocalLedEnabled(localLedEnabled);
+                    state.setMessage(alert.getMessage());
                     state.setLastEvaluatedAt(clock.instant());
 
                     fsmMap.put(key, state);
                 }
                 log.info("Rehydrated {} active alert(s) into AlertRuleEngine FSM on startup", activeAlerts.size());
             }
+
+            Instant now = clock.instant();
+            List<Alert> snoozedAlerts = mongoTemplate != null
+                    ? mongoTemplate.find(
+                            Query.query(Criteria.where("status").is(AlertStatus.RESOLVED).and("snoozeUntil").gt(now)),
+                            Alert.class)
+                    : alertRepository.findByStatus(AlertStatus.RESOLVED);
+            if (snoozedAlerts != null) {
+                int snoozedCount = 0;
+                for (Alert snoozedAlert : snoozedAlerts) {
+                    if (snoozedAlert == null || snoozedAlert.getSnoozeUntil() == null
+                            || !snoozedAlert.getSnoozeUntil().isAfter(now)) {
+                        continue;
+                    }
+                    String metricType = resolveMetricType(snoozedAlert);
+                    String incidentKey = resolveRoomIncidentKey(
+                            snoozedAlert.getRoomId(), snoozedAlert.getType(), metricType);
+                    if (incidentKey != null) {
+                        snoozeUntilCache.put(incidentKey, snoozedAlert.getSnoozeUntil());
+                        recordSnoozedIncidentTargets(incidentKey, snoozedAlert);
+                    }
+                    String targetId = snoozedAlert.getDeviceId() != null && !snoozedAlert.getDeviceId().isBlank()
+                            ? snoozedAlert.getDeviceId()
+                            : (snoozedAlert.getRoomId() != null && !snoozedAlert.getRoomId().isBlank()
+                                    ? snoozedAlert.getRoomId()
+                                    : snoozedAlert.getHardwareId());
+                    if (targetId != null && !targetId.isBlank()) {
+                        snoozeUntilCache.put(targetId + ":" + metricType, snoozedAlert.getSnoozeUntil());
+                    }
+                    snoozedCount++;
+                }
+                if (snoozedCount > 0) {
+                    log.info("Rehydrated {} active snooze window(s) into AlertRuleEngine on startup", snoozedCount);
+                }
+            }
         } catch (Exception e) {
-            log.debug("Skipping FSM rehydration during test or mock environment: {}", e.getMessage());
+            log.error("Failed FSM rehydration on startup: {}", e.getMessage(), e);
         }
     }
 
@@ -390,24 +491,24 @@ public class AlertRuleEngine {
     @Getter
     @Setter
     public static class FsmState {
-        AlertStatus status;
-        Instant pendingSince;
-        Instant firingSince;
-        Instant recoverySince;
-        Instant lastEvaluatedAt;
-        String alertId;
-        String incidentKey;
-        Double lastValue;
-        Double threshold;
-        AlertType alertType;
-        AlertSeverity severity;
-        String metricType;
-        String message;
-        String deviceId;
-        String hardwareId;
-        String roomId;
-        String zoneId;
-        boolean localLedEnabled;
+        volatile AlertStatus status;
+        volatile Instant pendingSince;
+        volatile Instant firingSince;
+        volatile Instant recoverySince;
+        volatile Instant lastEvaluatedAt;
+        volatile String alertId;
+        volatile String incidentKey;
+        volatile Double lastValue;
+        volatile Double threshold;
+        volatile AlertType alertType;
+        volatile AlertSeverity severity;
+        volatile String metricType;
+        volatile String message;
+        volatile String deviceId;
+        volatile String hardwareId;
+        volatile String roomId;
+        volatile String zoneId;
+        volatile boolean localLedEnabled;
     }
 
     public void evaluateTelemetry(String deviceId, String hardwareId, String roomId, TelemetryPayload.TelemetryData data) {
@@ -428,6 +529,7 @@ public class AlertRuleEngine {
         double noiseAvgMax = cfg.getNoiseAvgMax() != null ? cfg.getNoiseAvgMax() : THRESHOLD_NOISE_AVG;
         double noisePeakMax = cfg.getNoisePeakMax() != null ? cfg.getNoisePeakMax() : THRESHOLD_NOISE_PEAK;
         double noisePeakImmediate = cfg.getNoisePeakImmediate() != null ? cfg.getNoisePeakImmediate() : THRESHOLD_NOISE_PEAK_IMMEDIATE;
+        Double tempMin = cfg.getTempMin();
         double tempMax = cfg.getTempMax() != null ? cfg.getTempMax() : THRESHOLD_TEMP;
         double pm25Max = cfg.getPm25Max() != null ? cfg.getPm25Max() : THRESHOLD_PM25;
 
@@ -455,25 +557,33 @@ public class AlertRuleEngine {
             Instant latestPulseAt = null;
 
             if (moderatePulse) {
-                List<Instant> pulses = noisePeakPulsesMap.computeIfAbsent(pulseKey, k -> new ArrayList<>());
-                synchronized (pulses) {
-                    pulses.removeIf(t -> Duration.between(t, now).compareTo(NOISE_PEAK_PULSE_WINDOW) > 0);
-                    Instant lastPulse = pulses.isEmpty() ? null : pulses.get(pulses.size() - 1);
+                final int[] countHolder = { 0 };
+                final Instant[] latestHolder = { null };
+                noisePeakPulsesCache.asMap().compute(pulseKey, (k, existing) -> {
+                    List<Instant> updated = existing != null ? new ArrayList<>(existing) : new ArrayList<>();
+                    updated.removeIf(t -> Duration.between(t, now).compareTo(NOISE_PEAK_PULSE_WINDOW) > 0);
+                    Instant lastPulse = updated.isEmpty() ? null : updated.get(updated.size() - 1);
                     if (lastPulse == null || Duration.between(lastPulse, now).compareTo(NOISE_PEAK_PULSE_COOLDOWN) >= 0) {
-                        pulses.add(now);
+                        updated.add(now);
                     }
-                    pulseCount = pulses.size();
-                    latestPulseAt = pulses.isEmpty() ? null : pulses.get(pulses.size() - 1);
-                }
+                    countHolder[0] = updated.size();
+                    latestHolder[0] = updated.isEmpty() ? null : updated.get(updated.size() - 1);
+                    return updated;
+                });
+                pulseCount = countHolder[0];
+                latestPulseAt = latestHolder[0];
             } else if (noisePeak <= (noisePeakMax - DEADBAND_NOISE)) {
-                List<Instant> pulses = noisePeakPulsesMap.get(pulseKey);
-                if (pulses != null) {
-                    synchronized (pulses) {
-                        pulses.removeIf(t -> Duration.between(t, now).compareTo(NOISE_PEAK_PULSE_WINDOW) > 0);
-                        pulseCount = pulses.size();
-                        latestPulseAt = pulses.isEmpty() ? null : pulses.get(pulses.size() - 1);
-                    }
-                }
+                final int[] countHolder = { 0 };
+                final Instant[] latestHolder = { null };
+                noisePeakPulsesCache.asMap().computeIfPresent(pulseKey, (k, existing) -> {
+                    List<Instant> updated = new ArrayList<>(existing);
+                    updated.removeIf(t -> Duration.between(t, now).compareTo(NOISE_PEAK_PULSE_WINDOW) > 0);
+                    countHolder[0] = updated.size();
+                    latestHolder[0] = updated.isEmpty() ? null : updated.get(updated.size() - 1);
+                    return updated.isEmpty() ? null : updated;
+                });
+                pulseCount = countHolder[0];
+                latestPulseAt = latestHolder[0];
             }
 
             FsmState currentPeakState = fsmMap.get(targetId + ":NOISE_PEAK");
@@ -492,7 +602,7 @@ public class AlertRuleEngine {
                         || Duration.between(latestPulseAt, now).compareTo(NOISE_PEAK_CALM_CANCEL_WINDOW) >= 0;
                 isRecoveredPeak = noisePeak <= (noisePeakMax - DEADBAND_NOISE) && quietForCalmWindow;
                 if (isRecoveredPeak) {
-                    noisePeakPulsesMap.remove(pulseKey);
+                    noisePeakPulsesCache.invalidate(pulseKey);
                 }
             } else {
                 isRecoveredPeak = noisePeak <= (noisePeakMax - DEADBAND_NOISE);
@@ -518,36 +628,51 @@ public class AlertRuleEngine {
                     tempMax, AlertType.AIR_UNHEALTHY, AlertSeverity.MEDIUM,
                     String.format(Locale.US, "Temperature (%.1f °C) exceeded threshold (%.1f °C)", temp, tempMax),
                     deviceId, hardwareId, roomId, zoneId, false, PENDING_WINDOW, false);
+
+            if (tempMin != null) {
+                boolean lowBreach = temp < tempMin;
+                boolean lowRecovered = temp >= (tempMin + DEADBAND_TEMP);
+                evaluateMetric(targetId, "TEMPERATURE_LOW", lowBreach, lowRecovered, temp,
+                        tempMin, AlertType.AIR_UNHEALTHY, AlertSeverity.MEDIUM,
+                        String.format(Locale.US, "Temperature (%.1f °C) dropped below min threshold (%.1f °C)", temp, tempMin),
+                        deviceId, hardwareId, roomId, zoneId, false, PENDING_WINDOW, false);
+            } else {
+                resolveMetricByKey(targetId, "TEMPERATURE_LOW", now, "Min temperature threshold disabled");
+            }
         } else {
             resolveStaleMetricIfAbsent(targetId, "TEMPERATURE", now);
+            resolveStaleMetricIfAbsent(targetId, "TEMPERATURE_LOW", now);
         }
 
-        if (roomType == RoomType.BOOK_STORAGE) {
+        boolean evaluateHumidity = (roomType == RoomType.BOOK_STORAGE) || hasExplicitHumidityThresholds(roomId);
+        if (evaluateHumidity) {
             if (data.getEnvironment() != null && data.getEnvironment().getHumidity() != null) {
                 double rh = data.getEnvironment().getHumidity();
-                double rhMax = cfg.getHumidityMax() != null ? cfg.getHumidityMax() : 60.0;
-                double rhMin = cfg.getHumidityMin() != null ? cfg.getHumidityMin() : 45.0;
+                double defaultRhMax = roomType == RoomType.BOOK_STORAGE ? 60.0 : 70.0;
+                double defaultRhMin = roomType == RoomType.BOOK_STORAGE ? 45.0 : 35.0;
+                double rhMax = cfg.getHumidityMax() != null ? cfg.getHumidityMax() : defaultRhMax;
+                double rhMin = cfg.getHumidityMin() != null ? cfg.getHumidityMin() : defaultRhMin;
 
                 boolean highBreach = rh > rhMax;
                 boolean highRecovered = rh <= (rhMax - DEADBAND_HUMIDITY);
                 evaluateMetric(targetId, "HUMIDITY_HIGH", highBreach, highRecovered, rh,
                         rhMax, AlertType.AIR_UNHEALTHY, AlertSeverity.HIGH,
-                        String.format(Locale.US, "Book storage humidity (%.1f %%RH) exceeded max threshold (%.1f %%RH)", rh, rhMax),
+                        String.format(Locale.US, "Humidity (%.1f %%RH) exceeded max threshold (%.1f %%RH)", rh, rhMax),
                         deviceId, hardwareId, roomId, zoneId, false, PENDING_WINDOW, false);
 
                 boolean lowBreach = rh < rhMin;
                 boolean lowRecovered = rh >= (rhMin + DEADBAND_HUMIDITY);
                 evaluateMetric(targetId, "HUMIDITY_LOW", lowBreach, lowRecovered, rh,
                         rhMin, AlertType.AIR_UNHEALTHY, AlertSeverity.MEDIUM,
-                        String.format(Locale.US, "Book storage humidity (%.1f %%RH) dropped below min threshold (%.1f %%RH)", rh, rhMin),
+                        String.format(Locale.US, "Humidity (%.1f %%RH) dropped below min threshold (%.1f %%RH)", rh, rhMin),
                         deviceId, hardwareId, roomId, zoneId, false, PENDING_WINDOW, false);
             } else {
                 resolveStaleMetricIfAbsent(targetId, "HUMIDITY_HIGH", now);
                 resolveStaleMetricIfAbsent(targetId, "HUMIDITY_LOW", now);
             }
         } else {
-            resolveMetricByKey(targetId, "HUMIDITY_HIGH", now, "Room type is no longer BOOK_STORAGE");
-            resolveMetricByKey(targetId, "HUMIDITY_LOW", now, "Room type is no longer BOOK_STORAGE");
+            resolveMetricByKey(targetId, "HUMIDITY_HIGH", now, "Humidity threshold not configured for room type");
+            resolveMetricByKey(targetId, "HUMIDITY_LOW", now, "Humidity threshold not configured for room type");
         }
 
         if (data.getAirQuality() != null && data.getAirQuality().getPm2_5() != null) {
@@ -626,28 +751,73 @@ public class AlertRuleEngine {
         );
     }
 
-    private boolean checkOrClearSnooze(String key, String incidentKey, Instant now, boolean isBreached, boolean isRecovered, AlertSeverity severity) {
+    private boolean checkOrClearSnooze(String targetId, String key, String incidentKey, Instant now, boolean isBreached, boolean isRecovered, AlertSeverity severity) {
         boolean suppressed = false;
         for (String snoozeKey : new String[]{key, incidentKey}) {
             if (snoozeKey == null) continue;
-            Instant snoozedUntil = snoozeUntilMap.get(snoozeKey);
+            Instant snoozedUntil = snoozeUntilCache.getIfPresent(snoozeKey);
             if (snoozedUntil == null) continue;
 
             if (!now.isBefore(snoozedUntil)) {
-                snoozeUntilMap.remove(snoozeKey);
+                snoozeUntilCache.invalidate(snoozeKey);
+                if (snoozeKey.equals(incidentKey)) {
+                    snoozedIncidentPendingTargets.invalidate(incidentKey);
+                }
             } else if (isRecovered && snoozeKey.equals(key)) {
-                snoozeUntilMap.remove(key);
-                if (incidentKey != null && areAllRoomNodesInactive(incidentKey, key)) {
-                    snoozeUntilMap.remove(incidentKey);
+                snoozeUntilCache.invalidate(key);
+                if (incidentKey != null && canClearIncidentSnoozeOnRecovery(incidentKey, targetId, key)) {
+                    snoozeUntilCache.invalidate(incidentKey);
+                    snoozedIncidentPendingTargets.invalidate(incidentKey);
                 }
             } else if (severity == AlertSeverity.CRITICAL && isBreached) {
-                snoozeUntilMap.remove(snoozeKey);
+                snoozeUntilCache.invalidate(snoozeKey);
+                if (snoozeKey.equals(incidentKey)) {
+                    snoozedIncidentPendingTargets.invalidate(incidentKey);
+                }
                 log.info("Snooze overridden by CRITICAL alert: snoozeKey={}, valueSeverity=CRITICAL", snoozeKey);
             } else {
                 suppressed = true;
             }
         }
         return suppressed;
+    }
+
+    private boolean canClearIncidentSnoozeOnRecovery(String incidentKey, String targetId, String excludeKey) {
+        if (!areAllRoomNodesInactive(incidentKey, excludeKey)) {
+            return false;
+        }
+        Set<String> pending = snoozedIncidentPendingTargets.getIfPresent(incidentKey);
+        if (pending == null || pending.isEmpty()) {
+            return false;
+        }
+        if (targetId != null && !targetId.isBlank()) {
+            pending.remove(targetId);
+        }
+        return pending.isEmpty();
+    }
+
+    private void recordSnoozedIncidentTargets(String incidentKey, Alert alert) {
+        if (incidentKey == null || alert == null) {
+            return;
+        }
+        Set<String> targets = snoozedIncidentPendingTargets.get(incidentKey, k -> ConcurrentHashMap.newKeySet());
+        if (alert.getAffectedNodes() != null) {
+            for (AffectedNodeSnapshot snap : alert.getAffectedNodes()) {
+                if (snap == null) continue;
+                String t = snap.getDeviceId() != null && !snap.getDeviceId().isBlank()
+                        ? snap.getDeviceId()
+                        : snap.getHardwareId();
+                if (t != null && !t.isBlank()) {
+                    targets.add(t);
+                }
+            }
+        }
+        String fallback = alert.getDeviceId() != null && !alert.getDeviceId().isBlank()
+                ? alert.getDeviceId()
+                : (alert.getRoomId() != null && !alert.getRoomId().isBlank() ? alert.getRoomId() : alert.getHardwareId());
+        if (fallback != null && !fallback.isBlank()) {
+            targets.add(fallback);
+        }
     }
 
     private boolean areAllRoomNodesInactive(String incidentKey, String excludeKey) {
@@ -692,7 +862,7 @@ public class AlertRuleEngine {
 
         fsmMap.compute(key, (k, state) -> {
             if (state == null) {
-                if (checkOrClearSnooze(key, incidentKey, now, isBreached, isRecovered, severity)) {
+                if (checkOrClearSnooze(targetId, key, incidentKey, now, isBreached, isRecovered, severity)) {
                     log.debug("Alert suppressed by active snooze: key={}, incidentKey={}", key, incidentKey);
                     return null;
                 }
@@ -955,7 +1125,8 @@ public class AlertRuleEngine {
                 .thenComparingDouble(s -> {
                     double v = s.getLastValue() != null ? s.getLastValue() : 0.0;
                     double t = s.getThreshold() != null ? s.getThreshold() : 0.0;
-                    return "HUMIDITY_LOW".equals(s.getMetricType()) ? (t - v) : (v - t);
+                    String mt = s.getMetricType();
+                    return ("HUMIDITY_LOW".equals(mt) || "TEMPERATURE_LOW".equals(mt)) ? (t - v) : (v - t);
                 })
                 .thenComparing((s1, s2) -> {
                     Instant t1 = s1.getLastEvaluatedAt();
@@ -1012,63 +1183,69 @@ public class AlertRuleEngine {
     }
 
     private void persistOrMergeFiringState(String key, String incidentKey, Instant now) {
-        List<FsmState> activeStates = findActiveStatesForIncident(key, incidentKey);
-        if (activeStates.isEmpty()) {
-            return;
-        }
-        FsmState epicenter = activeStates.stream().max(epicenterComparator()).orElse(activeStates.get(0));
-        List<AffectedNodeSnapshot> snapshots = incidentKey != null
-                ? buildAffectedNodeSnapshots(activeStates, now)
-                : null;
-
-        String existingAlertId = findExistingAlertId(key, incidentKey);
-        if (existingAlertId != null) {
-            boolean merged = mergeIntoExistingAlertInDb(existingAlertId, key, incidentKey, epicenter, snapshots);
-            if (merged) {
+        ReentrantLock lock = lockForIncident(incidentKey != null ? incidentKey : key);
+        lock.lock();
+        try {
+            List<FsmState> activeStates = findActiveStatesForIncident(key, incidentKey);
+            if (activeStates.isEmpty()) {
                 return;
             }
-        }
+            FsmState epicenter = activeStates.stream().max(epicenterComparator()).orElse(activeStates.get(0));
+            List<AffectedNodeSnapshot> snapshots = incidentKey != null
+                    ? buildAffectedNodeSnapshots(activeStates, now)
+                    : null;
 
-        Alert alertToSave = Alert.builder()
-                .deviceId(epicenter.getDeviceId())
-                .hardwareId(epicenter.getHardwareId())
-                .roomId(epicenter.getRoomId())
-                .zoneId(epicenter.getZoneId())
-                .type(epicenter.getAlertType())
-                .metricType(epicenter.getMetricType())
-                .severity(epicenter.getSeverity())
-                .severityRank(AlertSeverity.rankOf(epicenter.getSeverity()))
-                .status(AlertStatus.FIRING)
-                .workflowStatus(AlertWorkflowStatus.NEW)
-                .affectedNodes(snapshots)
-                .currentValue(epicenter.getLastValue())
-                .threshold(epicenter.getThreshold())
-                .message(formatMergedMessage(epicenter, snapshots))
-                .startedAt(now)
-                .build();
-
-        Alert savedAlert = alertRepository.save(alertToSave);
-        Alert effectiveSaved = savedAlert != null ? savedAlert : alertToSave;
-        String savedId = effectiveSaved.getId();
-
-        if (savedId != null) {
-            if (incidentKey != null) {
-                roomIncidentAlertIds.put(incidentKey, savedId);
-                for (FsmState st : activeStates) {
-                    st.setAlertId(savedId);
-                }
-            } else {
-                FsmState s = fsmMap.get(key);
-                if (s != null) {
-                    s.setAlertId(savedId);
+            String existingAlertId = findExistingAlertId(key, incidentKey);
+            if (existingAlertId != null) {
+                boolean merged = mergeIntoExistingAlertInDb(existingAlertId, key, incidentKey, epicenter, snapshots);
+                if (merged) {
+                    return;
                 }
             }
-        }
 
-        realtimePublisher.publishAlert(toAlertResponse(effectiveSaved));
-        notifyEmailOnFiredOrEscalated(effectiveSaved);
-        log.info("Alert FSM transitioned to FIRING: key={}, incidentKey={}, alertId={}, value={}",
-                key, incidentKey, savedId, epicenter.getLastValue());
+            Alert alertToSave = Alert.builder()
+                    .deviceId(epicenter.getDeviceId())
+                    .hardwareId(epicenter.getHardwareId())
+                    .roomId(epicenter.getRoomId())
+                    .zoneId(epicenter.getZoneId())
+                    .type(epicenter.getAlertType())
+                    .metricType(epicenter.getMetricType())
+                    .severity(epicenter.getSeverity())
+                    .severityRank(AlertSeverity.rankOf(epicenter.getSeverity()))
+                    .status(AlertStatus.FIRING)
+                    .workflowStatus(AlertWorkflowStatus.NEW)
+                    .affectedNodes(snapshots)
+                    .currentValue(epicenter.getLastValue())
+                    .threshold(epicenter.getThreshold())
+                    .message(formatMergedMessage(epicenter, snapshots))
+                    .startedAt(now)
+                    .build();
+
+            Alert savedAlert = alertRepository.save(alertToSave);
+            Alert effectiveSaved = savedAlert != null ? savedAlert : alertToSave;
+            String savedId = effectiveSaved.getId();
+
+            if (savedId != null) {
+                if (incidentKey != null) {
+                    roomIncidentAlertIds.put(incidentKey, savedId);
+                    for (FsmState st : activeStates) {
+                        st.setAlertId(savedId);
+                    }
+                } else {
+                    FsmState s = fsmMap.get(key);
+                    if (s != null) {
+                        s.setAlertId(savedId);
+                    }
+                }
+            }
+
+            realtimePublisher.publishAlert(toAlertResponse(effectiveSaved));
+            notifyEmailOnFiredOrEscalated(effectiveSaved);
+            log.info("Alert FSM transitioned to FIRING: key={}, incidentKey={}, alertId={}, value={}",
+                    key, incidentKey, savedId, epicenter.getLastValue());
+        } finally {
+            lock.unlock();
+        }
     }
 
     private boolean mergeIntoExistingAlertInDb(
@@ -1155,19 +1332,25 @@ public class AlertRuleEngine {
     }
 
     private void syncExistingIncidentInDb(String key, String incidentKey, Instant now) {
-        List<FsmState> activeStates = findActiveStatesForIncident(key, incidentKey);
-        if (activeStates.isEmpty()) {
-            return;
+        ReentrantLock lock = lockForIncident(incidentKey != null ? incidentKey : key);
+        lock.lock();
+        try {
+            List<FsmState> activeStates = findActiveStatesForIncident(key, incidentKey);
+            if (activeStates.isEmpty()) {
+                return;
+            }
+            String alertId = findExistingAlertId(key, incidentKey);
+            if (alertId == null) {
+                return;
+            }
+            FsmState epicenter = activeStates.stream().max(epicenterComparator()).orElse(activeStates.get(0));
+            List<AffectedNodeSnapshot> snapshots = incidentKey != null
+                    ? buildAffectedNodeSnapshots(activeStates, now)
+                    : null;
+            mergeIntoExistingAlertInDb(alertId, key, incidentKey, epicenter, snapshots);
+        } finally {
+            lock.unlock();
         }
-        String alertId = findExistingAlertId(key, incidentKey);
-        if (alertId == null) {
-            return;
-        }
-        FsmState epicenter = activeStates.stream().max(epicenterComparator()).orElse(activeStates.get(0));
-        List<AffectedNodeSnapshot> snapshots = incidentKey != null
-                ? buildAffectedNodeSnapshots(activeStates, now)
-                : null;
-        mergeIntoExistingAlertInDb(alertId, key, incidentKey, epicenter, snapshots);
     }
 
     private static String formatMergedMessage(FsmState epicenter, List<AffectedNodeSnapshot> snapshots) {
@@ -1179,37 +1362,50 @@ public class AlertRuleEngine {
     }
 
     private void handleNodeChannelRecovered(String incidentKey, String alertId, Instant now) {
-        if (incidentKey != null) {
-            List<FsmState> remaining = findActiveStatesForIncident(null, incidentKey);
-            if (!remaining.isEmpty()) {
-                String activeAlertId = alertId != null ? alertId : roomIncidentAlertIds.get(incidentKey);
-                if (activeAlertId != null) {
-                    FsmState nextEpicenter = remaining.stream().max(epicenterComparator()).orElse(remaining.get(0));
-                    List<AffectedNodeSnapshot> snapshots = buildAffectedNodeSnapshots(remaining, now);
-                    mergeIntoExistingAlertInDb(activeAlertId, "", incidentKey, nextEpicenter, snapshots);
+        ReentrantLock lock = lockForIncident(incidentKey != null ? incidentKey : alertId);
+        lock.lock();
+        try {
+            String effectiveAlertId = alertId;
+            if (incidentKey != null) {
+                List<FsmState> remaining = findActiveStatesForIncident(null, incidentKey);
+                if (!remaining.isEmpty()) {
+                    String activeAlertId = alertId != null ? alertId : roomIncidentAlertIds.get(incidentKey);
+                    if (activeAlertId != null) {
+                        FsmState nextEpicenter = remaining.stream().max(epicenterComparator()).orElse(remaining.get(0));
+                        List<AffectedNodeSnapshot> snapshots = buildAffectedNodeSnapshots(remaining, now);
+                        mergeIntoExistingAlertInDb(activeAlertId, "", incidentKey, nextEpicenter, snapshots);
+                    }
+                    return;
                 }
-                return;
+                if (effectiveAlertId == null) {
+                    effectiveAlertId = roomIncidentAlertIds.get(incidentKey);
+                }
             }
-            if (alertId != null) {
-                roomIncidentAlertIds.remove(incidentKey, alertId);
-            } else {
+
+            if (effectiveAlertId != null) {
+                handleIncidentPhysicallyRecovered(effectiveAlertId, incidentKey, now);
+            } else if (incidentKey != null) {
                 roomIncidentAlertIds.remove(incidentKey);
             }
-        }
-
-        if (alertId != null) {
-            handleIncidentPhysicallyRecovered(alertId, now);
+        } finally {
+            lock.unlock();
         }
     }
 
-    private void handleIncidentPhysicallyRecovered(String alertId, Instant now) {
+    private void handleIncidentPhysicallyRecovered(String alertId, String incidentKey, Instant now) {
         for (int attempt = 0; attempt < OPTIMISTIC_LOCK_MAX_RETRIES; attempt++) {
             Optional<Alert> alertOpt = alertRepository.findById(alertId);
             if (alertOpt == null || alertOpt.isEmpty()) {
+                if (incidentKey != null) {
+                    roomIncidentAlertIds.remove(incidentKey, alertId);
+                }
                 return;
             }
             Alert current = alertOpt.get();
             if (current.getStatus() == AlertStatus.RESOLVED) {
+                if (incidentKey != null) {
+                    roomIncidentAlertIds.remove(incidentKey, alertId);
+                }
                 return;
             }
 
@@ -1217,6 +1413,9 @@ public class AlertRuleEngine {
                     || (current.getAssignedTo() != null && !current.getAssignedTo().isBlank());
 
             if (!awaitingLibrarianConfirm) {
+                if (incidentKey != null) {
+                    roomIncidentAlertIds.remove(incidentKey, alertId);
+                }
                 resolveAlertEntity(current, now, null);
                 log.info("Alert FSM auto-resolved after 60s hysteresis (unclaimed): alertId={}", alertId);
                 return;
@@ -1227,6 +1426,9 @@ public class AlertRuleEngine {
             try {
                 Alert saved = alertRepository.save(current);
                 Alert effectiveSaved = saved != null ? saved : current;
+                if (incidentKey != null) {
+                    roomIncidentAlertIds.put(incidentKey, alertId);
+                }
                 realtimePublisher.publishAlert(toAlertResponse(effectiveSaved));
                 log.info("Alert sensors physically recovered; holding 15m for shift verification by {}: alertId={}",
                         current.getAssignedTo(), alertId);
@@ -1255,42 +1457,97 @@ public class AlertRuleEngine {
             }
 
             String alertId = alert.getId();
-            for (int attempt = 0; attempt < OPTIMISTIC_LOCK_MAX_RETRIES; attempt++) {
-                Alert current = attempt == 0
-                        ? alert
-                        : (alertId != null ? alertRepository.findById(alertId).orElse(null) : null);
-                if (current == null || current.getStatus() == AlertStatus.RESOLVED
-                        || !Boolean.TRUE.equals(current.getSensorRecovered())) {
-                    break;
+            String incidentKey = resolveRoomIncidentKey(alert.getRoomId(), alert.getType(), resolveMetricType(alert));
+            ReentrantLock lock = lockForIncident(incidentKey != null ? incidentKey : alertId);
+            lock.lock();
+            try {
+                for (int attempt = 0; attempt < OPTIMISTIC_LOCK_MAX_RETRIES; attempt++) {
+                    Alert current = attempt == 0
+                            ? alert
+                            : (alertId != null ? alertRepository.findById(alertId).orElse(null) : null);
+                    if (current == null || current.getStatus() == AlertStatus.RESOLVED
+                            || !Boolean.TRUE.equals(current.getSensorRecovered())) {
+                        break;
+                    }
+                    current.setStatus(AlertStatus.RESOLVED);
+                    current.setWorkflowStatus(AlertWorkflowStatus.RESOLVED);
+                    current.setResolvedAt(now);
+                    current.setResolvedBy("SYSTEM");
+                    if (current.getResolutionTag() == null || current.getResolutionTag().isBlank()) {
+                        current.setResolutionTag(AUTO_STABILIZED_TAG);
+                    }
+                    if (current.getHandlingNote() == null || current.getHandlingNote().isBlank()) {
+                        String assignee = (current.getAssignedTo() != null && !current.getAssignedTo().isBlank())
+                                ? current.getAssignedTo()
+                                : (current.getAcknowledgedBy() != null ? current.getAcknowledgedBy() : "thủ thư");
+                        current.setHandlingNote("Tự động chốt ca: Môi trường đã ổn định sau khi " + assignee + " tiếp nhận");
+                    }
+                    try {
+                        Alert saved = alertRepository.save(current);
+                        Alert effectiveSaved = saved != null ? saved : current;
+                        if (incidentKey != null && alertId != null) {
+                            roomIncidentAlertIds.remove(incidentKey, alertId);
+                        }
+                        realtimePublisher.publishAlert(toAlertResponse(effectiveSaved));
+                        notifyEmailOnResolved(effectiveSaved);
+                        closedCount++;
+                        log.info("Auto-confirmed recovered alert after 15m grace window: alertId={}, assignedTo={}",
+                                alertId, current.getAssignedTo());
+                        break;
+                    } catch (OptimisticLockingFailureException ex) {
+                        log.debug("Optimistic locking conflict sweeping recovered alertId={}, attempt={}", alertId, attempt + 1);
+                    }
                 }
-                current.setStatus(AlertStatus.RESOLVED);
-                current.setWorkflowStatus(AlertWorkflowStatus.RESOLVED);
-                current.setResolvedAt(now);
-                current.setResolvedBy("SYSTEM");
-                if (current.getResolutionTag() == null || current.getResolutionTag().isBlank()) {
-                    current.setResolutionTag(AUTO_STABILIZED_TAG);
-                }
-                if (current.getHandlingNote() == null || current.getHandlingNote().isBlank()) {
-                    String assignee = (current.getAssignedTo() != null && !current.getAssignedTo().isBlank())
-                            ? current.getAssignedTo()
-                            : (current.getAcknowledgedBy() != null ? current.getAcknowledgedBy() : "thủ thư");
-                    current.setHandlingNote("Tự động chốt ca: Môi trường đã ổn định sau khi " + assignee + " tiếp nhận");
-                }
-                try {
-                    Alert saved = alertRepository.save(current);
-                    Alert effectiveSaved = saved != null ? saved : current;
-                    realtimePublisher.publishAlert(toAlertResponse(effectiveSaved));
-                    notifyEmailOnResolved(effectiveSaved);
-                    closedCount++;
-                    log.info("Auto-confirmed recovered alert after 15m grace window: alertId={}, assignedTo={}",
-                            alertId, current.getAssignedTo());
-                    break;
-                } catch (OptimisticLockingFailureException ex) {
-                    log.debug("Optimistic locking conflict sweeping recovered alertId={}, attempt={}", alertId, attempt + 1);
-                }
+            } finally {
+                lock.unlock();
             }
         }
         return closedCount;
+    }
+
+    @Scheduled(fixedRate = 30000)
+    public int sweepStaleFsmMetrics() {
+        Instant now = clock.instant();
+        int resolvedCount = 0;
+        for (Map.Entry<String, FsmState> entry : new ArrayList<>(fsmMap.entrySet())) {
+            String key = entry.getKey();
+            FsmState st = entry.getValue();
+            if (key == null || st == null) {
+                continue;
+            }
+            if (st.getAlertType() == AlertType.DEVICE_OFFLINE || "DEVICE_OFFLINE".equals(st.getMetricType())) {
+                continue;
+            }
+            if (st.getLastEvaluatedAt() == null
+                    || Duration.between(st.getLastEvaluatedAt(), now).compareTo(STALE_METRIC_RESOLVE_WINDOW) <= 0) {
+                continue;
+            }
+            int sep = key.lastIndexOf(':');
+            if (sep <= 0 || sep >= key.length() - 1) {
+                continue;
+            }
+            String targetId = key.substring(0, sep);
+            String metricType = key.substring(sep + 1);
+            resolveStaleMetricIfAbsent(targetId, metricType, now);
+            if (!fsmMap.containsKey(key)) {
+                resolvedCount++;
+            }
+        }
+        return resolvedCount;
+    }
+
+    public void onRoomDeleted(String roomId) {
+        if (roomId == null || roomId.isBlank()) {
+            return;
+        }
+        String normalizedRoom = roomId.trim();
+        invalidateRoomCache(normalizedRoom);
+        String incidentPrefix = "room:" + normalizedRoom + ":";
+        roomIncidentAlertIds.keySet().removeIf(k -> k.startsWith(incidentPrefix));
+        snoozeUntilCache.asMap().keySet().removeIf(k -> k.startsWith(incidentPrefix) || k.startsWith(normalizedRoom + ":"));
+        snoozedIncidentPendingTargets.asMap().keySet().removeIf(k -> k.startsWith(incidentPrefix));
+        noisePeakPulsesCache.asMap().keySet().removeIf(k -> k.startsWith(normalizedRoom + ":"));
+        fsmMap.entrySet().removeIf(e -> e.getValue() != null && normalizedRoom.equals(e.getValue().getRoomId()));
     }
 
     public void triggerDeviceOfflineAlert(String deviceId, String hardwareId, String roomId) {
@@ -1324,19 +1581,13 @@ public class AlertRuleEngine {
                     if (recent.getResolvedAt() != null) {
                         Duration sinceResolved = Duration.between(recent.getResolvedAt(), now);
                         if (!sinceResolved.isNegative() && sinceResolved.compareTo(OFFLINE_FLAP_WINDOW) <= 0) {
-                            recent.setStatus(AlertStatus.FIRING);
-                            recent.setWorkflowStatus(AlertWorkflowStatus.NEW);
-                            recent.setResolvedAt(null);
-                            recent.setResolvedBy(null);
+                            resetReopenedOfflineAlert(recent, zoneId);
                             if (recent.getSeverity() == null) {
                                 recent.setSeverity(AlertSeverity.HIGH);
                                 recent.setSeverityRank(AlertSeverity.rankOf(AlertSeverity.HIGH));
                             }
                             if (recent.getMetricType() == null || recent.getMetricType().isBlank()) {
                                 recent.setMetricType("DEVICE_OFFLINE");
-                            }
-                            if ((recent.getZoneId() == null || recent.getZoneId().isBlank()) && zoneId != null) {
-                                recent.setZoneId(zoneId);
                             }
                             recentToReopen = recent;
                         }
@@ -1419,13 +1670,7 @@ public class AlertRuleEngine {
                     return null;
                 }
                 if (attempt > 0) {
-                    target.setStatus(AlertStatus.FIRING);
-                    target.setWorkflowStatus(AlertWorkflowStatus.NEW);
-                    target.setResolvedAt(null);
-                    target.setResolvedBy(null);
-                    if ((target.getZoneId() == null || target.getZoneId().isBlank()) && zoneId != null) {
-                        target.setZoneId(zoneId);
-                    }
+                    resetReopenedOfflineAlert(target, zoneId);
                 }
                 Alert saved = alertRepository.save(target);
                 return saved != null ? saved : target;
@@ -1435,6 +1680,27 @@ public class AlertRuleEngine {
         }
         log.warn("Unable to reopen DEVICE_OFFLINE alertId={} after {} optimistic locking attempts", alertId, OPTIMISTIC_LOCK_MAX_RETRIES);
         return null;
+    }
+
+    private void resetReopenedOfflineAlert(Alert target, String zoneId) {
+        target.setStatus(AlertStatus.FIRING);
+        target.setWorkflowStatus(AlertWorkflowStatus.NEW);
+        target.setResolvedAt(null);
+        target.setResolvedBy(null);
+        target.setAssignedTo(null);
+        target.setAcknowledgedAt(null);
+        target.setAcknowledgedBy(null);
+        target.setHandlingNote(null);
+        target.setResolutionTag(null);
+        target.setInProgressAt(null);
+        target.setSensorRecovered(null);
+        target.setSensorRecoveredAt(null);
+        target.setOpeningEmailSentAt(null);
+        target.setResolvedEmailSentAt(null);
+        target.setSnoozeUntil(null);
+        if ((target.getZoneId() == null || target.getZoneId().isBlank()) && zoneId != null) {
+            target.setZoneId(zoneId);
+        }
     }
 
     public void resolveActiveAlertsForDevice(String deviceId, String hardwareId) {
@@ -1670,10 +1936,10 @@ public class AlertRuleEngine {
     }
 
     private void clearPulseAndSnoozeStateForDevice(String deviceId, String hardwareId) {
-        noisePeakPulsesMap.keySet().removeIf(k ->
+        noisePeakPulsesCache.asMap().keySet().removeIf(k ->
                 (deviceId != null && !deviceId.isBlank() && k.startsWith(deviceId + ":"))
                         || (hardwareId != null && !hardwareId.isBlank() && k.startsWith(hardwareId + ":")));
-        snoozeUntilMap.keySet().removeIf(k ->
+        snoozeUntilCache.asMap().keySet().removeIf(k ->
                 (deviceId != null && !deviceId.isBlank() && k.startsWith(deviceId + ":"))
                         || (hardwareId != null && !hardwareId.isBlank() && k.startsWith(hardwareId + ":")));
     }
@@ -1833,6 +2099,10 @@ public class AlertRuleEngine {
                 resolveAlertEntity(a, now, resolvedIds);
             }
         }
+        if (hardwareId != null && !hardwareId.isBlank() && deviceCommandPublisher != null) {
+            deviceCommandPublisher.clearDeviceState(hardwareId);
+            refreshDeviceLedForHardware(null, hardwareId, "DEVICE_RECONNECTED", null, null);
+        }
     }
 
     public void onAcknowledge(String alertId) {
@@ -1868,7 +2138,7 @@ public class AlertRuleEngine {
             }
         }
 
-        if (alert.getType() == AlertType.NOISE_EXCEEDED) {
+        if (alert.getType() == AlertType.NOISE_EXCEEDED && alert.getSeverity() != AlertSeverity.CRITICAL) {
             RoomAlertContext ctx = resolveRoomContext(alert.getRoomId());
             if (supportsLocalLedForAlert(ctx.roomType(), AlertType.NOISE_EXCEEDED)) {
                 if (alert.getAffectedNodes() != null) {
@@ -1916,6 +2186,14 @@ public class AlertRuleEngine {
                 applySnoozeKey(entry.getKey(), effectiveSnooze, snoozeUntil);
                 if (state.getIncidentKey() != null) {
                     applySnoozeKey(state.getIncidentKey(), effectiveSnooze, snoozeUntil);
+                    if (!effectiveSnooze.isZero()) {
+                        String t = state.getDeviceId() != null && !state.getDeviceId().isBlank()
+                                ? state.getDeviceId()
+                                : (state.getRoomId() != null && !state.getRoomId().isBlank() ? state.getRoomId() : state.getHardwareId());
+                        if (t != null && !t.isBlank()) {
+                            snoozedIncidentPendingTargets.get(state.getIncidentKey(), k -> ConcurrentHashMap.newKeySet()).add(t);
+                        }
+                    }
                 }
                 if (state.isLocalLedEnabled() && state.getHardwareId() != null) {
                     resetHardwareIds.add(state.getHardwareId());
@@ -1926,7 +2204,7 @@ public class AlertRuleEngine {
         });
 
         for (String hw : resetHardwareIds) {
-            deviceCommandPublisher.publishLedState(hw, DeviceCommandPublisher.LED_NORMAL, "ALERT_RESOLVED", null, null);
+            refreshDeviceLedForHardware(null, hw, "ALERT_RESOLVED", null, null);
         }
         log.debug("Removed FSM state and applied snooze ({}) for resolved alertId={}", effectiveSnooze, alertId);
     }
@@ -1944,6 +2222,11 @@ public class AlertRuleEngine {
         if (incidentKey != null) {
             roomIncidentAlertIds.remove(incidentKey);
             applySnoozeKey(incidentKey, effectiveSnooze, snoozeUntil);
+            if (!effectiveSnooze.isZero()) {
+                recordSnoozedIncidentTargets(incidentKey, alert);
+            } else {
+                snoozedIncidentPendingTargets.invalidate(incidentKey);
+            }
         }
 
         final boolean[] removedFromFsm = { false };
@@ -1954,11 +2237,19 @@ public class AlertRuleEngine {
                     || (incidentKey != null && incidentKey.equals(state.getIncidentKey()));
             if (matchesAlert) {
                 applySnoozeKey(entry.getKey(), effectiveSnooze, snoozeUntil);
+                if (incidentKey != null && !effectiveSnooze.isZero()) {
+                    String t = state.getDeviceId() != null && !state.getDeviceId().isBlank()
+                            ? state.getDeviceId()
+                            : (state.getRoomId() != null && !state.getRoomId().isBlank() ? state.getRoomId() : state.getHardwareId());
+                    if (t != null && !t.isBlank()) {
+                        snoozedIncidentPendingTargets.get(incidentKey, k -> ConcurrentHashMap.newKeySet()).add(t);
+                    }
+                }
                 if (state.isLocalLedEnabled() && state.getHardwareId() != null) {
                     resetHardwareIds.add(state.getHardwareId());
                 }
                 if (state.getDeviceId() != null) {
-                    noisePeakPulsesMap.remove(state.getDeviceId() + ":NOISE_PEAK_PULSES");
+                    noisePeakPulsesCache.invalidate(state.getDeviceId() + ":NOISE_PEAK_PULSES");
                 }
                 removedFromFsm[0] = true;
                 return true;
@@ -1974,7 +2265,7 @@ public class AlertRuleEngine {
                 String key = targetId + ":" + resolvedMetric;
                 fsmMap.remove(key);
                 applySnoozeKey(key, effectiveSnooze, snoozeUntil);
-                noisePeakPulsesMap.remove(targetId + ":NOISE_PEAK_PULSES");
+                noisePeakPulsesCache.invalidate(targetId + ":NOISE_PEAK_PULSES");
             }
         }
 
@@ -1989,7 +2280,7 @@ public class AlertRuleEngine {
             resetHardwareIds.add(alert.getHardwareId());
         }
         for (String hw : resetHardwareIds) {
-            deviceCommandPublisher.publishLedState(hw, DeviceCommandPublisher.LED_NORMAL, "ALERT_RESOLVED", null, null);
+            refreshDeviceLedForHardware(null, hw, "ALERT_RESOLVED", null, null);
         }
 
         log.debug("Removed FSM state and applied snooze ({}) for resolved alertId={}", effectiveSnooze, alert.getId());
@@ -1998,18 +2289,21 @@ public class AlertRuleEngine {
     private void applySnoozeKey(String key, Duration snoozeDuration, Instant snoozeUntil) {
         if (key == null) return;
         if (!snoozeDuration.isZero()) {
-            snoozeUntilMap.put(key, snoozeUntil);
+            snoozeUntilCache.put(key, snoozeUntil);
         } else {
-            snoozeUntilMap.remove(key);
+            snoozeUntilCache.invalidate(key);
+            snoozedIncidentPendingTargets.invalidate(key);
         }
     }
 
     public void reset() {
         fsmMap.clear();
         roomIncidentAlertIds.clear();
-        noisePeakPulsesMap.clear();
-        snoozeUntilMap.clear();
+        noisePeakPulsesCache.invalidateAll();
+        snoozeUntilCache.invalidateAll();
+        snoozedIncidentPendingTargets.invalidateAll();
         roomContextCache.invalidateAll();
+        explicitHumidityThresholdCache.invalidateAll();
         if (deviceCommandPublisher != null) {
             deviceCommandPublisher.reset();
         }
@@ -2023,7 +2317,7 @@ public class AlertRuleEngine {
         if ("NOISE_AVG".equals(metricType) || "NOISE_PEAK".equals(metricType) || type == AlertType.NOISE_EXCEEDED) {
             return "dBA";
         }
-        if ("TEMPERATURE".equals(metricType)) {
+        if ("TEMPERATURE".equals(metricType) || "TEMPERATURE_LOW".equals(metricType)) {
             return "°C";
         }
         if ("HUMIDITY_HIGH".equals(metricType) || "HUMIDITY_LOW".equals(metricType)) {

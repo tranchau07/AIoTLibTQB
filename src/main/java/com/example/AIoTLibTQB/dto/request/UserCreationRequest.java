@@ -1,5 +1,6 @@
 package com.example.AIoTLibTQB.dto.request;
 
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.*;
@@ -21,6 +22,8 @@ public class UserCreationRequest {
     String password;
 
     String phone;
+
+    @Email(message = "INVALID_REQUEST_PAYLOAD")
     String email;
     java.util.List<String> roles;
     java.util.Set<String> assignedZones;

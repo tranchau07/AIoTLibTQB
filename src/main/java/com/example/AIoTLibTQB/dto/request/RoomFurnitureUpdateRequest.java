@@ -19,6 +19,7 @@ public class RoomFurnitureUpdateRequest {
     Long expectedVersion;
 
     @NotNull(message = "INVALID_REQUEST_PAYLOAD")
+    @Size(max = 300, message = "INVALID_REQUEST_PAYLOAD")
     @Valid
     List<FurnitureItemDoc> items;
 

@@ -9,6 +9,8 @@ import com.example.AIoTLibTQB.dto.response.DeviceRegistrationResponse;
 import com.example.AIoTLibTQB.dto.response.DeviceResponse;
 import com.example.AIoTLibTQB.dto.response.DiscoveredDeviceResponse;
 import com.example.AIoTLibTQB.dto.response.PageResponse;
+import com.example.AIoTLibTQB.enums.ErrorCode;
+import com.example.AIoTLibTQB.exception.AppException;
 import com.example.AIoTLibTQB.service.DeviceService;
 import com.example.AIoTLibTQB.service.DiscoveredDeviceService;
 import jakarta.validation.Valid;
@@ -18,6 +20,9 @@ import lombok.experimental.FieldDefaults;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -61,6 +66,14 @@ public class DeviceController {
     @PreAuthorize("hasAuthority('WRITE_SENSOR_DATA')")
     @PostMapping("/{id}/heartbeat")
     public ApiResponse<Void> heartbeat(@PathVariable String id) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof Jwt jwt
+                && "DEVICE".equalsIgnoreCase(jwt.getClaimAsString("tokenType"))) {
+            String tokenDeviceId = jwt.getClaimAsString("deviceId");
+            if (tokenDeviceId == null || !tokenDeviceId.equals(id)) {
+                throw new AppException(ErrorCode.UNAUTHORIZED);
+            }
+        }
         deviceService.updateLastSeen(id);
         return ApiResponse.<Void>builder().build();
     }
@@ -79,12 +92,14 @@ public class DeviceController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(required = false) String zoneId,
-            @RequestParam(required = false) String roomId) {
+            @RequestParam(required = false) String roomId,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String status) {
         int safePage = Math.max(0, page);
         int safeSize = Math.max(1, Math.min(100, size));
         Pageable pageable = PageRequest.of(safePage, safeSize);
         return ApiResponse.<PageResponse<DeviceResponse>>builder()
-                .result(deviceService.getAll(pageable, zoneId, roomId))
+                .result(deviceService.getAll(pageable, zoneId, roomId, search, status))
                 .build();
     }
 

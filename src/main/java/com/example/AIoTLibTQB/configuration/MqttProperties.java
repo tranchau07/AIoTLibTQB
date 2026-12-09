@@ -19,4 +19,9 @@ public class MqttProperties {
     String defaultTelemetryTopic = "devices/+/telemetry";
     String defaultStatusTopic = "devices/+/status";
     String commandTopicTemplate = "devices/%s/command";
+    String tlsCaCertPath = "";
+    boolean tlsHostnameVerification = true;
+    boolean cleanSession = false;
+    boolean manualAcks = true;
+    int maxInflight = 100;
 }

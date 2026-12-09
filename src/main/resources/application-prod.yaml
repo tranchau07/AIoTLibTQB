@@ -1,0 +1,38 @@
+spring:
+  data:
+    mongodb:
+      auto-index-creation: false
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  mail:
+    host: ${SPRING_MAIL_HOST:}
+    port: ${SPRING_MAIL_PORT:587}
+    username: ${SPRING_MAIL_USERNAME:}
+    password: ${SPRING_MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
+
+server:
+  forward-headers-strategy: none
+  shutdown: graceful
+  error:
+    include-stacktrace: never
+    include-message: never
+    whitelabel:
+      enabled: false
+
+management:
+  health:
+    mail:
+      enabled: false
+
+app:
+  seed:
+    sync-existing-roles: false

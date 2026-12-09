@@ -1,5 +1,6 @@
 package com.example.AIoTLibTQB.dto.request;
 
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Size;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
@@ -17,6 +18,8 @@ public class UserUpdateRequest {
     String password;
 
     String phone;
+
+    @Email(message = "INVALID_REQUEST_PAYLOAD")
     String email;
 
     List<String> roles;

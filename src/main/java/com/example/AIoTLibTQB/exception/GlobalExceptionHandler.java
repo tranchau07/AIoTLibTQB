@@ -3,15 +3,21 @@ package com.example.AIoTLibTQB.exception;
 import com.example.AIoTLibTQB.dto.response.ApiResponse;
 import com.example.AIoTLibTQB.enums.ErrorCode;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+import java.text.ParseException;
 
 @Slf4j
 @RestControllerAdvice
@@ -56,24 +62,22 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(value = MethodArgumentNotValidException.class)
     ResponseEntity<ApiResponse<?>> handleValidationException(MethodArgumentNotValidException e) {
         var fieldError = e.getFieldError();
-        String message = (fieldError != null && fieldError.getDefaultMessage() != null)
+        String key = (fieldError != null && fieldError.getDefaultMessage() != null)
                 ? fieldError.getDefaultMessage()
-                : e.getMessage();
+                : "";
 
-        log.warn("Validation failure: {}", message);
+        log.warn("Validation failure: field={}, key={}",
+                fieldError != null ? fieldError.getField() : "unknown", key);
 
         ErrorCode errorCode = ErrorCode.INVALID_MESSAGE_KEY;
         try {
-            errorCode = ErrorCode.valueOf(message);
+            errorCode = ErrorCode.valueOf(key);
         } catch (IllegalArgumentException ignored) {
-
         }
 
         ApiResponse<?> api = ApiResponse.builder()
                 .code(errorCode.getCode())
-                .message(errorCode != ErrorCode.INVALID_MESSAGE_KEY
-                        ? errorCode.getMessage()
-                        : message)
+                .message(errorCode.getMessage())
                 .build();
         return ResponseEntity.status(errorCode.getStatusCode()).body(api);
     }
@@ -84,7 +88,7 @@ public class GlobalExceptionHandler {
         ErrorCode errorCode = ErrorCode.INVALID_REQUEST_PAYLOAD;
         ApiResponse<?> api = ApiResponse.builder()
                 .code(errorCode.getCode())
-                .message("Malformed or unreadable request body: " + (e.getRootCause() != null ? e.getRootCause().getMessage() : e.getMessage()))
+                .message(errorCode.getMessage())
                 .build();
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(api);
     }
@@ -95,7 +99,7 @@ public class GlobalExceptionHandler {
         ErrorCode errorCode = ErrorCode.INVALID_PARAMETER;
         ApiResponse<?> api = ApiResponse.builder()
                 .code(errorCode.getCode())
-                .message("Invalid parameter type for '" + e.getName() + "': " + e.getValue())
+                .message(errorCode.getMessage())
                 .build();
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(api);
     }
@@ -106,7 +110,7 @@ public class GlobalExceptionHandler {
         ErrorCode errorCode = ErrorCode.INVALID_PARAMETER;
         ApiResponse<?> api = ApiResponse.builder()
                 .code(errorCode.getCode())
-                .message("Missing required query parameter: " + e.getParameterName())
+                .message(errorCode.getMessage())
                 .build();
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(api);
     }
@@ -117,8 +121,52 @@ public class GlobalExceptionHandler {
         ErrorCode errorCode = ErrorCode.INVALID_PARAMETER;
         ApiResponse<?> api = ApiResponse.builder()
                 .code(errorCode.getCode())
-                .message(e.getMessage() != null ? e.getMessage() : "Invalid parameter supplied")
+                .message(errorCode.getMessage())
                 .build();
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(api);
+    }
+
+    @ExceptionHandler(value = {DuplicateKeyException.class, OptimisticLockingFailureException.class})
+    ResponseEntity<ApiResponse<?>> handleConflictException(Exception e) {
+        log.warn("Data conflict exception: {}", e.getMessage());
+        ErrorCode errorCode = ErrorCode.RESOURCE_CONFLICT;
+        ApiResponse<?> api = ApiResponse.builder()
+                .code(errorCode.getCode())
+                .message(errorCode.getMessage())
+                .build();
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(api);
+    }
+
+    @ExceptionHandler(value = ParseException.class)
+    ResponseEntity<ApiResponse<?>> handleParseException(ParseException e) {
+        log.warn("Parse exception: {}", e.getMessage());
+        ErrorCode errorCode = ErrorCode.INVALID_REQUEST_PAYLOAD;
+        ApiResponse<?> api = ApiResponse.builder()
+                .code(errorCode.getCode())
+                .message(errorCode.getMessage())
+                .build();
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(api);
+    }
+
+    @ExceptionHandler(value = NoResourceFoundException.class)
+    ResponseEntity<ApiResponse<?>> handleNoResourceFoundException(NoResourceFoundException e) {
+        log.debug("Resource not found: {}", e.getResourcePath());
+        ErrorCode errorCode = ErrorCode.RESOURCE_NOT_FOUND;
+        ApiResponse<?> api = ApiResponse.builder()
+                .code(errorCode.getCode())
+                .message(errorCode.getMessage())
+                .build();
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(api);
+    }
+
+    @ExceptionHandler(value = HttpRequestMethodNotSupportedException.class)
+    ResponseEntity<ApiResponse<?>> handleMethodNotSupported(HttpRequestMethodNotSupportedException e) {
+        log.warn("HTTP method not supported: {}", e.getMethod());
+        ErrorCode errorCode = ErrorCode.METHOD_NOT_ALLOWED;
+        ApiResponse<?> api = ApiResponse.builder()
+                .code(errorCode.getCode())
+                .message(errorCode.getMessage())
+                .build();
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).body(api);
     }
 }

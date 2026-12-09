@@ -14,6 +14,8 @@ import com.example.AIoTLibTQB.repository.DeviceRepository;
 import com.example.AIoTLibTQB.repository.TelemetryRepository;
 import com.example.AIoTLibTQB.repository.UserRepository;
 import org.bson.Document;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -21,9 +23,11 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.aggregation.AggregationResults;
+import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
@@ -52,6 +56,18 @@ class TelemetryServiceTest {
 
     @InjectMocks TelemetryService telemetryService;
 
+    @BeforeEach
+    void setUpDefaultAuth() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new TestingAuthenticationToken("admin_test", "n/a", "ADMIN", "VIEW_ALL_ZONES")
+        );
+    }
+
+    @AfterEach
+    void tearDownDefaultAuth() {
+        SecurityContextHolder.clearContext();
+    }
+
     @Test
     @DisplayName("getLatestByDeviceId() - Trả về bản ghi mới nhất của thiết bị")
     void getLatestByDeviceId() {
@@ -77,7 +93,8 @@ class TelemetryServiceTest {
         TelemetryRecord record1 = TelemetryRecord.builder().id("rec-1").timestamp(Instant.now()).build();
         TelemetryRecord record2 = TelemetryRecord.builder().id("rec-2").timestamp(Instant.now().minusSeconds(10)).build();
 
-        when(telemetryRepository.findByMetadataRoomIdAndTimestampBetweenOrderByTimestampDesc(eq("room-1"), any(), any()))
+        when(telemetryRepository.findByMetadataRoomIdAndTimestampBetweenOrderByTimestampDesc(
+                        eq("room-1"), any(), any(), any(Pageable.class)))
                 .thenReturn(List.of(record1, record2));
 
         List<TelemetryResponse> list = telemetryService.getHistoryByRoomId("room-1", null, null);
@@ -85,35 +102,56 @@ class TelemetryServiceTest {
     }
 
     @Test
-    @DisplayName("getLatestByDeviceId() & getLatestByRoomId() - Không lọc zone cho user chỉ có READ_SENSOR_DATA")
-    void getLatestTelemetry_doesNotFilterByZone() {
+    @DisplayName("getLatestByDeviceId() & getLatestByRoomId() - Siết Zone ABAC khi thiếu VIEW_ALL_ZONES")
+    void getLatestTelemetry_enforcesZoneAccessControl() {
         Authentication auth = mock(Authentication.class);
         SecurityContext ctx = mock(SecurityContext.class);
         lenient().doReturn(List.of(new SimpleGrantedAuthority("READ_SENSOR_DATA"))).when(auth).getAuthorities();
+        lenient().when(auth.getName()).thenReturn("zm_latest");
         lenient().when(ctx.getAuthentication()).thenReturn(auth);
 
-        TelemetryRecord deviceRec = TelemetryRecord.builder()
-                .id("rec-latest-dev")
-                .timestamp(Instant.now())
-                .metadata(TelemetryMetadata.builder().deviceId("dev-1").roomId("room-secret").build())
-                .build();
+        User zm = User.builder().username("zm_latest").assignedZones(Set.of("ZONE_A")).build();
+        Device secretDev = Device.builder().id("dev-1").roomId("room-secret").zoneId("ZONE_C").build();
+        Device allowedRoomDev = Device.builder().id("dev-a").roomId("room-a").zoneId("ZONE_A").build();
         TelemetryRecord roomRec = TelemetryRecord.builder()
                 .id("rec-latest-room")
                 .timestamp(Instant.now())
-                .metadata(TelemetryMetadata.builder().deviceId("dev-2").roomId("room-secret").build())
+                .metadata(TelemetryMetadata.builder().deviceId("dev-a").roomId("room-a").build())
                 .build();
 
         try (MockedStatic<SecurityContextHolder> holder = mockStatic(SecurityContextHolder.class)) {
             holder.when(SecurityContextHolder::getContext).thenReturn(ctx);
-            when(telemetryRepository.findTopByMetadataDeviceIdOrderByTimestampDesc("dev-1"))
-                    .thenReturn(Optional.of(deviceRec));
-            when(telemetryRepository.findTopByMetadataRoomIdOrderByTimestampDesc("room-secret"))
+            when(userRepository.findByUsername("zm_latest")).thenReturn(Optional.of(zm));
+            when(deviceRepository.findById("dev-1")).thenReturn(Optional.of(secretDev));
+            when(deviceRepository.findByRoomId("room-secret")).thenReturn(List.of(secretDev));
+            when(deviceRepository.findByRoomId("room-a")).thenReturn(List.of(allowedRoomDev));
+            when(telemetryRepository.findTopByMetadataRoomIdOrderByTimestampDesc("room-a"))
                     .thenReturn(Optional.of(roomRec));
 
-            assertThat(telemetryService.getLatestByDeviceId("dev-1").getId()).isEqualTo("rec-latest-dev");
-            assertThat(telemetryService.getLatestByRoomId("room-secret").getId()).isEqualTo("rec-latest-room");
-            verifyNoInteractions(userRepository);
+            assertThatThrownBy(() -> telemetryService.getLatestByDeviceId("dev-1"))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.ZONE_ACCESS_DENIED);
+
+            assertThatThrownBy(() -> telemetryService.getLatestByRoomId("room-secret"))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.ZONE_ACCESS_DENIED);
+
+            assertThat(telemetryService.getLatestByRoomId("room-a").getId()).isEqualTo("rec-latest-room");
         }
+    }
+
+    @Test
+    @DisplayName("getHistoryByRoomId() - Từ chối khoảng thời gian > 24h (INVALID_TIME_RANGE)")
+    void getHistoryByRoomId_rejectsWindowOver24Hours() {
+        Instant end = Instant.parse("2026-10-22T12:00:00Z");
+        Instant start = end.minus(25, ChronoUnit.HOURS);
+
+        assertThatThrownBy(() -> telemetryService.getHistoryByRoomId("room-1", start, end))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_TIME_RANGE);
     }
 
     @Test
@@ -159,7 +197,8 @@ class TelemetryServiceTest {
             when(userRepository.findByUsername("zm_user")).thenReturn(Optional.of(manager));
             when(deviceRepository.findByRoomId("room-c")).thenReturn(List.of(zoneCDevice));
             when(deviceRepository.findByRoomId("room-a")).thenReturn(List.of(zoneADevice));
-            when(telemetryRepository.findByMetadataRoomIdAndTimestampBetweenOrderByTimestampDesc(eq("room-a"), any(), any()))
+            when(telemetryRepository.findByMetadataRoomIdAndTimestampBetweenOrderByTimestampDesc(
+                            eq("room-a"), any(), any(), any(Pageable.class)))
                     .thenReturn(List.of(recA));
 
             assertThatThrownBy(() -> telemetryService.getHistoryByRoomId("room-c", null, null))
@@ -388,5 +427,31 @@ class TelemetryServiceTest {
 
         Aggregation agg = telemetryService.buildBucketAggregation("room-1", telemetryService.resolveIntervalConfig("1h"), start, end);
         assertThat(agg.toDocument("telemetry_records", Aggregation.DEFAULT_CONTEXT).toString()).contains("$environment.co2");
+    }
+
+    @Test
+    @DisplayName("getBucketsByRoomId() - Định tuyến 1d sang telemetry_daily khi rollup có dữ liệu")
+    void testGetBucketsByRoomId_routesDailyToRollupCollection() {
+        Instant start = Instant.parse("2025-01-01T00:00:00Z");
+        Instant end = Instant.parse("2025-01-10T00:00:00Z");
+
+        var dailyRec = com.example.AIoTLibTQB.document.TelemetryDailyRecord.builder()
+                .roomId("room-1")
+                .bucketTime(Instant.parse("2025-01-05T00:00:00Z"))
+                .sampleCount(500L)
+                .tempAvg(23.456)
+                .tempMin(21.0)
+                .tempMax(25.5)
+                .build();
+
+        when(mongoTemplate.find(any(), eq(com.example.AIoTLibTQB.document.TelemetryDailyRecord.class)))
+                .thenReturn(List.of(dailyRec));
+
+        TelemetryBucketResponse response = telemetryService.getBucketsByRoomId("room-1", "1d", start, end);
+
+        assertThat(response.getDataPoints()).hasSize(1);
+        assertThat(response.getDataPoints().get(0).getTempAvg()).isEqualTo(23.46);
+        assertThat(response.getDataPoints().get(0).getSampleCount()).isEqualTo(500L);
+        verify(mongoTemplate, never()).aggregate(any(Aggregation.class), eq("telemetry_records"), eq(Document.class));
     }
 }

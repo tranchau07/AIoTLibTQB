@@ -143,6 +143,20 @@ class ApplicationInitConfigTest {
         }
 
         @Test
+        @DisplayName("Case 3b: Profile rỗng (fail-closed) thiếu INITIAL_ADMIN_PASSWORD -> cũng chặn khởi động")
+        void initAdminUser_emptyProfile_withoutEnvPassword_throwsIllegalStateException() {
+            when(environment.getProperty("app.security.initial-admin-password", "")).thenReturn("");
+            when(environment.getActiveProfiles()).thenReturn(new String[0]);
+            when(userRepository.findByUsername("admin")).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> applicationInitConfig.applicationRunner().run(new DefaultApplicationArguments()))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("CRITICAL SECURITY ERROR");
+
+            verify(userRepository, never()).save(any(User.class));
+        }
+
+        @Test
         @DisplayName("Case 4: User admin đã tồn tại -> chỉ đồng bộ role, không ghi đè mật khẩu")
         void initAdminUser_existingAdmin_syncsRolesWithoutModifyingPassword() throws Exception {
             User existingAdmin = User.builder()
@@ -213,5 +227,40 @@ class ApplicationInitConfigTest {
         assertThat(permsByRole.get("ZONE_MANAGER")).doesNotContain("VIEW_ALL_ZONES", "EDIT_FURNITURE");
         assertThat(permsByRole.get("USER")).containsExactlyInAnyOrder("READ_SENSOR_DATA", "VIEW_ZONE_SUMMARY");
         verify(roleService, times(7)).syncRoleInUsers(any(Role.class));
+    }
+
+    @Test
+    @DisplayName("Prod syncExistingRoles=false giữ nguyên role và admin hiện có trong DB")
+    void seedRoles_syncExistingRolesFalse_preservesExistingCustomizations() throws Exception {
+        com.example.AIoTLibTQB.service.RoleService roleService = mock(com.example.AIoTLibTQB.service.RoleService.class);
+        ApplicationInitConfig prodConfig = new ApplicationInitConfig(
+                passwordEncoder,
+                userRepository,
+                roleRepository,
+                permissionRepository,
+                environment,
+                roleService,
+                false
+        );
+
+        Role customUserRole = Role.builder()
+                .name("USER")
+                .description("Custom")
+                .permissions(new HashSet<>())
+                .build();
+        when(roleRepository.findById(anyString())).thenAnswer(inv -> {
+            String name = inv.getArgument(0);
+            if ("ADMIN".equals(name)) return Optional.of(adminRole);
+            if ("USER".equals(name)) return Optional.of(customUserRole);
+            return Optional.empty();
+        });
+        when(roleRepository.save(any(Role.class))).thenAnswer(inv -> inv.getArgument(0));
+        User existingAdmin = User.builder().username("admin").password("hash").roles(new HashSet<>(Set.of(adminRole))).build();
+        when(userRepository.findByUsername("admin")).thenReturn(Optional.of(existingAdmin));
+
+        prodConfig.applicationRunner().run(new DefaultApplicationArguments());
+
+        verify(roleService, never()).syncRoleInUsers(eq(customUserRole));
+        verify(userRepository, never()).save(existingAdmin);
     }
 }

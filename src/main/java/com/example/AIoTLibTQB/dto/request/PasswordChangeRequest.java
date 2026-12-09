@@ -13,7 +13,7 @@ import lombok.experimental.FieldDefaults;
 public class PasswordChangeRequest {
 
     @NotBlank(message = "PASSWORD_REQUIRED")
-    @Size(max = 72)
+    @Size(max = 72, message = "PASSWORD_INVALID")
     String oldPassword;
 
     @NotBlank(message = "PASSWORD_REQUIRED")

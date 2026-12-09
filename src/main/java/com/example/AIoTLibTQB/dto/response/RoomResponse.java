@@ -33,6 +33,12 @@ public class RoomResponse {
 
     RoomType type;
 
+    String zoneId;
+
+    Boolean publicVisible;
+
+    List<Point2D> structuralColumns;
+
     com.example.AIoTLibTQB.document.RoomThresholdConfig thresholds;
 
     Instant createdAt;

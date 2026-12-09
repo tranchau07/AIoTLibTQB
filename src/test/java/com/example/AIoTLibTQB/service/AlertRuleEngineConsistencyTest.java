@@ -147,4 +147,54 @@ class AlertRuleEngineConsistencyTest {
         assertThat(pending.getThreshold()).isEqualTo(85.0);
         assertThat(pending.getMessage()).contains("86.0 dBA").contains("85.0 dBA");
     }
+
+    @Test
+    @DisplayName("rehydrateActiveAlerts() khôi phục localLedEnabled + snoozeUntil và TEMPERATURE_LOW kích hoạt dưới tempMin")
+    void rehydrateRestoresLedAndSnooze_andTempLowTriggersBelowMin() {
+        Alert activeNoise = Alert.builder()
+                .id("a-noise-boot")
+                .deviceId("dev-led")
+                .hardwareId("HW-LED")
+                .roomId("room-led")
+                .zoneId("ZONE_A")
+                .type(com.example.AIoTLibTQB.enums.AlertType.NOISE_EXCEEDED)
+                .metricType("NOISE_AVG")
+                .status(AlertStatus.FIRING)
+                .severity(AlertSeverity.MEDIUM)
+                .startedAt(clock.instant().minusSeconds(60))
+                .build();
+        Alert resolvedSnoozed = Alert.builder()
+                .id("a-snooze-boot")
+                .deviceId("dev-snz")
+                .hardwareId("HW-SNZ")
+                .roomId("room-snz")
+                .zoneId("ZONE_A")
+                .type(com.example.AIoTLibTQB.enums.AlertType.AIR_UNHEALTHY)
+                .metricType("TEMPERATURE")
+                .status(AlertStatus.RESOLVED)
+                .snoozeUntil(clock.instant().plus(Duration.ofMinutes(10)))
+                .build();
+
+        when(alertRepository.findByStatusIn(any())).thenReturn(java.util.List.of(activeNoise));
+        when(alertRepository.findByStatus(AlertStatus.RESOLVED)).thenReturn(java.util.List.of(resolvedSnoozed));
+
+        engine.rehydrateActiveAlerts();
+
+        AlertRuleEngine.FsmState rehydratedLed = engine.getFsmMap().get("dev-led:NOISE_AVG");
+        assertThat(rehydratedLed).isNotNull();
+        assertThat(rehydratedLed.isLocalLedEnabled()).isTrue();
+        assertThat(engine.getSnoozeUntilMap()).containsKey("dev-snz:TEMPERATURE");
+
+        TelemetryPayload.TelemetryData cold = TelemetryPayload.TelemetryData.builder()
+                .environment(TelemetryPayload.EnvironmentData.builder().temperature(15.0).build())
+                .build();
+        engine.evaluateTelemetry("dev-cold", "HW-COLD", "room-cold", "ZONE_A", cold);
+        clock.advance(Duration.ofSeconds(30));
+        engine.evaluateTelemetry("dev-cold", "HW-COLD", "room-cold", "ZONE_A", cold);
+
+        AlertRuleEngine.FsmState coldState = engine.getFsmMap().get("dev-cold:TEMPERATURE_LOW");
+        assertThat(coldState).isNotNull();
+        assertThat(coldState.getStatus()).isEqualTo(AlertStatus.FIRING);
+        assertThat(coldState.getThreshold()).isEqualTo(18.0);
+    }
 }

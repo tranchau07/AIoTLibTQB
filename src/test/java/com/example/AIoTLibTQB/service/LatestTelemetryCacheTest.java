@@ -5,6 +5,7 @@ import com.example.AIoTLibTQB.document.AirQualityMetrics;
 import com.example.AIoTLibTQB.document.ComfortScoreRecord;
 import com.example.AIoTLibTQB.document.EnvironmentMetrics;
 import com.example.AIoTLibTQB.dto.response.TelemetryResponse;
+import com.example.AIoTLibTQB.repository.DeviceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -153,5 +154,74 @@ class LatestTelemetryCacheTest {
         assertThat(stored).isPresent();
         assertThat(stored.get().getId()).isEqualTo("t-new");
         assertThat(stored.get().getAcoustics().getNoiseAvg()).isEqualTo(42.0);
+    }
+
+    @Test
+    @DisplayName("Multi-sensor room aggregation averages acoustics/environment/comfort across concurrent nodes in same room")
+    void putRoomTelemetry_multiNodeSameRoom_aggregatesMetrics() {
+        Instant ts = Instant.parse("2026-12-07T10:05:00Z");
+        TelemetryResponse n1 = TelemetryResponse.builder()
+                .id("t-n1")
+                .timestamp(ts)
+                .metadata(com.example.AIoTLibTQB.document.TelemetryMetadata.builder().deviceId("dev-1").roomId("room-401").build())
+                .acoustics(AcousticMetrics.builder().noiseAvg(40.0).noisePeak(52.0).build())
+                .environment(EnvironmentMetrics.builder().temperature(24.0).humidity(50.0).build())
+                .comfortScore(ComfortScoreRecord.builder().overall(90.0).grade("Platinum").build())
+                .build();
+        TelemetryResponse n2 = TelemetryResponse.builder()
+                .id("t-n2")
+                .timestamp(ts.plusSeconds(2))
+                .metadata(com.example.AIoTLibTQB.document.TelemetryMetadata.builder().deviceId("dev-2").roomId("room-401").build())
+                .acoustics(AcousticMetrics.builder().noiseAvg(50.0).noisePeak(68.0).build())
+                .environment(EnvironmentMetrics.builder().temperature(26.0).humidity(60.0).build())
+                .comfortScore(ComfortScoreRecord.builder().overall(80.0).grade("Gold").build())
+                .build();
+
+        cache.putRoomTelemetry("room-401", n1);
+        cache.putRoomTelemetry("room-401", n2);
+
+        Optional<TelemetryResponse> agg = cache.getRoomTelemetry("room-401");
+        assertThat(agg).isPresent();
+        assertThat(agg.get().getAcoustics().getNoiseAvg()).isEqualTo(45.0);
+        assertThat(agg.get().getAcoustics().getNoisePeak()).isEqualTo(68.0);
+        assertThat(agg.get().getEnvironment().getTemperature()).isEqualTo(25.0);
+        assertThat(agg.get().getComfortScore().getOverall()).isEqualTo(85.0);
+    }
+
+    @Test
+    @DisplayName("putRoomTelemetry performs zero DB reads on DeviceRepository and removeDeviceTelemetry recalculates room aggregate")
+    void putRoomTelemetry_doesNotQueryDeviceRepository_andRemoveDeviceTelemetryRecomputesRoom() {
+        DeviceRepository deviceRepository = mock(DeviceRepository.class);
+        LatestTelemetryCacheImpl dbBackedCache = new LatestTelemetryCacheImpl(null, null, deviceRepository, null);
+        Instant ts = Instant.parse("2026-12-07T10:10:00Z");
+
+        TelemetryResponse n1 = TelemetryResponse.builder()
+                .id("t-1")
+                .timestamp(ts)
+                .metadata(com.example.AIoTLibTQB.document.TelemetryMetadata.builder().deviceId("dev-1").roomId("room-401").build())
+                .acoustics(AcousticMetrics.builder().noiseAvg(40.0).noisePeak(50.0).build())
+                .comfortScore(ComfortScoreRecord.builder().overall(90.0).grade("Platinum").build())
+                .build();
+        TelemetryResponse n2 = TelemetryResponse.builder()
+                .id("t-2")
+                .timestamp(ts.plusSeconds(1))
+                .metadata(com.example.AIoTLibTQB.document.TelemetryMetadata.builder().deviceId("dev-2").roomId("room-401").build())
+                .acoustics(AcousticMetrics.builder().noiseAvg(60.0).noisePeak(70.0).build())
+                .comfortScore(ComfortScoreRecord.builder().overall(70.0).grade("Silver").build())
+                .build();
+
+        dbBackedCache.putRoomTelemetry("room-401", n1);
+        dbBackedCache.putRoomTelemetry("room-401", n2);
+
+        verifyNoInteractions(deviceRepository);
+        assertThat(dbBackedCache.getRoomTelemetry("room-401")).isPresent();
+        assertThat(dbBackedCache.getRoomTelemetry("room-401").get().getAcoustics().getNoiseAvg()).isEqualTo(50.0);
+
+        dbBackedCache.removeDeviceTelemetry("room-401", "dev-1");
+        assertThat(dbBackedCache.getRoomTelemetry("room-401")).isPresent();
+        assertThat(dbBackedCache.getRoomTelemetry("room-401").get().getAcoustics().getNoiseAvg()).isEqualTo(60.0);
+
+        dbBackedCache.removeDeviceTelemetry("room-401", "dev-2");
+        assertThat(dbBackedCache.getRoomTelemetry("room-401")).isEmpty();
     }
 }

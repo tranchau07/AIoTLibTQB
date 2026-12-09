@@ -22,7 +22,11 @@ import java.util.List;
         @CompoundIndex(name = "idx_alert_device_type_status", def = "{'deviceId': 1, 'type': 1, 'status': 1, 'startedAt': -1}"),
         @CompoundIndex(name = "idx_alert_hardware_type_status", def = "{'hardwareId': 1, 'type': 1, 'status': 1}"),
         @CompoundIndex(name = "idx_alert_status_started", def = "{'status': 1, 'startedAt': -1}"),
-        @CompoundIndex(name = "idx_alert_zone_status_started", def = "{'zoneId': 1, 'status': 1, 'startedAt': -1}")
+        @CompoundIndex(name = "idx_alert_zone_status_started", def = "{'zoneId': 1, 'status': 1, 'startedAt': -1}"),
+        @CompoundIndex(name = "idx_alert_started_desc", def = "{'startedAt': -1}"),
+        @CompoundIndex(name = "idx_alert_status_snooze", def = "{'status': 1, 'snoozeUntil': 1}"),
+        @CompoundIndex(name = "idx_alert_room_status_started", def = "{'roomId': 1, 'status': 1, 'startedAt': -1}"),
+        @CompoundIndex(name = "idx_alert_device_status_started", def = "{'deviceId': 1, 'status': 1, 'startedAt': -1}")
 })
 @Data
 @Builder
@@ -37,7 +41,6 @@ public class Alert {
     @Version
     Long version;
 
-    @Indexed
     String deviceId;
 
     String hardwareId;
@@ -45,7 +48,6 @@ public class Alert {
     @Indexed
     String roomId;
 
-    @Indexed
     String zoneId;
 
     AlertType type;
@@ -86,7 +88,14 @@ public class Alert {
 
     Instant acknowledgedAt;
 
+    @Indexed(name = "idx_alert_resolved_ttl", expireAfter = "31536000s")
     Instant resolvedAt;
+
+    Instant snoozeUntil;
+
+    Instant openingEmailSentAt;
+
+    Instant resolvedEmailSentAt;
 
     String acknowledgedBy;
 

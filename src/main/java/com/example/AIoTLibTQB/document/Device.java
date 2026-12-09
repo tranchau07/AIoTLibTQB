@@ -60,6 +60,8 @@ public class Device {
 
     Instant lastOfflineAt;
 
+    Instant credentialsUpdatedAt;
+
     @CreatedDate
     Instant createdAt;
 

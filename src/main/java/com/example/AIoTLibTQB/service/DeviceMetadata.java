@@ -15,4 +15,5 @@ public class DeviceMetadata {
     String zoneId;
     String deviceType;
     boolean isActive;
+    String connectionState;
 }

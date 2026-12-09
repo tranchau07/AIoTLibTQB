@@ -8,6 +8,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Data;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
@@ -105,12 +106,22 @@ public class TelemetrySanitizerService {
 
         EnvironmentMetrics environment = sanitizeEnvironment(deviceId, data.getEnvironment(), now, tracker, updateLiveCaches);
 
+        if (!tracker.hasValidRawReading) {
+            return SanitizedMetrics.builder()
+                    .hasValidRawReading(false)
+                    .hasOutOfBoundsSensor(tracker.hasOutOfBounds())
+                    .allValidReadings(false)
+                    .malfunctioningSensors(List.copyOf(tracker.malfunctioningSensors))
+                    .build();
+        }
+
         return new SanitizedMetrics(
                 acoustics,
                 airQuality,
                 environment,
                 tracker.hasOutOfBounds(),
                 tracker.allValidReadings(),
+                true,
                 List.copyOf(tracker.malfunctioningSensors)
         );
     }
@@ -123,6 +134,21 @@ public class TelemetrySanitizerService {
             boolean updateLiveCaches
     ) {
         String safeDeviceKey = deviceId != null ? deviceId : "unknown";
+
+        if (in != null && (in.getNoiseAvg() != null || in.getNoisePeak() != null)) {
+            Double avg = sanitizeField(deviceId, "acoustics.noiseAvg", in.getNoiseAvg(), NOISE_MIN, NOISE_AVG_MAX, now, tracker, updateLiveCaches, true);
+            Double peak = sanitizePeakWithoutForwardFill(deviceId, "acoustics.noisePeak", in.getNoisePeak(), NOISE_MIN, NOISE_PEAK_MAX, tracker);
+            if (avg != null && peak != null && peak < avg) {
+                peak = avg;
+            }
+            if (avg == null && peak == null) {
+                return null;
+            }
+            return AcousticMetrics.builder()
+                    .noiseAvg(avg)
+                    .noisePeak(peak)
+                    .build();
+        }
 
         if (in != null && in.getNoise() != null) {
             double rawNoise = in.getNoise();
@@ -157,18 +183,6 @@ public class TelemetrySanitizerService {
             return AcousticMetrics.builder()
                     .noiseAvg(fallbackAvg)
                     .noisePeak(null)
-                    .build();
-        }
-
-        if (in != null && (in.getNoiseAvg() != null || in.getNoisePeak() != null)) {
-            Double avg = sanitizeField(deviceId, "acoustics.noiseAvg", in.getNoiseAvg(), NOISE_MIN, NOISE_AVG_MAX, now, tracker, updateLiveCaches, true);
-            Double peak = sanitizePeakWithoutForwardFill(deviceId, "acoustics.noisePeak", in.getNoisePeak(), NOISE_MIN, NOISE_PEAK_MAX, tracker);
-            if (avg == null && peak == null) {
-                return null;
-            }
-            return AcousticMetrics.builder()
-                    .noiseAvg(avg)
-                    .noisePeak(peak)
                     .build();
         }
 
@@ -395,6 +409,7 @@ public class TelemetrySanitizerService {
     }
 
     @Data
+    @Builder
     @AllArgsConstructor
     @FieldDefaults(level = AccessLevel.PRIVATE)
     public static class SanitizedMetrics {
@@ -403,10 +418,25 @@ public class TelemetrySanitizerService {
         EnvironmentMetrics environment;
         boolean hasOutOfBoundsSensor;
         boolean allValidReadings;
+        boolean hasValidRawReading;
         List<String> malfunctioningSensors;
+
+        public SanitizedMetrics(
+                AcousticMetrics acoustics,
+                AirQualityMetrics airQuality,
+                EnvironmentMetrics environment,
+                boolean hasOutOfBoundsSensor,
+                boolean allValidReadings,
+                List<String> malfunctioningSensors
+        ) {
+            this(acoustics, airQuality, environment, hasOutOfBoundsSensor, allValidReadings,
+                    allValidReadings || acoustics != null || airQuality != null || environment != null,
+                    malfunctioningSensors);
+        }
 
         public SanitizedMetrics(AcousticMetrics acoustics, AirQualityMetrics airQuality, EnvironmentMetrics environment) {
             this(acoustics, airQuality, environment, false,
+                    acoustics != null || airQuality != null || environment != null,
                     acoustics != null || airQuality != null || environment != null,
                     List.of());
         }

@@ -2,10 +2,12 @@ package com.example.AIoTLibTQB.dto.request;
 
 import com.example.AIoTLibTQB.document.Point2D;
 import com.example.AIoTLibTQB.enums.RoomType;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
 
@@ -33,7 +35,17 @@ public class RoomUpdateRequest {
     @DecimalMax(value = "100.0", message = "INVALID_PARAMETER")
     Double targetComfortScore;
 
+    @Valid
+    @Size(max = 200, message = "INVALID_PARAMETER")
     List<Point2D> boundaryPolygon;
 
     RoomType type;
+
+    String zoneId;
+
+    Boolean publicVisible;
+
+    @Valid
+    @Size(max = 100, message = "INVALID_PARAMETER")
+    List<Point2D> structuralColumns;
 }

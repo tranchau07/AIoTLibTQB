@@ -1,15 +1,21 @@
 package com.example.AIoTLibTQB.service;
 
+import com.example.AIoTLibTQB.document.Room;
 import com.example.AIoTLibTQB.dto.response.AlertResponse;
 import com.example.AIoTLibTQB.dto.response.PublicRoomStatusResponse;
 import com.example.AIoTLibTQB.dto.response.TelemetryResponse;
+import com.example.AIoTLibTQB.enums.RoomType;
+import com.example.AIoTLibTQB.repository.RoomRepository;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.AccessLevel;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Component;
+
+import java.time.Duration;
 
 @Slf4j
 @Component
@@ -17,10 +23,33 @@ import org.springframework.stereotype.Component;
 public class RealtimePublisherImpl implements RealtimePublisher {
 
     final SimpMessagingTemplate messagingTemplate;
+    final RoomRepository roomRepository;
+    final Cache<String, Boolean> publicRoomVisibilityCache = Caffeine.newBuilder()
+            .expireAfterWrite(Duration.ofSeconds(30))
+            .maximumSize(1000)
+            .build();
+
+    public RealtimePublisherImpl(SimpMessagingTemplate messagingTemplate) {
+        this(messagingTemplate, null);
+    }
 
     @Autowired
-    public RealtimePublisherImpl(@Autowired(required = false) SimpMessagingTemplate messagingTemplate) {
+    public RealtimePublisherImpl(
+            @Autowired(required = false) SimpMessagingTemplate messagingTemplate,
+            @Autowired(required = false) RoomRepository roomRepository) {
         this.messagingTemplate = messagingTemplate;
+        this.roomRepository = roomRepository;
+    }
+
+    private boolean isPublicRoomVisible(String roomId) {
+        if (roomRepository == null || roomId == null || roomId.isBlank()) {
+            return true;
+        }
+        return Boolean.TRUE.equals(publicRoomVisibilityCache.get(roomId, id ->
+                roomRepository.findById(id)
+                        .map(room -> room.getType() != RoomType.BOOK_STORAGE && !Boolean.FALSE.equals(room.getPublicVisible()))
+                        .orElse(false)
+        ));
     }
 
     @Override
@@ -28,7 +57,7 @@ public class RealtimePublisherImpl implements RealtimePublisher {
         if (messagingTemplate != null) {
             try {
                 messagingTemplate.convertAndSend("/topic/rooms/" + roomId + "/telemetry", payload);
-                if (payload instanceof TelemetryResponse tel) {
+                if (payload instanceof TelemetryResponse tel && isPublicRoomVisible(roomId)) {
                     PublicRoomStatusResponse publicPayload = PublicRoomStatusResponse.builder()
                             .id(roomId)
                             .timestamp(tel.getTimestamp())

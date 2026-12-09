@@ -3,8 +3,9 @@ package com.example.AIoTLibTQB.service;
 import com.example.AIoTLibTQB.configuration.MqttProperties;
 import com.example.AIoTLibTQB.dto.mqtt.DeviceCommandPayload;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.AccessLevel;
-import lombok.Getter;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,8 +17,8 @@ import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 @Slf4j
 @Component
@@ -29,8 +30,10 @@ public class DeviceCommandPublisherImpl implements DeviceCommandPublisher {
     ObjectMapper objectMapper;
     Clock clock;
 
-    @Getter
-    Map<String, String> lastSentLedStates = new ConcurrentHashMap<>();
+    Cache<String, String> lastSentLedStatesCache = Caffeine.newBuilder()
+            .maximumSize(5000)
+            .expireAfterAccess(Duration.ofHours(24))
+            .build();
 
     @Autowired
     public DeviceCommandPublisherImpl(
@@ -43,6 +46,10 @@ public class DeviceCommandPublisherImpl implements DeviceCommandPublisher {
         this.mqttProperties = mqttProperties;
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
         this.clock = clock != null ? clock : Clock.systemUTC();
+    }
+
+    public Map<String, String> getLastSentLedStates() {
+        return lastSentLedStatesCache.asMap();
     }
 
     @Override
@@ -59,19 +66,9 @@ public class DeviceCommandPublisherImpl implements DeviceCommandPublisher {
         String normalizedHw = hardwareId.trim();
         String normalizedState = ledState.trim();
 
-        String previous = lastSentLedStates.get(normalizedHw);
+        String previous = lastSentLedStatesCache.getIfPresent(normalizedHw);
         if (normalizedState.equals(previous)) {
             return;
-        }
-
-        if (LED_NORMAL.equals(normalizedState) && previous == null) {
-            return;
-        }
-
-        if (LED_NORMAL.equals(normalizedState)) {
-            lastSentLedStates.remove(normalizedHw);
-        } else {
-            lastSentLedStates.put(normalizedHw, normalizedState);
         }
 
         String template = (mqttProperties != null && mqttProperties.getCommandTopicTemplate() != null
@@ -98,26 +95,36 @@ public class DeviceCommandPublisherImpl implements DeviceCommandPublisher {
                         .setHeader(MqttHeaders.QOS, 1)
                         .setHeader(MqttHeaders.RETAINED, false)
                         .build();
-                mqttOutboundChannel.send(msg);
-                log.info("Published device LED command to {}: state={}, reason={}", topic, normalizedState, reason);
+                boolean sent = mqttOutboundChannel.send(msg);
+                if (sent) {
+                    recordSentLedState(normalizedHw, normalizedState);
+                    log.info("Published device LED command to {}: state={}, reason={}", topic, normalizedState, reason);
+                } else {
+                    log.warn("MQTT outbound channel returned false for LED command to {}", topic);
+                }
             } catch (Exception e) {
                 log.warn("Failed to publish device LED command to {}: {}", topic, e.getMessage());
             }
         } else {
+            recordSentLedState(normalizedHw, normalizedState);
             log.debug("DeviceCommandPublisher (in-memory/stub): hardwareId={}, ledState={}, reason={}",
                     normalizedHw, normalizedState, reason);
         }
     }
 
+    private void recordSentLedState(String normalizedHw, String normalizedState) {
+        lastSentLedStatesCache.put(normalizedHw, normalizedState);
+    }
+
     @Override
     public void clearDeviceState(String hardwareId) {
         if (hardwareId != null && !hardwareId.isBlank()) {
-            lastSentLedStates.remove(hardwareId.trim());
+            lastSentLedStatesCache.invalidate(hardwareId.trim());
         }
     }
 
     @Override
     public void reset() {
-        lastSentLedStates.clear();
+        lastSentLedStatesCache.invalidateAll();
     }
 }

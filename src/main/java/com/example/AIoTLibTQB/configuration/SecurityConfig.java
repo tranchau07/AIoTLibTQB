@@ -1,5 +1,6 @@
 package com.example.AIoTLibTQB.configuration;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -26,7 +27,6 @@ import java.util.List;
 public class SecurityConfig {
 
     private static final String[] PUBLIC_POST_ENDPOINTS = {
-            "/api/v1/users",
             "/api/v1/auth/login",
             "/api/v1/auth/introspect",
             "/api/v1/auth/logout",
@@ -41,13 +41,18 @@ public class SecurityConfig {
     private CustomJwtDecoder customJwtDecoder;
 
     @Autowired
-    private RateLimitFilter rateLimitFilter;
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private RateLimitProperties rateLimitProperties;
 
     @Autowired
     private JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        RequestBodySizeLimitFilter bodySizeLimitFilter = new RequestBodySizeLimitFilter(objectMapper);
+        RateLimitFilter rateLimitFilter = new RateLimitFilter(objectMapper, rateLimitProperties);
         http
             .cors(cors -> {})
             .authorizeHttpRequests(auth -> auth
@@ -55,6 +60,8 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 
                     .requestMatchers("/actuator/health", "/actuator/info").permitAll()
+
+                    .requestMatchers("/actuator/**").hasAuthority("ADMIN")
 
                     .requestMatchers(HttpMethod.POST, PUBLIC_POST_ENDPOINTS).permitAll()
 
@@ -71,6 +78,7 @@ public class SecurityConfig {
                     .authenticationEntryPoint(jwtAuthenticationEntryPoint)
             )
             .addFilterBefore(rateLimitFilter, org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter.class)
+            .addFilterBefore(bodySizeLimitFilter, RateLimitFilter.class)
             .csrf(AbstractHttpConfigurer::disable);
 
         return http.build();
@@ -97,6 +105,7 @@ public class SecurityConfig {
         config.setAllowedOrigins(allowedOrigins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("Authorization", "Content-Type"));
+        config.setExposedHeaders(List.of("Retry-After"));
         config.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

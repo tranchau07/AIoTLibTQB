@@ -22,6 +22,7 @@ import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -100,7 +101,9 @@ public class RoleService {
             }
         }
         Query query = Query.query(Criteria.where("roles.name").is(name));
-        Update update = new Update().pull("roles", Query.query(Criteria.where("name").is(name)));
+        Update update = new Update()
+                .pull("roles", Query.query(Criteria.where("name").is(name)))
+                .set("credentialsUpdatedAt", Instant.now());
         UpdateResult result = mongoTemplate.updateMulti(query, update, User.class);
         if (result != null) {
             log.info("Revoked role '{}' from {} user(s) via updateMulti", name, result.getModifiedCount());
@@ -117,7 +120,9 @@ public class RoleService {
             return;
         }
         Query query = Query.query(Criteria.where("roles.name").is(updatedRole.getName()));
-        Update update = new Update().set("roles.$", updatedRole);
+        Update update = new Update()
+                .set("roles.$", updatedRole)
+                .set("credentialsUpdatedAt", Instant.now());
 
         UpdateResult result = mongoTemplate.updateMulti(query, update, User.class);
         if (result != null) {

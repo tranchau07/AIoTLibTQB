@@ -18,6 +18,8 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.integration.IntegrationMessageHeaderAccessor;
+import org.springframework.integration.acks.AcknowledgmentCallback;
 import org.springframework.integration.mqtt.support.MqttHeaders;
 import org.springframework.messaging.support.MessageBuilder;
 
@@ -59,6 +61,8 @@ class MqttMessageDispatcherServiceTest {
                 .isActive(true)
                 .build();
         dispatcherService.lastSeenThrottleCache.invalidateAll();
+        dispatcherService.telemetryDedupCache.invalidateAll();
+        dispatcherService.mqttDeviceRateLimitBuckets.invalidateAll();
         dispatcherService.setDeviceWatchdogService(deviceWatchdogService);
     }
 
@@ -122,6 +126,7 @@ class MqttMessageDispatcherServiceTest {
     @Test
     @DisplayName("dispatch() - Nhận status (LWT) từ thiết bị đã đăng ký -> Cập nhật offline và invalidate cache")
     void dispatch_status_knownDevice() {
+        when(deviceMetadataCache.get("ESP32_ROOM_101")).thenReturn(Optional.of(mockDevice));
         when(mongoTemplate.updateFirst(any(), any(), eq(Device.class)))
                 .thenReturn(UpdateResult.acknowledged(1L, 1L, null));
 
@@ -230,18 +235,26 @@ class MqttMessageDispatcherServiceTest {
                         AcousticMetrics.builder().noiseAvg(40.0).build(), null, null)
         );
 
-        String json = """
+        long nowSec = Instant.now().getEpochSecond();
+        String json1 = """
         {
           "hardware_id": "ESP32_ROOM_101",
           "timestamp": %d,
           "data": { "acoustics": { "noise_avg": 40.0 } }
         }
-        """.formatted(Instant.now().getEpochSecond());
+        """.formatted(nowSec - 1);
+        String json2 = """
+        {
+          "hardware_id": "ESP32_ROOM_101",
+          "timestamp": %d,
+          "data": { "acoustics": { "noise_avg": 40.0 } }
+        }
+        """.formatted(nowSec);
 
-        var msg1 = MessageBuilder.withPayload(json)
+        var msg1 = MessageBuilder.withPayload(json1)
                 .setHeader(MqttHeaders.RECEIVED_TOPIC, "devices/ESP32_ROOM_101/telemetry")
                 .build();
-        var msg2 = MessageBuilder.withPayload(json)
+        var msg2 = MessageBuilder.withPayload(json2)
                 .setHeader(MqttHeaders.RECEIVED_TOPIC, "devices/ESP32_ROOM_101/telemetry")
                 .build();
 
@@ -390,6 +403,7 @@ class MqttMessageDispatcherServiceTest {
 
         String json = """
         {
+          "hardware_id": "ESP32_ROOM_101",
           "status": "offline",
           "reason": "LWT connection lost"
         }
@@ -736,5 +750,203 @@ class MqttMessageDispatcherServiceTest {
                                 && Integer.valueOf(-61).equals(update.getUpdateObject().get("$set", org.bson.Document.class).getInteger("lastWifiRssi"))),
                 eq(Device.class)
         );
+    }
+
+    @Test
+    @DisplayName("dispatch() - Chống trùng QoS 1 theo (hardwareId, timestamp) và không gọi DB/Alert lần thứ 2")
+    void dispatch_telemetry_duplicateQos1_ignoredAndAcknowledged() {
+        when(deviceMetadataCache.get("ESP32_ROOM_101")).thenReturn(Optional.of(mockDevice));
+        when(telemetrySanitizerService.sanitize(eq("dev-1"), any())).thenReturn(
+                new TelemetrySanitizerService.SanitizedMetrics(
+                        AcousticMetrics.builder().noiseAvg(44.0).build(), null, null)
+        );
+
+        long ts = Instant.now().toEpochMilli();
+        String json = """
+        {
+          "hardware_id": "ESP32_ROOM_101",
+          "timestamp": %d,
+          "data": { "acoustics": { "noise_avg": 44.0 } }
+        }
+        """.formatted(ts);
+
+        AcknowledgmentCallback ack1 = mock(AcknowledgmentCallback.class);
+        AcknowledgmentCallback ack2 = mock(AcknowledgmentCallback.class);
+
+        dispatcherService.dispatch(MessageBuilder.withPayload(json)
+                .setHeader(MqttHeaders.RECEIVED_TOPIC, "devices/ESP32_ROOM_101/telemetry")
+                .setHeader(IntegrationMessageHeaderAccessor.ACKNOWLEDGMENT_CALLBACK, ack1)
+                .build());
+        dispatcherService.dispatch(MessageBuilder.withPayload(json)
+                .setHeader(MqttHeaders.RECEIVED_TOPIC, "devices/ESP32_ROOM_101/telemetry")
+                .setHeader(IntegrationMessageHeaderAccessor.ACKNOWLEDGMENT_CALLBACK, ack2)
+                .build());
+
+        verify(telemetryRepository, times(1)).save(any(TelemetryRecord.class));
+        verify(alertService, times(1)).evaluateTelemetry(any(), any(), any(), any(), any());
+        verify(ack1, times(1)).acknowledge();
+        verify(ack2, times(1)).acknowledge();
+    }
+
+    @Test
+    @DisplayName("dispatch() - Không ACK và không gọi evaluateTelemetry khi lưu MongoDB gặp lỗi tạm thời")
+    void dispatch_telemetry_dbFailure_doesNotAcknowledgeAndAllowsRetry() {
+        when(deviceMetadataCache.get("ESP32_ROOM_101")).thenReturn(Optional.of(mockDevice));
+        when(telemetrySanitizerService.sanitize(eq("dev-1"), any())).thenReturn(
+                new TelemetrySanitizerService.SanitizedMetrics(
+                        AcousticMetrics.builder().noiseAvg(48.0).build(), null, null)
+        );
+        when(telemetryRepository.save(any(TelemetryRecord.class)))
+                .thenThrow(new RuntimeException("Mongo transient write failure"))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        long ts = Instant.now().toEpochMilli();
+        String json = """
+        {
+          "hardware_id": "ESP32_ROOM_101",
+          "timestamp": %d,
+          "data": { "acoustics": { "noise_avg": 48.0 } }
+        }
+        """.formatted(ts);
+
+        AcknowledgmentCallback ack1 = mock(AcknowledgmentCallback.class);
+        dispatcherService.dispatch(MessageBuilder.withPayload(json)
+                .setHeader(MqttHeaders.RECEIVED_TOPIC, "devices/ESP32_ROOM_101/telemetry")
+                .setHeader(IntegrationMessageHeaderAccessor.ACKNOWLEDGMENT_CALLBACK, ack1)
+                .build());
+
+        verify(ack1, never()).acknowledge();
+        verify(alertService, never()).evaluateTelemetry(any(), any(), any(), any(), any());
+
+        AcknowledgmentCallback ack2 = mock(AcknowledgmentCallback.class);
+        dispatcherService.dispatch(MessageBuilder.withPayload(json)
+                .setHeader(MqttHeaders.RECEIVED_TOPIC, "devices/ESP32_ROOM_101/telemetry")
+                .setHeader(IntegrationMessageHeaderAccessor.ACKNOWLEDGMENT_CALLBACK, ack2)
+                .build());
+
+        verify(ack2, times(1)).acknowledge();
+        verify(alertService, times(1)).evaluateTelemetry(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("dispatch() - Gói rỗng KHÔNG cập nhật lastSeenAt hay watchdog")
+    void dispatch_telemetry_emptyRecord_doesNotUpdateLastSeenOrWatchdog() {
+        when(deviceMetadataCache.get("ESP32_ROOM_101")).thenReturn(Optional.of(mockDevice));
+        when(telemetrySanitizerService.sanitize(eq("dev-1"), any())).thenReturn(
+                TelemetrySanitizerService.SanitizedMetrics.builder()
+                        .hasValidRawReading(false)
+                        .hasOutOfBoundsSensor(false)
+                        .allValidReadings(false)
+                        .malfunctioningSensors(List.of())
+                        .build()
+        );
+
+        String json = """
+        {
+          "hardware_id": "ESP32_ROOM_101",
+          "timestamp": %d,
+          "data": {}
+        }
+        """.formatted(Instant.now().getEpochSecond());
+
+        dispatcherService.dispatch(MessageBuilder.withPayload(json)
+                .setHeader(MqttHeaders.RECEIVED_TOPIC, "devices/ESP32_ROOM_101/telemetry")
+                .build());
+
+        verify(deviceWatchdogService, never()).handleIncomingTelemetry(any());
+        verify(mongoTemplate, never()).updateFirst(any(), any(), eq(Device.class));
+        verify(telemetryRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("dispatch() - Gói is_replay=true thiếu timestamp được xử lý như stale packet")
+    void dispatch_telemetry_isReplayWithoutTimestamp_treatedAsStale() {
+        when(deviceMetadataCache.get("ESP32_ROOM_101")).thenReturn(Optional.of(mockDevice));
+        when(telemetrySanitizerService.sanitize(eq("dev-1"), any(), eq(false))).thenReturn(
+                new TelemetrySanitizerService.SanitizedMetrics(
+                        null, null, EnvironmentMetrics.builder().temperature(26.5).build())
+        );
+
+        String json = """
+        {
+          "hardware_id": "ESP32_ROOM_101",
+          "is_replay": true,
+          "data": { "environment": { "temperature": 26.5 } }
+        }
+        """;
+
+        dispatcherService.dispatch(MessageBuilder.withPayload(json)
+                .setHeader(MqttHeaders.RECEIVED_TOPIC, "devices/ESP32_ROOM_101/telemetry")
+                .build());
+
+        verify(telemetryRepository, times(1)).save(any(TelemetryRecord.class));
+        verify(alertService, never()).evaluateTelemetry(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("dispatch() - Từ chối gói status có giá trị lạ, thiếu hardware_id hoặc từ thiết bị bị vô hiệu hóa")
+    void dispatch_status_whitelistInactiveAndMissingHardwareId() {
+        String missingHw = """
+        {
+          "status": "offline"
+        }
+        """;
+        dispatcherService.dispatch(MessageBuilder.withPayload(missingHw)
+                .setHeader(MqttHeaders.RECEIVED_TOPIC, "devices/ESP32_ROOM_101/status")
+                .build());
+
+        String invalidStatus = """
+        {
+          "hardware_id": "ESP32_ROOM_101",
+          "status": "rebooting"
+        }
+        """;
+        dispatcherService.dispatch(MessageBuilder.withPayload(invalidStatus)
+                .setHeader(MqttHeaders.RECEIVED_TOPIC, "devices/ESP32_ROOM_101/status")
+                .build());
+
+        DeviceMetadata inactiveDevice = DeviceMetadata.builder()
+                .id("dev-inactive")
+                .hardwareId("ESP32_INACTIVE")
+                .roomId("room-1")
+                .zoneId("zone-A")
+                .isActive(false)
+                .build();
+        when(deviceMetadataCache.get("ESP32_INACTIVE")).thenReturn(Optional.of(inactiveDevice));
+        String inactiveStatus = """
+        {
+          "hardware_id": "ESP32_INACTIVE",
+          "status": "online"
+        }
+        """;
+        dispatcherService.dispatch(MessageBuilder.withPayload(inactiveStatus)
+                .setHeader(MqttHeaders.RECEIVED_TOPIC, "devices/ESP32_INACTIVE/status")
+                .build());
+
+        verify(mongoTemplate, never()).updateFirst(any(), any(), eq(Device.class));
+        verify(alertService, never()).triggerDeviceOfflineAlert(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("dispatch() - Chặn noisy-neighbor MQTT vượt hạn ngạch burst 60 gói mỗi thiết bị")
+    void dispatch_telemetry_perDeviceRateLimitDropsExcess() {
+        when(deviceMetadataCache.get("ESP32_FLOOD")).thenReturn(Optional.empty());
+        long baseTs = Instant.now().toEpochMilli();
+
+        for (int i = 0; i < 100; i++) {
+            String json = """
+            {
+              "hardware_id": "ESP32_FLOOD",
+              "timestamp": %d,
+              "data": { "acoustics": { "noise_avg": 42.0 } }
+            }
+            """.formatted(baseTs + i);
+            dispatcherService.dispatch(MessageBuilder.withPayload(json)
+                    .setHeader(MqttHeaders.RECEIVED_TOPIC, "devices/ESP32_FLOOD/telemetry")
+                    .build());
+        }
+
+        verify(discoveredDeviceService, atLeast(60)).recordDiscovered(eq("ESP32_FLOOD"), any());
+        verify(discoveredDeviceService, atMost(75)).recordDiscovered(eq("ESP32_FLOOD"), any());
     }
 }

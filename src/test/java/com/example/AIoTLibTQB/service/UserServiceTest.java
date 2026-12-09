@@ -380,7 +380,10 @@ class UserServiceTest {
 
             Authentication auth = mock(Authentication.class);
             SecurityContext ctx = mock(SecurityContext.class);
-            doReturn(List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("MANAGE_USERS"))).when(auth).getAuthorities();
+            doReturn(List.of(
+                    new org.springframework.security.core.authority.SimpleGrantedAuthority("ADMIN"),
+                    new org.springframework.security.core.authority.SimpleGrantedAuthority("MANAGE_USERS")
+            )).when(auth).getAuthorities();
             when(ctx.getAuthentication()).thenReturn(auth);
 
             try (MockedStatic<SecurityContextHolder> holder = mockStatic(SecurityContextHolder.class)) {

@@ -142,4 +142,13 @@ class ZoneAccessServiceTest {
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.ZONE_ID_REQUIRED);
     }
+
+    @Test
+    @DisplayName("scopeFor(null) áp dụng fail-closed (fullAccess=false, zones rỗng)")
+    void scopeFor_nullAuth_failsClosed() {
+        ZoneAccessService.ZoneScope scope = zoneAccessService.scopeFor(null);
+        assertThat(scope.fullAccess()).isFalse();
+        assertThat(scope.zones()).isEmpty();
+        assertThat(scope.allows("ZONE_A")).isFalse();
+    }
 }

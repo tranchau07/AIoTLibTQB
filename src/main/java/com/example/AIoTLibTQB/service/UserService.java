@@ -71,6 +71,25 @@ public class UserService {
                 .anyMatch(a -> Permission.MANAGE_USERS.name().equals(a.getAuthority()));
     }
 
+    private boolean hasAdminAuthority(Authentication auth) {
+        return auth != null
+                && auth.getAuthorities() != null
+                && auth.getAuthorities().stream()
+                .anyMatch(a -> com.example.AIoTLibTQB.enums.Role.ADMIN.name().equals(a.getAuthority())
+                        || ("ROLE_" + com.example.AIoTLibTQB.enums.Role.ADMIN.name()).equals(a.getAuthority()));
+    }
+
+    private void assertRoleAssignmentAllowed(Authentication auth, Collection<String> requestedRoles) {
+        if (requestedRoles == null || requestedRoles.isEmpty()) {
+            return;
+        }
+        boolean assignsAdmin = requestedRoles.stream()
+                .anyMatch(r -> r != null && com.example.AIoTLibTQB.enums.Role.ADMIN.name().equalsIgnoreCase(r.trim()));
+        if (assignsAdmin && !hasAdminAuthority(auth)) {
+            throw new AppException(ErrorCode.UNAUTHORIZED);
+        }
+    }
+
     private Set<String> validateAndNormalizeZones(Collection<String> rawZones) {
         Set<String> normalized = new HashSet<>();
         if (rawZones == null) {
@@ -89,6 +108,7 @@ public class UserService {
         return normalized;
     }
 
+    @PreAuthorize("hasAuthority('MANAGE_USERS')")
     public UserResponse create(UserCreationRequest request) {
         if (userRepository.existsByUsername(request.getUsername())) {
             throw new AppException(ErrorCode.USER_EXISTED);
@@ -101,8 +121,10 @@ public class UserService {
                 .orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_EXISTED));
         user.setRoles(new HashSet<>(List.of(defaultRole)));
 
-        boolean canManageUsers = hasManageUsersAuthority(SecurityContextHolder.getContext().getAuthentication());
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        boolean canManageUsers = hasManageUsersAuthority(auth);
         if (canManageUsers && request.getRoles() != null && !request.getRoles().isEmpty()) {
+            assertRoleAssignmentAllowed(auth, request.getRoles());
             List<Role> customRoles = roleRepository.findAllById(request.getRoles());
             if (!customRoles.isEmpty()) {
                 user.setRoles(new HashSet<>(customRoles));
@@ -166,11 +188,14 @@ public class UserService {
 
         if (canManageUsers) {
             if (request.getRoles() != null) {
+                assertRoleAssignmentAllowed(auth, request.getRoles());
                 List<Role> roles = roleRepository.findAllById(request.getRoles());
                 user.setRoles(new HashSet<>(roles));
+                user.setCredentialsUpdatedAt(Instant.now());
             }
             if (request.getAssignedZones() != null) {
                 user.setAssignedZones(validateAndNormalizeZones(request.getAssignedZones()));
+                user.setCredentialsUpdatedAt(Instant.now());
             }
         }
 
@@ -201,15 +226,19 @@ public class UserService {
 
     @PreAuthorize("hasAuthority('MANAGE_USERS')")
     public UserResponse toggleStatus(String id, UserStatusRequest request) {
+        if (request == null || request.getActive() == null) {
+            throw new AppException(ErrorCode.INVALID_REQUEST_PAYLOAD);
+        }
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_DID_NOT_EXIST));
 
+        boolean activeFlag = Boolean.TRUE.equals(request.getActive());
         var auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && user.getUsername().equals(auth.getName()) && !request.isActive()) {
+        if (auth != null && user.getUsername().equals(auth.getName()) && !activeFlag) {
             throw new AppException(ErrorCode.CANNOT_DEACTIVATE_SELF);
         }
 
-        user.setActive(request.isActive());
+        user.setActive(activeFlag);
         user.setCredentialsUpdatedAt(Instant.now());
         return userMapper.toUserResponse(userRepository.save(user));
     }

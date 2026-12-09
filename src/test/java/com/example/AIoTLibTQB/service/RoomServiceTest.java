@@ -212,7 +212,7 @@ class RoomServiceTest {
     @Test
     @DisplayName("delete() - Xóa phòng thành công khi ID tồn tại")
     void delete_success() {
-        when(roomRepository.existsById("r1")).thenReturn(true);
+        when(roomRepository.findById("r1")).thenReturn(Optional.of(buildRoom("r1", "ROOM_101", "P101", 1)));
         when(deviceRepository.findByRoomId("r1")).thenReturn(List.of());
 
         roomService.delete("r1");
@@ -223,7 +223,7 @@ class RoomServiceTest {
     @Test
     @DisplayName("delete() - Ném lỗi ROOM_HAS_DEVICES khi phòng còn thiết bị")
     void delete_hasAssociatedDevices_throwsRoomHasDevices() {
-        when(roomRepository.existsById("r1")).thenReturn(true);
+        when(roomRepository.findById("r1")).thenReturn(Optional.of(buildRoom("r1", "ROOM_101", "P101", 1)));
         when(deviceRepository.findByRoomId("r1")).thenReturn(List.of(
                 Device.builder().id("dev-1").hardwareId("HW-01").roomId("r1").build()
         ));
@@ -239,7 +239,7 @@ class RoomServiceTest {
     @Test
     @DisplayName("delete() - Ném lỗi ROOM_NOT_EXISTED khi ID không tồn tại")
     void delete_notFound() {
-        when(roomRepository.existsById("r99")).thenReturn(false);
+        when(roomRepository.findById("r99")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> roomService.delete("r99"))
                 .isInstanceOf(AppException.class)

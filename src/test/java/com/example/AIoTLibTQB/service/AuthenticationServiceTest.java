@@ -1,5 +1,6 @@
 package com.example.AIoTLibTQB.service;
 
+import com.example.AIoTLibTQB.document.InvalidatedToken;
 import com.example.AIoTLibTQB.document.User;
 import com.example.AIoTLibTQB.dto.request.AuthenticationRequest;
 import com.example.AIoTLibTQB.dto.request.LogoutRequest;
@@ -175,7 +176,7 @@ class AuthenticationServiceTest {
 
             authenticationService.logout(new LogoutRequest(token));
 
-            verify(invalidatedTokenRepository).save(any());
+            verify(invalidatedTokenRepository).insert(any(InvalidatedToken.class));
         }
 
         @Test
@@ -188,7 +189,20 @@ class AuthenticationServiceTest {
 
             authenticationService.logout(new LogoutRequest(token));
 
-            verify(invalidatedTokenRepository, never()).save(any());
+            verify(invalidatedTokenRepository, never()).insert(any(InvalidatedToken.class));
+        }
+
+        @Test
+        @DisplayName("Logout trùng token (DuplicateKeyException) vẫn idempotent không ném lỗi")
+        void logout_duplicateInsert_isIdempotent() throws Exception {
+            String token = buildSignedToken(null, null, null);
+            when(invalidatedTokenRepository.existsById(anyString())).thenReturn(false);
+            when(invalidatedTokenRepository.insert(any(InvalidatedToken.class)))
+                    .thenThrow(new org.springframework.dao.DuplicateKeyException("already inserted"));
+
+            authenticationService.logout(new LogoutRequest(token));
+
+            verify(invalidatedTokenRepository).insert(any(InvalidatedToken.class));
         }
     }
 
@@ -214,7 +228,24 @@ class AuthenticationServiceTest {
             assertThat(response.getToken()).isNotEqualTo(oldToken);
             assertThat(response.getRefreshToken()).isNotEqualTo(oldToken);
 
-            verify(invalidatedTokenRepository).save(any());
+            verify(invalidatedTokenRepository).insert(any(InvalidatedToken.class));
+        }
+
+        @Test
+        @DisplayName("Concurrent refresh replay gây DuplicateKeyException trên insert() -> ném UNAUTHENTICATED")
+        void refresh_concurrentDuplicateKey_throwsUnauthenticated() throws Exception {
+            String jti = UUID.randomUUID().toString();
+            String token = buildSignedToken(null, null, jti, "REFRESH");
+
+            when(invalidatedTokenRepository.existsById(jti)).thenReturn(false);
+            when(invalidatedTokenRepository.insert(any(InvalidatedToken.class)))
+                    .thenThrow(new org.springframework.dao.DuplicateKeyException("duplicate jti"));
+
+            assertThatThrownBy(() -> authenticationService.refreshToken(new RefreshRequest(token)))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.UNAUTHENTICATED);
+            verify(userRepository, never()).findByUsername(any());
         }
 
         @Test
@@ -230,7 +261,7 @@ class AuthenticationServiceTest {
                     .extracting(e -> ((AppException) e).getErrorCode())
                     .isEqualTo(ErrorCode.UNAUTHENTICATED);
 
-            verify(invalidatedTokenRepository, never()).save(any());
+            verify(invalidatedTokenRepository, never()).insert(any(InvalidatedToken.class));
         }
 
         @Test

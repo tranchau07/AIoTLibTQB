@@ -14,4 +14,7 @@ public interface LatestTelemetryCache {
     Map<String, TelemetryResponse> getAllRoomLatest();
 
     void removeRoomTelemetry(String roomId);
+
+    default void removeDeviceTelemetry(String roomId, String deviceId) {
+    }
 }

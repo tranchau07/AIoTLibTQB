@@ -28,6 +28,7 @@ public class Room {
 
     String name;
 
+    @Indexed
     Integer floor;
 
     Integer capacity;
@@ -40,6 +41,13 @@ public class Room {
 
     @Builder.Default
     RoomType type = RoomType.STUDY_ROOM;
+
+    @Indexed
+    String zoneId;
+
+    Boolean publicVisible;
+
+    List<Point2D> structuralColumns;
 
     RoomThresholdConfig thresholds;
 

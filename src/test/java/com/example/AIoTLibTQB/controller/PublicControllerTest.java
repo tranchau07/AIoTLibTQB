@@ -107,4 +107,24 @@ class PublicControllerTest {
         assertThat(response.getResult().getComfortScore().getGrade()).isEqualTo("Platinum");
         assertThat(response.getResult().getEnvironment().getTemperature()).isEqualTo(23.5);
     }
+
+    @Test
+    @DisplayName("GET /api/v1/public/rooms loại bỏ BOOK_STORAGE và phòng publicVisible=false; truy cập trực tiếp trả 404 ROOM_NOT_EXISTED")
+    void publicEndpoints_hideBookStorageAndPrivateRooms() {
+        Room publicRoom = Room.builder().id("r-pub").code("TQB_301").type(RoomType.STUDY_ROOM).publicVisible(true).build();
+        Room storageRoom = Room.builder().id("r-store").code("TQB_103").type(RoomType.BOOK_STORAGE).build();
+        Room privateRoom = Room.builder().id("r-priv").code("TQB_402").type(RoomType.STUDY_ROOM).publicVisible(false).build();
+
+        when(roomRepository.findAll()).thenReturn(List.of(publicRoom, storageRoom, privateRoom));
+        when(roomRepository.findById("r-store")).thenReturn(java.util.Optional.of(storageRoom));
+        when(roomRepository.findById("r-priv")).thenReturn(java.util.Optional.of(privateRoom));
+
+        ApiResponse<List<PublicRoomStatusResponse>> listed = publicController.getPublicRooms(null);
+        assertThat(listed.getResult()).extracting(PublicRoomStatusResponse::getId).containsExactly("r-pub");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> publicController.getPublicRoomLatest("r-store"))
+                .isInstanceOf(com.example.AIoTLibTQB.exception.AppException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> publicController.getPublicRoomFurniture("r-priv"))
+                .isInstanceOf(com.example.AIoTLibTQB.exception.AppException.class);
+    }
 }

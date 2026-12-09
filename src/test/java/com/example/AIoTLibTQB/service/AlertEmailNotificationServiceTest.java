@@ -30,6 +30,10 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -230,8 +234,9 @@ class AlertEmailNotificationServiceTest {
         verify(mailSender, times(1)).send(mailCaptor.capture());
 
         SimpleMailMessage sent1 = mailCaptor.getValue();
-        assertThat(sent1.getTo()).containsExactlyInAnyOrder("admin@lib.edu.vn", "lib-a@lib.edu.vn");
-        assertThat(sent1.getTo()).doesNotContain("lib-b@lib.edu.vn", "inactive@lib.edu.vn", "device-a@lib.edu.vn");
+        assertThat(sent1.getTo()).containsExactly("noreply@aiotlibtqb.edu.vn");
+        assertThat(sent1.getBcc()).containsExactlyInAnyOrder("admin@lib.edu.vn", "lib-a@lib.edu.vn");
+        assertThat(sent1.getBcc()).doesNotContain("lib-b@lib.edu.vn", "inactive@lib.edu.vn", "device-a@lib.edu.vn");
         assertThat(sent1.getFrom()).isEqualTo("noreply@aiotlibtqb.edu.vn");
         assertThat(sent1.getSubject()).contains("CRITICAL").contains("P201 - Phòng đọc yên tĩnh 201");
         assertThat(sent1.getText()).contains("88.0 dBA").contains("85.0 dBA").doesNotContain("SOP");
@@ -272,7 +277,8 @@ class AlertEmailNotificationServiceTest {
         service.onAlertFiredOrEscalated(criticalOtherRoom);
         ArgumentCaptor<SimpleMailMessage> secondCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(mailSender, times(2)).send(secondCaptor.capture());
-        assertThat(secondCaptor.getValue().getTo())
+        assertThat(secondCaptor.getValue().getTo()).containsExactly("noreply@aiotlibtqb.edu.vn");
+        assertThat(secondCaptor.getValue().getBcc())
                 .containsExactlyInAnyOrder("admin@lib.edu.vn", "lib-b@lib.edu.vn");
 
         clock.advance(Duration.ofMinutes(26));
@@ -439,6 +445,93 @@ class AlertEmailNotificationServiceTest {
 
         ArgumentCaptor<SimpleMailMessage> mailCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(mailSender, times(1)).send(mailCaptor.capture());
-        assertThat(mailCaptor.getValue().getTo()).containsExactly("lib-global@lib.edu.vn");
+        assertThat(mailCaptor.getValue().getTo()).containsExactly("noreply@aiotlibtqb.edu.vn");
+        assertThat(mailCaptor.getValue().getBcc()).containsExactly("lib-global@lib.edu.vn");
+    }
+
+    @Test
+    @DisplayName("Lỗi ghi DB (@Version OptimisticLockingFailureException) sau khi SMTP đã gửi KHÔNG rollback emailedAlertIds hay gửi đúp email")
+    void dbOptimisticLockFailureAfterSmtpSend_doesNotRollbackClaimOrDuplicateEmail() {
+        when(userRepository.findAll()).thenReturn(List.of(adminUser));
+        Alert stored = Alert.builder()
+                .id("alert-db-conflict")
+                .roomId("room-db")
+                .zoneId("ZONE_A")
+                .type(AlertType.NOISE_EXCEEDED)
+                .metricType("NOISE_PEAK")
+                .severity(AlertSeverity.CRITICAL)
+                .status(AlertStatus.FIRING)
+                .currentValue(89.0)
+                .threshold(85.0)
+                .startedAt(clock.instant())
+                .build();
+        when(alertRepository.findById("alert-db-conflict")).thenAnswer(inv -> Optional.of(Alert.builder()
+                .id("alert-db-conflict")
+                .roomId("room-db")
+                .zoneId("ZONE_A")
+                .type(AlertType.NOISE_EXCEEDED)
+                .metricType("NOISE_PEAK")
+                .severity(AlertSeverity.CRITICAL)
+                .status(AlertStatus.FIRING)
+                .build()));
+        when(alertRepository.save(any(Alert.class)))
+                .thenThrow(new org.springframework.dao.OptimisticLockingFailureException("version mismatch"));
+
+        service.onAlertFiredOrEscalated(stored);
+
+        verify(mailSender, times(1)).send(any(SimpleMailMessage.class));
+        verify(alertRepository, times(3)).save(any(Alert.class));
+        assertThat(service.getEmailedAlertIds()).contains("alert-db-conflict");
+        assertThat(service.getRoomCooldownCache().getIfPresent("room:room-db")).isNotNull();
+    }
+
+    @Test
+    @DisplayName("scanUnacknowledgedHighAlerts offloads blocking SMTP sends onto mailExecutor without blocking scheduler thread")
+    void scanUnacknowledgedHighAlerts_offloadsSmtpToAsyncExecutor() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        CountDownLatch sendStarted = new CountDownLatch(1);
+        CountDownLatch releaseSend = new CountDownLatch(1);
+        try {
+            AlertEmailNotificationService asyncService = new AlertEmailNotificationService(
+                    mailSender,
+                    userRepository,
+                    alertRepository,
+                    clock,
+                    roomRepository,
+                    true,
+                    "noreply@aiotlibtqb.edu.vn",
+                    30,
+                    10,
+                    executor
+            );
+
+            when(userRepository.findAll()).thenReturn(List.of(adminUser));
+            doAnswer(inv -> {
+                sendStarted.countDown();
+                releaseSend.await(5, TimeUnit.SECONDS);
+                return null;
+            }).when(mailSender).send(any(SimpleMailMessage.class));
+
+            Alert overdueHigh = Alert.builder()
+                    .id("alert-high-async")
+                    .roomId("room-async")
+                    .zoneId("ZONE_A")
+                    .severity(AlertSeverity.HIGH)
+                    .status(AlertStatus.FIRING)
+                    .startedAt(clock.instant().minus(Duration.ofMinutes(15)))
+                    .build();
+            when(alertRepository.findByStatus(AlertStatus.FIRING)).thenReturn(List.of(overdueHigh));
+
+            long startNanos = System.nanoTime();
+            asyncService.scanUnacknowledgedHighAlerts();
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+            assertThat(elapsedMs).isLessThan(1000L);
+            assertThat(sendStarted.await(3, TimeUnit.SECONDS)).isTrue();
+            releaseSend.countDown();
+        } finally {
+            releaseSend.countDown();
+            executor.shutdownNow();
+        }
     }
 }

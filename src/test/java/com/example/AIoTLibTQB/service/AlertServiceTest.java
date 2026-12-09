@@ -108,9 +108,17 @@ class AlertServiceTest {
 
     @BeforeEach
     void setUp() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.TestingAuthenticationToken("admin_test", "n/a", "ADMIN", "VIEW_ALL_ZONES")
+        );
         mutableClock = new MutableClock(Instant.parse("2026-10-22T10:00:00Z"));
         alertRuleEngine = new AlertRuleEngine(alertRepository, realtimePublisher, mutableClock, roomRepository);
         alertService = new AlertServiceImpl(alertRepository, realtimePublisher, alertRuleEngine, mongoTemplate, mutableClock);
+    }
+
+    @AfterEach
+    void tearDownRootSecurityContext() {
+        SecurityContextHolder.clearContext();
     }
 
     private TelemetryPayload.TelemetryData createAcousticsData(Double noiseAvg, Double noisePeak) {
@@ -2064,7 +2072,6 @@ class AlertServiceTest {
 
             when(alertRepository.findById("alert-race-ack"))
                     .thenReturn(Optional.of(staleFiringCopy))
-                    .thenReturn(Optional.of(staleFiringCopy))
                     .thenReturn(Optional.of(freshResolvedCopy));
             when(alertRepository.save(any(Alert.class)))
                     .thenThrow(new OptimisticLockingFailureException("Concurrent modification"));
@@ -2272,8 +2279,9 @@ class AlertServiceTest {
 
             ArgumentCaptor<SimpleMailMessage> mailCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
             verify(mailSender, times(1)).send(mailCaptor.capture());
-            assertThat(mailCaptor.getValue().getTo()).containsExactlyInAnyOrder("admin@lib.edu.vn", "zone-a@lib.edu.vn");
-            assertThat(mailCaptor.getValue().getTo()).doesNotContain("zone-b@lib.edu.vn");
+            assertThat(mailCaptor.getValue().getTo()).containsExactly("noreply@aiotlibtqb.edu.vn");
+            assertThat(mailCaptor.getValue().getBcc()).containsExactlyInAnyOrder("admin@lib.edu.vn", "zone-a@lib.edu.vn");
+            assertThat(mailCaptor.getValue().getBcc()).doesNotContain("zone-b@lib.edu.vn");
             assertThat(mailCaptor.getValue().getText()).contains("88.0 dBA");
 
             mutableClock.advance(Duration.ofMinutes(5));
@@ -2309,7 +2317,8 @@ class AlertServiceTest {
             ArgumentCaptor<SimpleMailMessage> escalatedCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
             verify(mailSender, times(2)).send(escalatedCaptor.capture());
             SimpleMailMessage r2Mail = escalatedCaptor.getValue();
-            assertThat(r2Mail.getTo()).containsExactlyInAnyOrder("admin@lib.edu.vn", "zone-b@lib.edu.vn");
+            assertThat(r2Mail.getTo()).containsExactly("noreply@aiotlibtqb.edu.vn");
+            assertThat(r2Mail.getBcc()).containsExactlyInAnyOrder("admin@lib.edu.vn", "zone-b@lib.edu.vn");
             assertThat(r2Mail.getTo()).doesNotContain("zone-a@lib.edu.vn");
             assertThat(r2Mail.getText()).contains("89.0 dBA");
         }

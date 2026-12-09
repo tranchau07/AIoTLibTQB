@@ -13,15 +13,24 @@ import com.example.AIoTLibTQB.repository.UserRepository;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.Ticker;
+import jakarta.annotation.PostConstruct;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.experimental.FieldDefaults;
+import lombok.experimental.NonFinal;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.lang.Nullable;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -38,8 +47,10 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
@@ -49,9 +60,11 @@ public class AlertEmailNotificationService {
     static final String DEFAULT_FROM_ADDRESS = "noreply@aiotlibtqb.edu.vn";
     static final long DEFAULT_COOLDOWN_MINUTES = 30L;
     static final long DEFAULT_HIGH_ESCALATION_MINUTES = 10L;
+    static final int DB_SAVE_MAX_RETRIES = 3;
     static final ZoneId DISPLAY_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     static final DateTimeFormatter DISPLAY_TIME_FORMAT =
             DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss z").withZone(DISPLAY_ZONE);
+    static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
 
     JavaMailSender mailSender;
     UserRepository userRepository;
@@ -62,12 +75,26 @@ public class AlertEmailNotificationService {
     String fromAddress;
     Duration cooldownDuration;
     Duration highEscalationDuration;
+    Executor mailExecutor;
+
+    @NonFinal
+    MongoTemplate mongoTemplate;
 
     @Getter
     Cache<String, Instant> roomCooldownCache;
 
-    @Getter
-    Set<String> emailedAlertIds = ConcurrentHashMap.newKeySet();
+    Cache<String, Boolean> emailedAlertIdsCache;
+
+    Cache<String, List<String>> recipientsCache;
+
+    @Autowired(required = false)
+    public void setMongoTemplate(MongoTemplate mongoTemplate) {
+        this.mongoTemplate = mongoTemplate;
+    }
+
+    public Set<String> getEmailedAlertIds() {
+        return emailedAlertIdsCache.asMap().keySet();
+    }
 
     public AlertEmailNotificationService(
             JavaMailSender mailSender,
@@ -88,6 +115,31 @@ public class AlertEmailNotificationService {
         );
     }
 
+    public AlertEmailNotificationService(
+            @Nullable JavaMailSender mailSender,
+            @Nullable UserRepository userRepository,
+            @Nullable AlertRepository alertRepository,
+            @Nullable Clock clock,
+            @Nullable RoomRepository roomRepository,
+            boolean enabled,
+            String fromAddress,
+            long cooldownMinutes,
+            long highEscalationMinutes
+    ) {
+        this(
+                mailSender,
+                userRepository,
+                alertRepository,
+                clock,
+                roomRepository,
+                enabled,
+                fromAddress,
+                cooldownMinutes,
+                highEscalationMinutes,
+                null
+        );
+    }
+
     @Autowired
     public AlertEmailNotificationService(
             @Nullable JavaMailSender mailSender,
@@ -98,7 +150,8 @@ public class AlertEmailNotificationService {
             @Value("${app.alert.email.enabled:false}") boolean enabled,
             @Value("${app.alert.email.from:" + DEFAULT_FROM_ADDRESS + "}") String fromAddress,
             @Value("${app.alert.email.cooldown-minutes:" + DEFAULT_COOLDOWN_MINUTES + "}") long cooldownMinutes,
-            @Value("${app.alert.email.high-escalation-minutes:" + DEFAULT_HIGH_ESCALATION_MINUTES + "}") long highEscalationMinutes
+            @Value("${app.alert.email.high-escalation-minutes:" + DEFAULT_HIGH_ESCALATION_MINUTES + "}") long highEscalationMinutes,
+            @Qualifier("mailExecutor") @Nullable Executor mailExecutor
     ) {
         this.mailSender = mailSender;
         this.userRepository = userRepository;
@@ -111,6 +164,7 @@ public class AlertEmailNotificationService {
         long safeEscalationMinutes = Math.max(0L, highEscalationMinutes);
         this.cooldownDuration = Duration.ofMinutes(safeCooldownMinutes);
         this.highEscalationDuration = Duration.ofMinutes(safeEscalationMinutes);
+        this.mailExecutor = mailExecutor != null ? mailExecutor : Runnable::run;
 
         long baseMillis = this.clock.millis();
         Ticker clockTicker = () -> Math.max(0L, this.clock.millis() - baseMillis) * 1_000_000L;
@@ -121,8 +175,26 @@ public class AlertEmailNotificationService {
             cacheBuilder.expireAfterWrite(safeCooldownMinutes, TimeUnit.MINUTES);
         }
         this.roomCooldownCache = cacheBuilder.build();
+        this.emailedAlertIdsCache = Caffeine.newBuilder()
+                .ticker(clockTicker)
+                .maximumSize(10_000)
+                .expireAfterWrite(24, TimeUnit.HOURS)
+                .build();
+        this.recipientsCache = Caffeine.newBuilder()
+                .ticker(clockTicker)
+                .maximumSize(200)
+                .expireAfterWrite(60, TimeUnit.SECONDS)
+                .build();
     }
 
+    @PostConstruct
+    void logConfigurationStatus() {
+        if (enabled && mailSender == null) {
+            log.error("CRITICAL EMAIL CONFIG ERROR: app.alert.email.enabled=true but JavaMailSender bean is unavailable (check SPRING_MAIL_* settings).");
+        }
+    }
+
+    @Async("mailExecutor")
     public void onAlertFiredOrEscalated(Alert alert) {
         if (!isOperational() || alert == null || alert.getId() == null || alert.getId().isBlank()) {
             return;
@@ -177,16 +249,22 @@ public class AlertEmailNotificationService {
             if (alert.getStartedAt() == null || alert.getStartedAt().isAfter(cutoff)) {
                 continue;
             }
-            trySendOpeningEmail(alert, true, reason);
+            if (emailedAlertIdsCache.getIfPresent(alert.getId()) != null || alert.getOpeningEmailSentAt() != null) {
+                continue;
+            }
+            mailExecutor.execute(() -> trySendOpeningEmail(alert, true, reason));
         }
     }
 
+    @Async("mailExecutor")
     public void onAlertResolved(Alert alert) {
         if (!isOperational() || alert == null || alert.getId() == null || alert.getId().isBlank()) {
             return;
         }
         String alertId = alert.getId();
-        if (!emailedAlertIds.remove(alertId)) {
+        boolean sentOpeningBefore = emailedAlertIdsCache.asMap().remove(alertId) != null
+                || alert.getOpeningEmailSentAt() != null;
+        if (!sentOpeningBefore || alert.getResolvedEmailSentAt() != null) {
             return;
         }
 
@@ -202,7 +280,8 @@ public class AlertEmailNotificationService {
 
         SimpleMailMessage mail = new SimpleMailMessage();
         mail.setFrom(fromAddress);
-        mail.setTo(recipients.toArray(String[]::new));
+        mail.setTo(fromAddress);
+        mail.setBcc(recipients.toArray(String[]::new));
         mail.setSubject(String.format(
                 "[ĐÃ KHẮC PHỤC - RESOLVED] Sự cố tại %s đã được xử lý (%s)",
                 roomLabel,
@@ -212,36 +291,62 @@ public class AlertEmailNotificationService {
 
         try {
             mailSender.send(mail);
-            log.info("Sent RESOLVED email notification for alertId={} to {} recipient(s)", alertId, recipients.size());
         } catch (RuntimeException ex) {
             log.warn("Failed to send RESOLVED email notification for alertId={}: {}", alertId, ex.getMessage());
+            return;
         }
+
+        Instant sentAt = clock.instant();
+        alert.setResolvedEmailSentAt(sentAt);
+        persistEmailTimestamp(alertId, "resolvedEmailSentAt", sentAt, true);
+        log.info("Sent RESOLVED email notification for alertId={} to {} recipient(s)", alertId, recipients.size());
     }
 
     public List<String> resolveRecipients(String zoneId) {
-        if (userRepository == null) {
+        if (mongoTemplate == null && userRepository == null) {
             return List.of();
         }
-        List<User> allUsers;
+        String normalizedZone = (zoneId != null && !zoneId.isBlank()) ? zoneId.trim() : null;
+        String cacheKey = normalizedZone != null ? normalizedZone : "__GLOBAL__";
+        List<String> cached = recipientsCache.getIfPresent(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+
+        List<User> candidates;
         try {
-            allUsers = userRepository.findAll();
+            if (mongoTemplate != null) {
+                Criteria eligibleCriteria = normalizedZone != null
+                        ? new Criteria().orOperator(
+                                Criteria.where("roles.permissions.name").is(ZoneAccessService.VIEW_ALL_ZONES_AUTHORITY),
+                                Criteria.where("assignedZones").is(normalizedZone))
+                        : Criteria.where("roles.permissions.name").is(ZoneAccessService.VIEW_ALL_ZONES_AUTHORITY);
+                Query query = Query.query(new Criteria().andOperator(
+                        Criteria.where("isActive").is(true),
+                        Criteria.where("email").ne(null),
+                        eligibleCriteria
+                ));
+                query.fields().exclude("password");
+                candidates = mongoTemplate.find(query, User.class);
+            } else {
+                candidates = userRepository.findAll();
+            }
         } catch (Exception ex) {
             log.warn("Failed to load users for alert email recipient resolution: {}", ex.getMessage());
             return List.of();
         }
-        if (allUsers == null || allUsers.isEmpty()) {
+        if (candidates == null || candidates.isEmpty()) {
             return List.of();
         }
 
-        String normalizedZone = (zoneId != null && !zoneId.isBlank()) ? zoneId.trim() : null;
         Set<String> recipients = new LinkedHashSet<>();
 
-        for (User user : allUsers) {
+        for (User user : candidates) {
             if (user == null || !user.isActive()) {
                 continue;
             }
             String email = user.getEmail() != null ? user.getEmail().trim() : null;
-            if (email == null || email.isBlank()) {
+            if (email == null || email.isBlank() || !EMAIL_PATTERN.matcher(email).matches()) {
                 continue;
             }
 
@@ -264,12 +369,14 @@ public class AlertEmailNotificationService {
                 recipients.add(email);
             }
         }
-        return new ArrayList<>(recipients);
+        List<String> result = List.copyOf(recipients);
+        recipientsCache.put(cacheKey, result);
+        return result;
     }
 
     private void trySendOpeningEmail(Alert alert, boolean isEscalationReminder, String reason) {
         String alertId = alert.getId();
-        if (emailedAlertIds.contains(alertId)) {
+        if (emailedAlertIdsCache.getIfPresent(alertId) != null || alert.getOpeningEmailSentAt() != null) {
             return;
         }
 
@@ -287,13 +394,13 @@ public class AlertEmailNotificationService {
             return;
         }
 
-        if (!emailedAlertIds.add(alertId)) {
+        if (emailedAlertIdsCache.asMap().putIfAbsent(alertId, Boolean.TRUE) != null) {
             return;
         }
 
         boolean claimedCooldown = tryClaimRoomCooldown(cooldownKey, now);
         if (!claimedCooldown) {
-            emailedAlertIds.remove(alertId);
+            emailedAlertIdsCache.invalidate(alertId);
             log.debug("Concurrent email alert suppressed by {}m room cooldown: cooldownKey={}, alertId={}",
                     cooldownDuration.toMinutes(), cooldownKey, alertId);
             return;
@@ -305,25 +412,71 @@ public class AlertEmailNotificationService {
 
         SimpleMailMessage mail = new SimpleMailMessage();
         mail.setFrom(fromAddress);
-        mail.setTo(recipients.toArray(String[]::new));
+        mail.setTo(fromAddress);
+        mail.setBcc(recipients.toArray(String[]::new));
         mail.setSubject(String.format("%s Cảnh báo tại %s: %s", prefix, roomLabel, metricLabel));
         mail.setText(buildOpeningBody(alert, roomLabel, metricLabel, reason));
 
         try {
             mailSender.send(mail);
-            log.info("Sent opening alert email ({}): alertId={}, cooldownKey={}, recipients={}",
-                    prefix, alertId, cooldownKey, recipients.size());
         } catch (RuntimeException ex) {
-            emailedAlertIds.remove(alertId);
+            emailedAlertIdsCache.invalidate(alertId);
             if (!cooldownDuration.isZero()) {
                 roomCooldownCache.asMap().remove(cooldownKey, now);
             }
             log.warn("Failed to send opening alert email for alertId={}: {}", alertId, ex.getMessage());
+            return;
+        }
+
+        Instant sentAt = clock.instant();
+        alert.setOpeningEmailSentAt(sentAt);
+        persistEmailTimestamp(alertId, "openingEmailSentAt", sentAt, false);
+        log.info("Sent opening alert email ({}): alertId={}, cooldownKey={}, recipients={}",
+                prefix, alertId, cooldownKey, recipients.size());
+    }
+
+    private void persistEmailTimestamp(String alertId, String fieldName, Instant sentAt, boolean isResolvedEmail) {
+        try {
+            if (mongoTemplate != null) {
+                mongoTemplate.updateFirst(
+                        Query.query(Criteria.where("_id").is(alertId).and(fieldName).is(null)),
+                        new Update().set(fieldName, sentAt),
+                        Alert.class
+                );
+                return;
+            }
+            if (alertRepository == null) {
+                return;
+            }
+            for (int attempt = 0; attempt < DB_SAVE_MAX_RETRIES; attempt++) {
+                Optional<Alert> storedOpt = alertRepository.findById(alertId);
+                if (storedOpt == null || storedOpt.isEmpty()) {
+                    return;
+                }
+                Alert stored = storedOpt.get();
+                if (isResolvedEmail) {
+                    if (stored.getResolvedEmailSentAt() != null) return;
+                    stored.setResolvedEmailSentAt(sentAt);
+                } else {
+                    if (stored.getOpeningEmailSentAt() != null) return;
+                    stored.setOpeningEmailSentAt(sentAt);
+                }
+                try {
+                    alertRepository.save(stored);
+                    return;
+                } catch (OptimisticLockingFailureException ex) {
+                    log.debug("Optimistic locking conflict saving {} for alertId={}, attempt={}",
+                            fieldName, alertId, attempt + 1);
+                }
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Email already sent, but failed to persist {} for alertId={}: {}",
+                    fieldName, alertId, ex.getMessage());
         }
     }
 
     private boolean isOperational() {
-        return enabled && mailSender != null;
+        return enabled && mailSender != null && fromAddress != null && EMAIL_PATTERN.matcher(fromAddress).matches();
     }
 
     private boolean isRoomInCooldown(String cooldownKey, Instant now) {
@@ -412,6 +565,7 @@ public class AlertEmailNotificationService {
             case "NOISE_PEAK" -> "Tiếng ồn đột biến (Peak)";
             case "NOISE_AVG" -> "Độ ồn trung bình vượt ngưỡng";
             case "TEMPERATURE" -> "Nhiệt độ vượt ngưỡng";
+            case "TEMPERATURE_LOW" -> "Nhiệt độ xuống dưới ngưỡng tối thiểu";
             case "HUMIDITY_HIGH" -> "Độ ẩm vượt ngưỡng tối đa";
             case "HUMIDITY_LOW" -> "Độ ẩm xuống dưới ngưỡng tối thiểu";
             case "PM2_5" -> "Bụi mịn PM2.5 vượt ngưỡng";

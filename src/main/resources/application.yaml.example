@@ -4,7 +4,7 @@ spring:
 
   data:
     mongodb:
-      uri: ${MONGO_URI:mongodb://localhost:27017/aiot_identity_db}
+      uri: ${MONGO_URI:mongodb://localhost:27017/aiot_identity_db?serverSelectionTimeoutMS=5000&connectTimeoutMS=5000&socketTimeoutMS=15000}
       auto-index-creation: true
 
 server:

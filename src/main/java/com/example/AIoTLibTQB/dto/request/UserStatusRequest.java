@@ -1,5 +1,6 @@
 package com.example.AIoTLibTQB.dto.request;
 
+import jakarta.validation.constraints.NotNull;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
 
@@ -10,5 +11,6 @@ import lombok.experimental.FieldDefaults;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class UserStatusRequest {
 
-    boolean active;
+    @NotNull(message = "INVALID_REQUEST_PAYLOAD")
+    Boolean active;
 }

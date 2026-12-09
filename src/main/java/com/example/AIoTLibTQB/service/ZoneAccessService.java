@@ -2,12 +2,14 @@ package com.example.AIoTLibTQB.service;
 
 import com.example.AIoTLibTQB.configuration.ZoneProperties;
 import com.example.AIoTLibTQB.document.Device;
+import com.example.AIoTLibTQB.document.Room;
 import com.example.AIoTLibTQB.document.User;
 import com.example.AIoTLibTQB.dto.response.ZoneResponse;
 import com.example.AIoTLibTQB.enums.ErrorCode;
 import com.example.AIoTLibTQB.enums.Permission;
 import com.example.AIoTLibTQB.exception.AppException;
 import com.example.AIoTLibTQB.repository.DeviceRepository;
+import com.example.AIoTLibTQB.repository.RoomRepository;
 import com.example.AIoTLibTQB.repository.UserRepository;
 import lombok.AccessLevel;
 import lombok.experimental.FieldDefaults;
@@ -20,6 +22,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -33,25 +36,35 @@ public class ZoneAccessService {
     UserRepository userRepository;
     DeviceRepository deviceRepository;
     ZoneProperties zoneProperties;
+    RoomRepository roomRepository;
 
     @Autowired
     public ZoneAccessService(
             UserRepository userRepository,
             DeviceRepository deviceRepository,
-            @Autowired(required = false) ZoneProperties zoneProperties) {
+            @Autowired(required = false) ZoneProperties zoneProperties,
+            @Autowired(required = false) RoomRepository roomRepository) {
         this.userRepository = userRepository;
         this.deviceRepository = deviceRepository;
         this.zoneProperties = zoneProperties;
+        this.roomRepository = roomRepository;
+    }
+
+    public ZoneAccessService(
+            UserRepository userRepository,
+            DeviceRepository deviceRepository,
+            ZoneProperties zoneProperties) {
+        this(userRepository, deviceRepository, zoneProperties, null);
     }
 
     public ZoneAccessService(UserRepository userRepository, DeviceRepository deviceRepository) {
-        this(userRepository, deviceRepository, null);
+        this(userRepository, deviceRepository, null, null);
     }
 
     public ZoneAccessService(
             UserRepository userRepository,
             ZoneProperties zoneProperties) {
-        this(userRepository, null, zoneProperties);
+        this(userRepository, null, zoneProperties, null);
     }
 
     public record ZoneScope(boolean fullAccess, Set<String> zones) {
@@ -74,7 +87,7 @@ public class ZoneAccessService {
 
     public ZoneScope scopeFor(Authentication auth) {
         if (auth == null) {
-            return new ZoneScope(true, Set.of());
+            return new ZoneScope(false, Set.of());
         }
 
         boolean hasViewAllZones = auth.getAuthorities() != null && auth.getAuthorities().stream()
@@ -111,11 +124,85 @@ public class ZoneAccessService {
     }
 
     public void assertDevice(Device device) {
-        if (device == null) {
+        ZoneScope scope = currentScope();
+        if (scope.fullAccess()) {
             return;
         }
-        ZoneScope scope = currentScope();
-        if (!scope.allows(device.getZoneId())) {
+        if (device == null || !scope.allows(device.getZoneId())) {
+            throw new AppException(ErrorCode.ZONE_ACCESS_DENIED);
+        }
+    }
+
+    public boolean canAccessRoom(Room room) {
+        SecurityContext context = SecurityContextHolder.getContext();
+        Authentication auth = context != null ? context.getAuthentication() : null;
+        return canAccessRoom(auth, room);
+    }
+
+    public boolean canAccessRoom(ZoneScope scope, Room room, Map<String, Set<String>> roomDeviceZones) {
+        if (room == null || scope == null) {
+            return false;
+        }
+        if (scope.fullAccess()) {
+            return true;
+        }
+        if (scope.zones().isEmpty()) {
+            return false;
+        }
+        if (room.getZoneId() != null && !room.getZoneId().isBlank()) {
+            return scope.allows(room.getZoneId());
+        }
+        if (room.getId() == null || roomDeviceZones == null) {
+            return false;
+        }
+        Set<String> zones = roomDeviceZones.get(room.getId());
+        return zones != null && zones.stream().anyMatch(scope::allows);
+    }
+
+    public boolean canAccessRoom(Authentication auth, Room room) {
+        if (room == null) {
+            return false;
+        }
+        ZoneScope scope = scopeFor(auth);
+        if (scope.fullAccess()) {
+            return true;
+        }
+        if (scope.zones().isEmpty()) {
+            return false;
+        }
+        if (room.getZoneId() != null && !room.getZoneId().isBlank()) {
+            return scope.allows(room.getZoneId());
+        }
+        if (deviceRepository == null || room.getId() == null) {
+            return false;
+        }
+        List<Device> devices = deviceRepository.findByRoomId(room.getId());
+        return devices != null && devices.stream().anyMatch(d -> d != null && scope.allows(d.getZoneId()));
+    }
+
+    public boolean canAccessRoom(Authentication auth, String roomId) {
+        ZoneScope scope = scopeFor(auth);
+        if (scope.fullAccess()) {
+            return true;
+        }
+        if (scope.zones().isEmpty() || roomId == null || roomId.isBlank()) {
+            return false;
+        }
+        if (roomRepository != null) {
+            Room room = roomRepository.findById(roomId).orElse(null);
+            if (room != null) {
+                return canAccessRoom(auth, room);
+            }
+        }
+        if (deviceRepository == null) {
+            return false;
+        }
+        List<Device> devices = deviceRepository.findByRoomId(roomId);
+        return devices != null && devices.stream().anyMatch(d -> d != null && scope.allows(d.getZoneId()));
+    }
+
+    public void assertRoom(Room room) {
+        if (!canAccessRoom(room)) {
             throw new AppException(ErrorCode.ZONE_ACCESS_DENIED);
         }
     }
@@ -125,7 +212,19 @@ public class ZoneAccessService {
         if (scope.fullAccess()) {
             return;
         }
-        if (scope.zones().isEmpty() || deviceRepository == null) {
+        if (scope.zones().isEmpty() || roomId == null || roomId.isBlank()) {
+            throw new AppException(ErrorCode.ZONE_ACCESS_DENIED);
+        }
+        if (roomRepository != null) {
+            Room room = roomRepository.findById(roomId).orElse(null);
+            if (room != null && room.getZoneId() != null && !room.getZoneId().isBlank()) {
+                if (!scope.allows(room.getZoneId())) {
+                    throw new AppException(ErrorCode.ZONE_ACCESS_DENIED);
+                }
+                return;
+            }
+        }
+        if (deviceRepository == null) {
             throw new AppException(ErrorCode.ZONE_ACCESS_DENIED);
         }
         List<Device> devices = deviceRepository.findByRoomId(roomId);

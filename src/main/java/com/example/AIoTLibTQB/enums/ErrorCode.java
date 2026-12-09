@@ -49,6 +49,7 @@ public enum ErrorCode {
     DEVICE_TYPE_REQUIRED(3007, "Device type is required", HttpStatus.BAD_REQUEST),
     API_KEY_REQUIRED(3008, "API key is required", HttpStatus.BAD_REQUEST),
     ZONE_ID_INVALID(3009, "Zone ID is not a configured zone", HttpStatus.BAD_REQUEST),
+    INVALID_HARDWARE_ID(3010, "Hardware ID must be 3-64 characters using letters, digits, '_', '.', or '-'", HttpStatus.BAD_REQUEST),
     TOO_MANY_REQUESTS(4029, "Too many requests. Please try again later", HttpStatus.TOO_MANY_REQUESTS),
     ZONE_ACCESS_DENIED(4031, "You do not have access to this zone", HttpStatus.FORBIDDEN),
 
@@ -69,6 +70,10 @@ public enum ErrorCode {
 
     INVALID_REQUEST_PAYLOAD(9001, "Invalid request payload", HttpStatus.BAD_REQUEST),
     INVALID_PARAMETER(9002, "Invalid request parameter", HttpStatus.BAD_REQUEST),
+    RESOURCE_CONFLICT(4090, "Resource conflict", HttpStatus.CONFLICT),
+    RESOURCE_NOT_FOUND(4040, "Resource not found", HttpStatus.NOT_FOUND),
+    METHOD_NOT_ALLOWED(4050, "Method not allowed", HttpStatus.METHOD_NOT_ALLOWED),
+    PAYLOAD_TOO_LARGE(4130, "Request payload exceeds maximum allowed size", HttpStatus.PAYLOAD_TOO_LARGE),
     ;
 
     int code;

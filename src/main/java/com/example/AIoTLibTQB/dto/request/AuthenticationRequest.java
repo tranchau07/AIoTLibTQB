@@ -1,6 +1,7 @@
 package com.example.AIoTLibTQB.dto.request;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
 
@@ -15,5 +16,6 @@ public class AuthenticationRequest {
     String username;
 
     @NotBlank(message = "PASSWORD_REQUIRED")
+    @Size(max = 72, message = "PASSWORD_INVALID")
     String password;
 }

@@ -364,5 +364,18 @@ class DeviceWatchdogServiceTest {
             Document setClause = (Document) updateCaptor.getValue().getUpdateObject().get("$set");
             assertThat(setClause.getString("connectionState")).isEqualTo("ONLINE");
         }
+
+        @Test
+        @DisplayName("rehydrateOfflineDevicesFromDb() khôi phục danh sách OFFLINE từ DB sau restart để phục hồi về ONLINE")
+        void rehydrateOfflineDevicesFromDb_restoresOfflineTracking() {
+            Device offlineDev = Device.builder().id("d-1").hardwareId("ESP32_OFF_BOOT").connectionState("OFFLINE").isActive(true).build();
+            Device onlineDev = Device.builder().id("d-2").hardwareId("ESP32_ON_BOOT").connectionState("ONLINE").isActive(true).build();
+            when(deviceRepository.findAll()).thenReturn(List.of(offlineDev, onlineDev));
+
+            watchdogService.rehydrateOfflineDevicesFromDb();
+
+            assertThat(watchdogService.isOffline("ESP32_OFF_BOOT")).isTrue();
+            assertThat(watchdogService.isOffline("ESP32_ON_BOOT")).isFalse();
+        }
     }
 }

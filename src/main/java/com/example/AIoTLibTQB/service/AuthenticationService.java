@@ -28,6 +28,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
+import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -84,7 +85,7 @@ public class AuthenticationService {
         try {
             if (request.getToken() != null && !request.getToken().isBlank()) {
                 SignedJWT signedJWT = verifyTokenForRefreshOrLogout(request.getToken());
-                blacklistToken(signedJWT);
+                blacklistToken(signedJWT, false);
             }
         } catch (AppException e) {
             log.info("Token already expired or invalid — skip invalidation");
@@ -92,7 +93,7 @@ public class AuthenticationService {
         try {
             if (request.getRefreshToken() != null && !request.getRefreshToken().isBlank()) {
                 SignedJWT signedRefresh = verifyTokenForRefreshOrLogout(request.getRefreshToken());
-                blacklistToken(signedRefresh);
+                blacklistToken(signedRefresh, false);
             }
         } catch (AppException e) {
             log.info("Refresh token already expired or invalid — skip invalidation");
@@ -108,7 +109,7 @@ public class AuthenticationService {
             throw new AppException(ErrorCode.UNAUTHENTICATED);
         }
 
-        blacklistToken(signedJWT);
+        blacklistToken(signedJWT, true);
 
         String username = signedJWT.getJWTClaimsSet().getSubject();
         User user = userRepository.findByUsername(username)
@@ -149,7 +150,7 @@ public class AuthenticationService {
         JWSObject jwsObject = new JWSObject(jwsHeader, new Payload(claimsSet.toJSONObject()));
 
         try {
-            jwsObject.sign(new MACSigner(secretKey.getBytes()));
+            jwsObject.sign(new MACSigner(getSecretKeyBytes()));
             return jwsObject.serialize();
         } catch (JOSEException e) {
             log.error("Failed to sign access JWT token", e);
@@ -173,7 +174,7 @@ public class AuthenticationService {
         JWSObject jwsObject = new JWSObject(jwsHeader, new Payload(claimsSet.toJSONObject()));
 
         try {
-            jwsObject.sign(new MACSigner(secretKey.getBytes()));
+            jwsObject.sign(new MACSigner(getSecretKeyBytes()));
             return jwsObject.serialize();
         } catch (JOSEException e) {
             log.error("Failed to sign refresh JWT token", e);
@@ -205,7 +206,7 @@ public class AuthenticationService {
         JWSObject jwsObject = new JWSObject(jwsHeader, new Payload(claimsSet.toJSONObject()));
 
         try {
-            jwsObject.sign(new MACSigner(secretKey.getBytes()));
+            jwsObject.sign(new MACSigner(getSecretKeyBytes()));
             return jwsObject.serialize();
         } catch (JOSEException e) {
             log.error("Failed to sign device JWT token for device '{}'", device.getHardwareId(), e);
@@ -229,8 +230,19 @@ public class AuthenticationService {
     private SignedJWT verifyTokenForRefreshOrLogout(String token) throws JOSEException, ParseException {
         SignedJWT signedJWT = SignedJWT.parse(token);
 
-        if (!signedJWT.verify(new com.nimbusds.jose.crypto.MACVerifier(secretKey.getBytes()))) {
+        if (!JWSAlgorithm.HS512.equals(signedJWT.getHeader().getAlgorithm())) {
             throw new AppException(ErrorCode.UNAUTHENTICATED);
+        }
+
+        if (!signedJWT.verify(new com.nimbusds.jose.crypto.MACVerifier(getSecretKeyBytes()))) {
+            throw new AppException(ErrorCode.UNAUTHENTICATED);
+        }
+
+        if (issuer != null && !issuer.isBlank()) {
+            String tokenIssuer = signedJWT.getJWTClaimsSet().getIssuer();
+            if (!issuer.equals(tokenIssuer)) {
+                throw new AppException(ErrorCode.UNAUTHENTICATED);
+            }
         }
 
         String jwtId = signedJWT.getJWTClaimsSet().getJWTID();
@@ -261,12 +273,30 @@ public class AuthenticationService {
         return signedJWT;
     }
 
-    private void blacklistToken(SignedJWT signedJWT) throws ParseException {
+    private void blacklistToken(SignedJWT signedJWT, boolean failOnDuplicate) throws ParseException {
         InvalidatedToken invalidatedToken = InvalidatedToken.builder()
                 .id(signedJWT.getJWTClaimsSet().getJWTID())
                 .expiryTime(signedJWT.getJWTClaimsSet().getExpirationTime())
                 .build();
-        invalidatedTokenRepository.save(invalidatedToken);
+        try {
+            invalidatedTokenRepository.insert(invalidatedToken);
+        } catch (DuplicateKeyException ex) {
+            if (failOnDuplicate) {
+                log.warn("Concurrent refresh token replay detected for jti={}", invalidatedToken.getId());
+                throw new AppException(ErrorCode.UNAUTHENTICATED);
+            }
+        }
+    }
+
+    private byte[] getSecretKeyBytes() {
+        if (secretKey != null && secretKey.toUpperCase().contains("CHANGE_ME")) {
+            throw new IllegalStateException("JWT secret key must not contain placeholder value CHANGE_ME");
+        }
+        byte[] keyBytes = secretKey != null ? secretKey.getBytes(StandardCharsets.UTF_8) : new byte[0];
+        if (keyBytes.length < 64) {
+            throw new IllegalStateException("JWT secret key must be at least 64 bytes (512 bits) for HS512");
+        }
+        return keyBytes;
     }
 
     @Scheduled(cron = "0 0 2 * * ?")

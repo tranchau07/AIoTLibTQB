@@ -2,6 +2,7 @@ package com.example.AIoTLibTQB.service;
 
 import com.example.AIoTLibTQB.document.Device;
 import com.example.AIoTLibTQB.repository.DeviceRepository;
+import jakarta.annotation.PostConstruct;
 import lombok.AccessLevel;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
@@ -59,6 +60,26 @@ public class DeviceWatchdogService {
         this(deviceRepository, mongoTemplate, alertService, deviceMetadataCache, Clock.systemUTC());
     }
 
+    @PostConstruct
+    public void rehydrateOfflineDevicesFromDb() {
+        try {
+            List<Device> devices = deviceRepository != null ? deviceRepository.findAll() : List.of();
+            int count = 0;
+            for (Device device : devices) {
+                if (device != null && device.isActive() && device.getHardwareId() != null
+                        && "OFFLINE".equalsIgnoreCase(device.getConnectionState())) {
+                    offlineDeviceHardwareIds.add(device.getHardwareId());
+                    count++;
+                }
+            }
+            if (count > 0) {
+                log.info("Rehydrated {} offline device(s) into watchdog memory on startup", count);
+            }
+        } catch (Exception e) {
+            log.error("Failed watchdog offline device rehydration on startup: {}", e.getMessage(), e);
+        }
+    }
+
     @Scheduled(fixedRate = 15000)
     public void scanOfflineDevices() {
         Instant threshold = clock.instant().minus(2, ChronoUnit.MINUTES);
@@ -78,6 +99,7 @@ public class DeviceWatchdogService {
         if (nullLastSeen != null) {
             for (Device dev : nullLastSeen) {
                 if (dev != null && dev.getHardwareId() != null
+                        && (dev.getCreatedAt() == null || !dev.getCreatedAt().isAfter(threshold))
                         && staleDevices.stream().noneMatch(d -> dev.getHardwareId().equals(d.getHardwareId()))) {
                     staleDevices.add(dev);
                 }
@@ -105,13 +127,13 @@ public class DeviceWatchdogService {
 
             if (!alreadyOffline) {
 
+                offlineDeviceHardwareIds.add(hardwareId);
+
                 Query query = Query.query(Criteria.where("hardwareId").is(hardwareId));
                 Update update = new Update()
                         .set("connectionState", "OFFLINE")
                         .set("lastOfflineAt", clock.instant());
                 mongoTemplate.updateFirst(query, update, Device.class);
-
-                offlineDeviceHardwareIds.add(hardwareId);
 
                 alertService.triggerDeviceOfflineAlert(deviceId, hardwareId, roomId, zoneId);
 
@@ -143,6 +165,10 @@ public class DeviceWatchdogService {
     }
 
     public boolean handleIncomingTelemetry(String hardwareId) {
+        return handleIncomingTelemetry(hardwareId, null);
+    }
+
+    public boolean handleIncomingTelemetry(String hardwareId, Integer wifiRssi) {
         if (hardwareId == null) {
             return false;
         }
@@ -153,6 +179,9 @@ public class DeviceWatchdogService {
             Update update = new Update()
                     .set("connectionState", "ONLINE")
                     .set("lastSeenAt", clock.instant());
+            if (wifiRssi != null) {
+                update.set("lastWifiRssi", wifiRssi);
+            }
             mongoTemplate.updateFirst(query, update, Device.class);
 
             alertService.resolveDeviceOfflineAlert(hardwareId);

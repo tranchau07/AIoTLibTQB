@@ -13,24 +13,22 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.AccessLevel;
-import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.experimental.NonFinal;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.stereotype.Component;
+import org.springframework.security.web.util.matcher.IpAddressMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 @Slf4j
-@Component
-@RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class RateLimitFilter extends OncePerRequestFilter {
 
@@ -38,12 +36,16 @@ public class RateLimitFilter extends OncePerRequestFilter {
             "/api/v1/auth/login",
             "/api/v1/auth/refresh",
             "/api/v1/auth/introspect",
+            "/api/v1/auth/logout",
             "/api/v1/devices/authenticate",
-            "/api/v1/users"
+            "/api/v1/users",
+            "/api/v1/users/change-password"
     );
 
+    private static final Pattern DEVICE_HEARTBEAT_PATTERN = Pattern.compile("^/api/v1/devices/[^/]+/heartbeat$");
+    private static final Pattern TELEMETRY_BUCKETS_PATTERN = Pattern.compile("^/api/v1/telemetry/room/[^/]+/buckets$");
+
     @NonFinal
-    @Value("${security.rate-limit.trusted-proxies:}")
     List<String> trustedProxies;
 
     Cache<String, Bucket> ipBuckets = Caffeine.newBuilder()
@@ -52,6 +54,17 @@ public class RateLimitFilter extends OncePerRequestFilter {
             .build();
 
     ObjectMapper objectMapper;
+
+    public RateLimitFilter(ObjectMapper objectMapper) {
+        this(objectMapper, new RateLimitProperties());
+    }
+
+    public RateLimitFilter(ObjectMapper objectMapper, RateLimitProperties rateLimitProperties) {
+        this.objectMapper = objectMapper;
+        this.trustedProxies = rateLimitProperties != null && rateLimitProperties.getTrustedProxies() != null
+                ? new ArrayList<>(rateLimitProperties.getTrustedProxies())
+                : new ArrayList<>();
+    }
 
     private Bucket createNewBucket() {
         Bandwidth limit = Bandwidth.builder()
@@ -65,6 +78,14 @@ public class RateLimitFilter extends OncePerRequestFilter {
         Bandwidth limit = Bandwidth.builder()
                 .capacity(60)
                 .refillGreedy(60, Duration.ofMinutes(1))
+                .build();
+        return Bucket.builder().addLimit(limit).build();
+    }
+
+    private Bucket createHeartbeatBucket() {
+        Bandwidth limit = Bandwidth.builder()
+                .capacity(30)
+                .refillGreedy(30, Duration.ofMinutes(1))
                 .build();
         return Bucket.builder().addLimit(limit).build();
     }
@@ -88,15 +109,30 @@ public class RateLimitFilter extends OncePerRequestFilter {
         String method = request.getMethod();
         boolean isAuthEndpoint = "POST".equalsIgnoreCase(method) &&
                 path != null && RATE_LIMITED_ENDPOINTS.contains(path);
+        boolean isHeartbeatEndpoint = "POST".equalsIgnoreCase(method) &&
+                path != null && DEVICE_HEARTBEAT_PATTERN.matcher(path).matches();
+        boolean isBucketsEndpoint = "GET".equalsIgnoreCase(method) &&
+                path != null && TELEMETRY_BUCKETS_PATTERN.matcher(path).matches();
         boolean isPublicEndpoint = path != null &&
-                (path.equals("/api/v1/public") || path.startsWith("/api/v1/public/"));
+                (path.equals("/api/v1/public")
+                        || path.startsWith("/api/v1/public/")
+                        || path.equals("/ws-aiot")
+                        || path.startsWith("/ws-aiot/"));
 
-        if (isAuthEndpoint || isPublicEndpoint) {
+        if (isAuthEndpoint || isHeartbeatEndpoint || isBucketsEndpoint || isPublicEndpoint) {
             String clientIp = getClientIP(request);
             String bucketKey = isPublicEndpoint
                     ? clientIp + ":PUBLIC_API"
-                    : clientIp + ":" + path;
-            Bucket bucket = ipBuckets.get(bucketKey, k -> isPublicEndpoint ? createPublicApiBucket() : createNewBucket());
+                    : (isBucketsEndpoint ? clientIp + ":TELEMETRY_BUCKETS" : clientIp + ":" + path);
+            Bucket bucket = ipBuckets.get(bucketKey, k -> {
+                if (isPublicEndpoint || isBucketsEndpoint) {
+                    return createPublicApiBucket();
+                }
+                if (isHeartbeatEndpoint) {
+                    return createHeartbeatBucket();
+                }
+                return createNewBucket();
+            });
 
             ConsumptionProbe probe = bucket.tryConsumeAndReturnRemaining(1);
             if (!probe.isConsumed()) {
@@ -128,18 +164,46 @@ public class RateLimitFilter extends OncePerRequestFilter {
         String xf = request.getHeader("X-Forwarded-For");
 
         if (xf != null && !xf.isBlank() && isTrustedProxy(remoteAddr)) {
-            return xf.split(",")[0].trim();
+            String[] hops = xf.split(",");
+            for (int i = hops.length - 1; i >= 0; i--) {
+                String candidate = hops[i].trim();
+                if (!candidate.isEmpty() && !isTrustedProxy(candidate)) {
+                    return candidate;
+                }
+            }
+            String firstHop = hops[0].trim();
+            if (!firstHop.isEmpty()) {
+                return firstHop;
+            }
         }
         return remoteAddr != null ? remoteAddr : "unknown";
     }
 
     private boolean isTrustedProxy(String ip) {
-        if (ip == null) return false;
-        if (ip.equals("127.0.0.1") || ip.equals("0:0:0:0:0:0:0:1") || ip.equals("::1")) {
+        if (ip == null || ip.isBlank()) {
+            return false;
+        }
+        String trimmedIp = ip.trim();
+        if (trimmedIp.equals("127.0.0.1") || trimmedIp.equals("0:0:0:0:0:0:0:1") || trimmedIp.equals("::1")) {
             return true;
         }
         if (trustedProxies != null && !trustedProxies.isEmpty()) {
-            return trustedProxies.contains(ip.trim());
+            for (String pattern : trustedProxies) {
+                if (pattern == null || pattern.isBlank()) {
+                    continue;
+                }
+                String trimmedPattern = pattern.trim();
+                if (trimmedPattern.equals(trimmedIp)) {
+                    return true;
+                }
+                try {
+                    if (new IpAddressMatcher(trimmedPattern).matches(trimmedIp)) {
+                        return true;
+                    }
+                } catch (IllegalArgumentException e) {
+                    log.debug("Ignoring invalid trusted proxy pattern '{}': {}", trimmedPattern, e.getMessage());
+                }
+            }
         }
         return false;
     }

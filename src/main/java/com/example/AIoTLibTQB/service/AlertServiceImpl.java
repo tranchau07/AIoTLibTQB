@@ -123,8 +123,8 @@ public class AlertServiceImpl implements AlertService {
     private ZoneAccessScope resolveZoneAccessScope() {
         SecurityContext context = SecurityContextHolder.getContext();
         Authentication auth = context != null ? context.getAuthentication() : null;
-        if (auth == null || userRepository == null || deviceRepository == null) {
-            return new ZoneAccessScope(true, Set.of(), List.of(), List.of());
+        if (auth == null) {
+            return new ZoneAccessScope(false, Set.of(), List.of(), List.of());
         }
 
         ZoneAccessService resolvedService = this.zoneAccessService != null
@@ -133,6 +133,10 @@ public class AlertServiceImpl implements AlertService {
         ZoneAccessService.ZoneScope scope = resolvedService.scopeFor(auth);
         if (scope.fullAccess()) {
             return new ZoneAccessScope(true, Set.of(), List.of(), List.of());
+        }
+
+        if (userRepository == null || deviceRepository == null) {
+            return new ZoneAccessScope(false, Set.of(), List.of(), List.of());
         }
 
         Set<String> assignedZones = scope.zones();
@@ -264,8 +268,10 @@ public class AlertServiceImpl implements AlertService {
         assertAlertZoneAccess(initial);
 
         for (int attempt = 0; attempt < OPTIMISTIC_LOCK_MAX_RETRIES; attempt++) {
-            Alert current = alertRepository.findById(id)
-                    .orElseThrow(() -> new AppException(ErrorCode.ALERT_NOT_EXISTED));
+            Alert current = (attempt == 0)
+                    ? initial
+                    : alertRepository.findById(id)
+                            .orElseThrow(() -> new AppException(ErrorCode.ALERT_NOT_EXISTED));
 
             if (current.getStatus() != AlertStatus.FIRING) {
                 return AlertRuleEngine.toAlertResponse(current);
@@ -321,17 +327,23 @@ public class AlertServiceImpl implements AlertService {
                 : 15;
 
         for (int attempt = 0; attempt < OPTIMISTIC_LOCK_MAX_RETRIES; attempt++) {
-            Alert current = alertRepository.findById(id)
-                    .orElseThrow(() -> new AppException(ErrorCode.ALERT_NOT_EXISTED));
+            Alert current = (attempt == 0)
+                    ? initial
+                    : alertRepository.findById(id)
+                            .orElseThrow(() -> new AppException(ErrorCode.ALERT_NOT_EXISTED));
 
             if (current.getStatus() == AlertStatus.RESOLVED) {
                 return AlertRuleEngine.toAlertResponse(current);
             }
 
+            java.time.Instant now = clock.instant();
             current.setStatus(AlertStatus.RESOLVED);
             current.setWorkflowStatus(AlertWorkflowStatus.RESOLVED);
-            current.setResolvedAt(clock.instant());
+            current.setResolvedAt(now);
             current.setResolvedBy(username);
+            current.setSnoozeUntil(effectiveSnoozeMinutes > 0
+                    ? now.plus(Duration.ofMinutes(effectiveSnoozeMinutes))
+                    : null);
 
             try {
                 Alert saved = alertRepository.save(current);
@@ -381,8 +393,10 @@ public class AlertServiceImpl implements AlertService {
                 : 15;
 
         for (int attempt = 0; attempt < OPTIMISTIC_LOCK_MAX_RETRIES; attempt++) {
-            Alert current = alertRepository.findById(id)
-                    .orElseThrow(() -> new AppException(ErrorCode.ALERT_NOT_EXISTED));
+            Alert current = (attempt == 0)
+                    ? initial
+                    : alertRepository.findById(id)
+                            .orElseThrow(() -> new AppException(ErrorCode.ALERT_NOT_EXISTED));
 
             AlertWorkflowStatus requestedWf = safeRequest.getWorkflowStatus();
 
@@ -483,6 +497,9 @@ public class AlertServiceImpl implements AlertService {
                 current.setStatus(AlertStatus.RESOLVED);
                 current.setResolvedAt(now);
                 current.setResolvedBy(operatorUsername);
+                current.setSnoozeUntil(effectiveSnoozeMinutes > 0
+                        ? now.plus(Duration.ofMinutes(effectiveSnoozeMinutes))
+                        : null);
                 transitionedToResolved = true;
             }
 
