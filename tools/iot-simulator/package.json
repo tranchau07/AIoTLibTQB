@@ -15,7 +15,7 @@
     "test:quick": "node src/index.js --scenario normal --duration 10 --devices 3"
   },
   "dependencies": {
-    "dotenv": "^16.4.7",
+    "dotenv": "^18.0.10",
     "mqtt": "^5.10.3"
   },
   "keywords": [
