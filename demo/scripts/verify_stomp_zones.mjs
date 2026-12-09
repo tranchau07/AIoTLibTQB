@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -10,22 +11,33 @@ if (typeof globalThis.WebSocket === 'undefined') {
   globalThis.WebSocket = WebSocketImpl;
 }
 
-const API_BASE = 'http://localhost:8080/api/v1';
-const WS_URL = 'ws://localhost:8080/ws-aiot';
-const DEMO_PW = 'DemoPass#2026!';
+const API_BASE = process.env.API_BASE || 'http://localhost:8080/api/v1';
+const WS_URL = process.env.WS_URL || 'ws://localhost:8080/ws-aiot';
+const DEMO_PW = `${crypto.randomBytes(12).toString('base64url')}!A1a`;
+
+function assertLocalTarget() {
+  const host = new URL(API_BASE).hostname;
+  if (!['localhost', '127.0.0.1', '::1'].includes(host) && process.env.ALLOW_NON_LOCAL_QA !== 'true') {
+    throw new Error(`Refusing to run STOMP QA script against non-local host '${host}' without ALLOW_NON_LOCAL_QA=true`);
+  }
+}
 
 function readAdminPassword() {
-  const envPath = path.resolve('.env');
-  if (!fs.existsSync(envPath)) return 'CHANGE_ME_LOCAL_DEV_ADMIN';
-  for (const line of fs.readFileSync(envPath, 'utf-8').split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#') || !trimmed.includes('=')) continue;
-    const idx = trimmed.indexOf('=');
-    const key = trimmed.slice(0, idx).trim();
-    const val = trimmed.slice(idx + 1).trim();
-    if (key === 'INITIAL_ADMIN_PASSWORD' && val) return val;
+  if (process.env.INITIAL_ADMIN_PASSWORD) {
+    return process.env.INITIAL_ADMIN_PASSWORD;
   }
-  return 'CHANGE_ME_LOCAL_DEV_ADMIN';
+  const envPath = path.resolve('.env');
+  if (fs.existsSync(envPath)) {
+    for (const line of fs.readFileSync(envPath, 'utf-8').split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#') || !trimmed.includes('=')) continue;
+      const idx = trimmed.indexOf('=');
+      const key = trimmed.slice(0, idx).trim();
+      const val = trimmed.slice(idx + 1).trim();
+      if (key === 'INITIAL_ADMIN_PASSWORD' && val) return val;
+    }
+  }
+  throw new Error('INITIAL_ADMIN_PASSWORD must be set in environment or .env');
 }
 
 async function api(method, urlPath, token, body) {
@@ -92,6 +104,7 @@ function subscribeOnce(token, destination, expectAllow) {
 }
 
 async function main() {
+  assertLocalTarget();
   const adminToken = await login('admin', readAdminPassword());
   const listRes = await api('GET', '/users?page=0&size=200', adminToken);
   const existing = (listRes.json?.result?.content || []).reduce((m, u) => {

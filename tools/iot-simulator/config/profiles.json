@@ -26,10 +26,7 @@
     "airQuality": {
       "baselinePm25": 14.0,
       "diurnalAmplitude": 4.0,
-      "noiseStd": 1.2,
-      "pm1_0Ratio": 0.65,
-      "pm4_0Ratio": 1.25,
-      "pm10Ratio": 1.55
+      "noiseStd": 1.2
     },
     "lux": {
       "baseline": 420.0,
@@ -66,10 +63,7 @@
     "airQuality": {
       "baselinePm25": 8.0,
       "diurnalAmplitude": 1.5,
-      "noiseStd": 0.6,
-      "pm1_0Ratio": 0.60,
-      "pm4_0Ratio": 1.20,
-      "pm10Ratio": 1.45
+      "noiseStd": 0.6
     },
     "lux": {
       "baseline": 80.0,
@@ -106,10 +100,7 @@
     "airQuality": {
       "baselinePm25": 22.0,
       "diurnalAmplitude": 8.0,
-      "noiseStd": 2.0,
-      "pm1_0Ratio": 0.70,
-      "pm4_0Ratio": 1.30,
-      "pm10Ratio": 1.65
+      "noiseStd": 2.0
     },
     "lux": {
       "baseline": 550.0,

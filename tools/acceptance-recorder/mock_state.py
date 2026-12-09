@@ -1117,6 +1117,18 @@ class StatefulMockApi:
         if path == "/telemetry/overview/summary" and method == "GET":
             return ok(self._overview_summary())
 
+        if path == "/telemetry/rooms/latest" and method == "GET":
+            raw_ids = query.get("roomIds", [])
+            requested_ids: set[str] = set()
+            for item in raw_ids:
+                for token in item.split(","):
+                    t = token.strip()
+                    if t:
+                        requested_ids.add(t)
+            if requested_ids:
+                return ok({rid: self.telemetry_by_room.get(rid) for rid in requested_ids if rid in self.telemetry_by_room})
+            return ok(dict(self.telemetry_by_room))
+
         if path.startswith("/telemetry/room/") and path.endswith("/latest") and method == "GET":
             rid = urllib.parse.unquote(path.split("/")[3])
             return ok(self.telemetry_by_room.get(rid))

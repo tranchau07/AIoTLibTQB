@@ -19,14 +19,16 @@ export function getScenarioModifiers(scenarioName, device, stepIndex = 1, elapse
       return {};
 
     case SCENARIOS.NOISE_SPIKE: {
-
-      let noiseOverride = 68.5 + (stepIndex % 3) * 1.5;
+      let noiseAvgOverride = 68.5 + (stepIndex % 3) * 1.5;
+      let noisePeakOverride = 76.0 + (stepIndex % 3) * 1.5;
       if (stepIndex % 6 === 0) {
-        noiseOverride = 86.0;
+        noiseAvgOverride = 74.0;
+        noisePeakOverride = 88.0;
       } else if (stepIndex % 2 === 0) {
-        noiseOverride = 77.0 + (stepIndex % 4);
+        noiseAvgOverride = 71.0 + (stepIndex % 4);
+        noisePeakOverride = 80.0 + (stepIndex % 4);
       }
-      return { noiseOverride };
+      return { noiseAvgOverride, noisePeakOverride };
     }
 
     case SCENARIOS.PM25_HIGH:
@@ -52,7 +54,8 @@ export function getScenarioModifiers(scenarioName, device, stepIndex = 1, elapse
       return {
         tempOffset: Number((wave * 1.2 + (surgeActive ? 1.5 : 0)).toFixed(2)),
         humidityOffset: Number((wave * 3.0).toFixed(2)),
-        noiseOffset: Number((Math.max(0, wave * 4.5) + (surgeActive ? 9.0 : 0) + spikeBurst).toFixed(2)),
+        noiseAvgOffset: Number((Math.max(0, wave * 4.5) + (surgeActive ? 9.0 : 0) + spikeBurst).toFixed(2)),
+        noisePeakOffset: Number((surgeActive ? 4.0 : 0) + spikeBurst),
         pm25Offset: Number((Math.max(0, wave * 3.0) + (surgeActive ? 5.0 : 0)).toFixed(2))
       };
     }
@@ -73,8 +76,8 @@ export function generateBadPayloadSample(device, variation = 0) {
         timestamp: Date.now(),
         wifi_rssi: -60,
         data: {
-          acoustics: { noise: 999.0 },
-          air_quality: { pm1_0: -50.0, pm2_5: -100.0, pm4_0: 9999.0, pm10: 9999.0 },
+          acoustics: { noise_avg: 999.0, noise_peak: 999.0 },
+          air_quality: { pm2_5: -100.0 },
           environment: { temperature: 250.0, humidity: 150.0, lux: -10.0 }
         }
       };
@@ -95,7 +98,7 @@ export function generateBadPayloadSample(device, variation = 0) {
         timestamp: Date.now(),
         wifi_rssi: -50,
         data: {
-          acoustics: { noise: null },
+          acoustics: { noise_avg: null, noise_peak: null },
           environment: { temperature: null, humidity: null, lux: null }
         }
       };

@@ -18,7 +18,13 @@ function roundTo(num, decimals = 1) {
   return Math.round(num * factor) / factor;
 }
 
-export function generateDeviceTelemetry(device, roomType = 'STUDY_ROOM', virtualTimestamp = Date.now(), modifiers = {}) {
+export function generateDeviceTelemetry(
+  device,
+  roomType = 'STUDY_ROOM',
+  virtualTimestamp = Date.now(),
+  modifiers = {},
+  wireTimestamp = Date.now()
+) {
   const profile = profilesConfig[roomType] || profilesConfig.STUDY_ROOM;
 
   const date = new Date(virtualTimestamp);
@@ -84,22 +90,28 @@ export function generateDeviceTelemetry(device, roomType = 'STUDY_ROOM', virtual
   const noiseProfileMin = profile.acoustics.minAvg ?? 30.0;
   const noiseProfileMax = profile.acoustics.maxAvg ?? 110.0;
   const noiseNormal = clamp(noiseBase + noiseJitter + locNoiseOffset, noiseProfileMin, noiseProfileMax);
-  const noiseOffset = modifiers.noiseOffset ?? modifiers.noiseAvgOffset ?? 0;
-  let noise = clamp(noiseNormal + noiseOffset, 30.0, 130.0);
-  if (modifiers.noiseOverride !== undefined) {
-    noise = clamp(modifiers.noiseOverride, 30.0, 130.0);
-  } else if (modifiers.noiseAvgOverride !== undefined) {
-    noise = clamp(modifiers.noiseAvgOverride, 30.0, 130.0);
+  const noiseOffset = modifiers.noiseAvgOffset ?? modifiers.noiseOffset ?? 0;
+  let noiseAvg = clamp(noiseNormal + noiseOffset, 30.0, 110.0);
+  if (modifiers.noiseAvgOverride !== undefined) {
+    noiseAvg = clamp(modifiers.noiseAvgOverride, 30.0, 110.0);
+  } else if (modifiers.noiseOverride !== undefined) {
+    noiseAvg = clamp(modifiers.noiseOverride, 30.0, 110.0);
+  }
+  const peakOffsetBase = profile.acoustics.peakOffset ?? 8.0;
+  const peakJitter = Math.abs(randomGaussian(0, profile.acoustics.noiseStd));
+  let noisePeak = clamp(
+    noiseAvg + peakOffsetBase + peakJitter + (modifiers.noisePeakOffset ?? 0),
+    noiseAvg,
+    130.0
+  );
+  if (modifiers.noisePeakOverride !== undefined) {
+    noisePeak = clamp(Math.max(noiseAvg, modifiers.noisePeakOverride), 30.0, 130.0);
   }
 
   const pmNoise = randomGaussian(0, profile.airQuality.noiseStd);
   const pm25Base = profile.airQuality.baselinePm25 + Math.max(0, profile.airQuality.diurnalAmplitude * diurnalFactor) + crowdFactor * 3.5;
   let pm2_5 = clamp(pm25Base + pmNoise + locPmOffset + (modifiers.pm25Offset || 0), 0.0, 1000.0);
   if (modifiers.pm25Override !== undefined) pm2_5 = modifiers.pm25Override;
-
-  const pm1_0 = clamp(pm2_5 * profile.airQuality.pm1_0Ratio, 0.0, pm2_5);
-  const pm4_0 = clamp(pm2_5 * profile.airQuality.pm4_0Ratio, pm2_5, 1000.0);
-  const pm10 = clamp(pm2_5 * profile.airQuality.pm10Ratio, pm4_0, 1000.0);
 
   const luxProfileMin = profile.lux.min ?? 0.0;
   const luxProfileMax = profile.lux.max ?? 65535.0;
@@ -116,19 +128,20 @@ export function generateDeviceTelemetry(device, roomType = 'STUDY_ROOM', virtual
 
   const wifiRssi = Math.round(clamp(-58 + randomGaussian(0, 3) + (modifiers.rssiOffset || 0), -85, -35));
 
+  const roundedNoiseAvg = roundTo(noiseAvg, 1);
+  const roundedNoisePeak = Math.max(roundedNoiseAvg, roundTo(noisePeak, 1));
+
   return {
     hardware_id: device.hardwareId,
-    timestamp: virtualTimestamp,
+    timestamp: wireTimestamp,
     wifi_rssi: wifiRssi,
     data: {
       acoustics: {
-        noise: roundTo(noise, 1)
+        noise_avg: roundedNoiseAvg,
+        noise_peak: roundedNoisePeak
       },
       air_quality: {
-        pm1_0: roundTo(pm1_0, 1),
-        pm2_5: roundTo(pm2_5, 1),
-        pm4_0: roundTo(pm4_0, 1),
-        pm10: roundTo(pm10, 1)
+        pm2_5: roundTo(pm2_5, 1)
       },
       environment: {
         temperature: roundTo(temp, 1),
@@ -140,13 +153,16 @@ export function generateDeviceTelemetry(device, roomType = 'STUDY_ROOM', virtual
   };
 }
 
-export function buildStatusPayload(hardwareId, status = 'online', reason = 'power_on', uptimeSeconds = 0, firmwareVersion = '1.2.0') {
-  return {
+export function buildStatusPayload(hardwareId, status = 'online', reason = 'power_on', uptimeSeconds = 0, firmwareVersion = '1.3.0') {
+  const payload = {
     hardware_id: hardwareId,
     status: status,
     reason: reason,
-    firmware_version: firmwareVersion,
     uptime_seconds: uptimeSeconds,
     timestamp: Date.now()
   };
+  if (status !== 'offline' && firmwareVersion) {
+    payload.firmware_version = firmwareVersion;
+  }
+  return payload;
 }

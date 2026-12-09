@@ -8,16 +8,24 @@ const BACKEND_PORT = 8080;
 function isBackendRoute(url) {
   return (
     url.startsWith('/api/') ||
-    url.startsWith('/ws-') ||
-    url.startsWith('/actuator/')
+    url.startsWith('/ws-')
   );
 }
 
 const server = http.createServer((req, res) => {
   const targetPort = isBackendRoute(req.url) ? BACKEND_PORT : FRONTEND_PORT;
 
-  const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
-  const clientProto = req.headers['x-forwarded-proto'] || 'http';
+  const remoteIp = req.socket.remoteAddress || '127.0.0.1';
+  const cfIp = req.headers['cf-connecting-ip'];
+  const existingXff = req.headers['x-forwarded-for'];
+  const clientIp = cfIp
+    ? String(cfIp)
+    : existingXff
+      ? `${existingXff}, ${remoteIp}`
+      : remoteIp;
+  const clientProto = req.headers['x-forwarded-proto']
+    ? String(req.headers['x-forwarded-proto'])
+    : 'http';
 
   const options = {
     hostname: '127.0.0.1',
@@ -81,8 +89,8 @@ server.on('upgrade', (req, clientSocket, head) => {
   });
 });
 
-server.listen(GATEWAY_PORT, '0.0.0.0', () => {
-  console.log(`[AIoT Gateway] Listening on http://0.0.0.0:${GATEWAY_PORT}`);
+server.listen(GATEWAY_PORT, '127.0.0.1', () => {
+  console.log(`[AIoT Gateway] Listening on http://127.0.0.1:${GATEWAY_PORT}`);
   console.log(`[AIoT Gateway] -> Frontend: http://127.0.0.1:${FRONTEND_PORT}`);
   console.log(`[AIoT Gateway] -> Backend:  http://127.0.0.1:${BACKEND_PORT}`);
 });

@@ -34,6 +34,8 @@ export const env = {
   mqttDevicePassword: process.env.MQTT_DEVICE_PASSWORD || process.env.MQTT_PASSWORD || '',
   mqttClientPrefix: process.env.MQTT_CLIENT_PREFIX || 'sim_node_',
   mqttKeepalive: Number.isFinite(rawKeepalive) && rawKeepalive > 0 ? rawKeepalive : 30,
+  mqttTlsCaCertPath: process.env.MQTT_TLS_CA_CERT_PATH || '',
+  mqttTlsRejectUnauthorized: process.env.MQTT_TLS_REJECT_UNAUTHORIZED !== 'false',
 
   apiBaseUrl: process.env.API_BASE_URL || 'http://localhost:8080',
   adminUsername: process.env.ADMIN_USERNAME || 'admin',

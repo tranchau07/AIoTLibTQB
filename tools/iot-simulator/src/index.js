@@ -1,3 +1,4 @@
+import fs from 'fs';
 import mqtt from 'mqtt';
 import { env, roomsConfig } from './config.js';
 import { assertSafeTarget } from './safety.js';
@@ -5,9 +6,25 @@ import { generateDeviceTelemetry, buildStatusPayload } from './signalModel.js';
 import { SCENARIOS, getScenarioModifiers, generateBadPayloadSample } from './scenarios.js';
 import { provisionInfrastructure } from './provision.js';
 
+const ALLOWED_LED_STATES = new Set([
+  'NORMAL',
+  'WARN_PULSE',
+  'CRITICAL_BLINK',
+  'STAFF_DISPATCHED'
+]);
+
+export function normalizeBrokerUrl(rawUrl) {
+  if (typeof rawUrl === 'string' && rawUrl.toLowerCase().startsWith('ssl://')) {
+    return `mqtts://${rawUrl.slice(6)}`;
+  }
+  return rawUrl;
+}
+
 export class IoTCircuitSimulator {
   constructor(options = {}) {
-    this.brokerUrl = options.brokerUrl || env.mqttBrokerUrl;
+    this.brokerUrl = normalizeBrokerUrl(options.brokerUrl || env.mqttBrokerUrl);
+    this.tlsCaCertPath = options.tlsCaCertPath ?? env.mqttTlsCaCertPath;
+    this.tlsRejectUnauthorized = options.tlsRejectUnauthorized ?? env.mqttTlsRejectUnauthorized;
     this.perDeviceAuth = options.perDeviceAuth ?? env.mqttPerDeviceAuth;
     this.username = options.username ?? env.mqttUsername;
     this.password = options.password ?? env.mqttPassword;
@@ -34,6 +51,7 @@ export class IoTCircuitSimulator {
 
     this.forceRemote = options.forceRemote ?? env.forceRemote;
     this.autoProvision = options.provision ?? false;
+    this.createOnly = options.createOnly ?? false;
 
     this.isRunning = false;
     this.devices = [];
@@ -53,7 +71,10 @@ export class IoTCircuitSimulator {
     if (this.autoProvision) {
       console.log('[SIM] Running infrastructure pre-provisioning...');
       try {
-        await provisionInfrastructure({ forceRemote: this.forceRemote });
+        await provisionInfrastructure({
+          forceRemote: this.forceRemote,
+          createOnly: this.createOnly
+        });
       } catch (err) {
         console.warn(`[SIM] Pre-provisioning had warnings/errors: ${err.message}. Continuing with simulator...`);
       }
@@ -120,13 +141,21 @@ export class IoTCircuitSimulator {
   handleCommandMessage(hardwareId, rawPayload) {
     try {
       const cmd = JSON.parse(rawPayload.toString('utf-8'));
+      if (cmd?.hardware_id && cmd.hardware_id !== hardwareId) {
+        console.warn(`[LED] Ignoring command with mismatched hardware_id=${cmd.hardware_id} on topic for ${hardwareId}`);
+        return;
+      }
       const cmdName = cmd?.command || cmd?.action || cmd?.cmd;
-      if (cmd && cmdName === 'SET_LED_STATE' && cmd.led_state) {
+      if (cmd && cmdName === 'SET_LED_STATE' && cmd.led_state && ALLOWED_LED_STATES.has(cmd.led_state)) {
         this.deviceLedStates.set(hardwareId, cmd.led_state);
+        const valueNote =
+          cmd.measured_value !== undefined && cmd.threshold_value !== undefined
+            ? ` [${cmd.measured_value}/${cmd.threshold_value}]`
+            : '';
         console.log(
           `[LED] Device [${hardwareId}] LED -> ${cmd.led_state}` +
             (cmd.reason ? ` (${cmd.reason})` : '') +
-            (cmd.duration_sec ? ` [${cmd.duration_sec}s]` : '')
+            valueNote
         );
       }
     } catch (err) {
@@ -151,8 +180,7 @@ export class IoTCircuitSimulator {
       const willPayload = JSON.stringify({
         hardware_id: device.hardwareId,
         status: 'offline',
-        reason: 'lwt',
-        timestamp: Date.now()
+        reason: 'lwt'
       });
 
       let settled = false;
@@ -164,13 +192,13 @@ export class IoTCircuitSimulator {
         }
       }, this.connectTimeoutMs);
 
-      const client = mqtt.connect(this.brokerUrl, {
+      const connectOptions = {
         clientId: clientId,
         username: mqttUsername || undefined,
         password: mqttPassword || undefined,
         clean: true,
         keepalive: this.keepalive,
-        reconnectPeriod: 2000,
+        reconnectPeriod: 2000 + Math.floor(Math.random() * 1500),
         connectTimeout: this.connectTimeoutMs,
         will: {
           topic: statusTopic,
@@ -178,7 +206,16 @@ export class IoTCircuitSimulator {
           qos: 1,
           retain: false
         }
-      });
+      };
+
+      if (this.brokerUrl.toLowerCase().startsWith('mqtts://')) {
+        connectOptions.rejectUnauthorized = this.tlsRejectUnauthorized;
+        if (this.tlsCaCertPath && fs.existsSync(this.tlsCaCertPath)) {
+          connectOptions.ca = fs.readFileSync(this.tlsCaCertPath);
+        }
+      }
+
+      const client = mqtt.connect(this.brokerUrl, connectOptions);
 
       client.on('connect', () => {
         if (!settled) {
@@ -257,7 +294,7 @@ export class IoTCircuitSimulator {
       const roomType = room?.type || 'STUDY_ROOM';
 
       const modifiers = getScenarioModifiers(this.scenario, dev, this.stepCount, elapsedSec);
-      const telemetry = generateDeviceTelemetry(dev, roomType, this.virtualSimTime, modifiers);
+      const telemetry = generateDeviceTelemetry(dev, roomType, this.virtualSimTime, modifiers, Date.now());
 
       const topic = `devices/${dev.hardwareId}/telemetry`;
       const payloadStr = JSON.stringify(telemetry);
@@ -272,7 +309,7 @@ export class IoTCircuitSimulator {
       const metricsSummary =
         `T=${telemetry.data.environment.temperature}°C, ` +
         `H=${telemetry.data.environment.humidity}%, ` +
-        `Noise=${telemetry.data.acoustics.noise}dBA, ` +
+        `Noise=${telemetry.data.acoustics.noise_avg}/${telemetry.data.acoustics.noise_peak}dBA, ` +
         `PM2.5=${telemetry.data.air_quality.pm2_5}µg/m³, ` +
         `Lux=${telemetry.data.environment.lux}`;
 
@@ -322,8 +359,10 @@ export class IoTCircuitSimulator {
     const totalBurst = 100;
     let sent = 0;
     const publishPromises = [];
+    const burstBaseMs = Date.now() - totalBurst * 10;
     for (let i = 0; i < totalBurst; i++) {
-      const t = generateDeviceTelemetry(dev, 'STUDY_ROOM', Date.now() + i * 10);
+      const ts = burstBaseMs + i * 10;
+      const t = generateDeviceTelemetry(dev, 'STUDY_ROOM', ts, {}, ts);
       publishPromises.push(
         new Promise((resolve) => {
           client.publish(`devices/${dev.hardwareId}/telemetry`, JSON.stringify(t), { qos: 1 }, () => resolve());
@@ -400,7 +439,7 @@ export class IoTCircuitSimulator {
           }
 
           try {
-            const offlinePayload = buildStatusPayload(hwId, 'offline', 'graceful_shutdown', uptimeSec);
+            const offlinePayload = buildStatusPayload(hwId, 'offline', 'graceful_shutdown', uptimeSec, null);
             client.publish(`devices/${hwId}/status`, JSON.stringify(offlinePayload), { qos: 1 }, () => {
               client.end(false, {}, () => {
                 clearTimeout(forceTimeout);
@@ -432,7 +471,9 @@ export function parseCliArgs(argv = process.argv.slice(2), baseEnv = env) {
     devices: null,
     forceRemote: Boolean(baseEnv.forceRemote),
     provision: false,
+    createOnly: false,
     brokerUrl: baseEnv.mqttBrokerUrl || null,
+    tlsCaCertPath: baseEnv.mqttTlsCaCertPath || '',
     help: false
   };
 
@@ -466,10 +507,14 @@ export function parseCliArgs(argv = process.argv.slice(2), baseEnv = env) {
       args.devices = val;
     } else if (a === '--broker' && argv[i + 1]) {
       args.brokerUrl = argv[++i];
+    } else if (a === '--ca-cert' && argv[i + 1]) {
+      args.tlsCaCertPath = argv[++i];
     } else if (a === '--force-remote') {
       args.forceRemote = true;
     } else if (a === '--provision') {
       args.provision = true;
+    } else if (a === '--create-only') {
+      args.createOnly = true;
     } else if (a === '--help' || a === '-h') {
       args.help = true;
     }
@@ -502,7 +547,9 @@ Options:
   --duration <seconds>  Total duration in seconds to run before auto-stop (default: 0 = infinite)
   --devices <count>     Limit number of devices simulated (default: all in config)
   --broker <url>        MQTT broker URL (default: MQTT_BROKER_URL or mqtt://localhost:1883)
+  --ca-cert <path>      TLS CA certificate PEM path for mqtts:// connections
   --provision           Automatically run idempotent REST provisioning first
+  --create-only         Do not overwrite existing rooms or devices when provisioning
   --force-remote        Allow connecting to external/non-localhost MQTT broker
   --help, -h            Show this help manual
     `);

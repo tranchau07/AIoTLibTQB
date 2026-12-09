@@ -1,14 +1,24 @@
 #!/usr/bin/env python3
 import json
+import os
 import pathlib
+import secrets
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-BASE_API = "http://localhost:8080/api/v1"
-DEMO_PASSWORD = "DemoPass#2026!"
+BASE_API = os.environ.get("BASE_API", "http://localhost:8080/api/v1")
+DEMO_PASSWORD = secrets.token_urlsafe(16) + "!A1a"
+
+
+def assert_local_target(api_url):
+    host = urllib.parse.urlparse(api_url).hostname or ""
+    if host not in {"localhost", "127.0.0.1", "::1"} and os.environ.get("ALLOW_NON_LOCAL_QA") != "true":
+        raise RuntimeError(
+            f"Refusing to run QA script against non-local host '{host}' without ALLOW_NON_LOCAL_QA=true"
+        )
 
 
 def read_env_map():
@@ -65,8 +75,11 @@ def check(results, name, condition, detail=""):
 
 
 def main():
+    assert_local_target(BASE_API)
     env_map = read_env_map()
-    admin_pw = env_map.get("INITIAL_ADMIN_PASSWORD") or "CHANGE_ME_LOCAL_DEV_ADMIN"
+    admin_pw = os.environ.get("INITIAL_ADMIN_PASSWORD") or env_map.get("INITIAL_ADMIN_PASSWORD")
+    if not admin_pw:
+        raise RuntimeError("INITIAL_ADMIN_PASSWORD must be set in environment or .env")
     admin_token = login("admin", admin_pw)
 
     results = []
@@ -201,14 +214,24 @@ def main():
         zm_token = login("qa_zm_a", DEMO_PASSWORD)
         start_iso = urllib.parse.quote("2026-01-01T00:00:00Z")
         end_iso = urllib.parse.quote("2026-01-01T02:00:00Z")
-        st_zl_b, _ = api_call("GET", f"/telemetry/room/{room_b_id}/latest", zm_token)
-        check(results, "ZONE_MANAGER GET /telemetry/room/{zoneB}/latest -> 200 (QA-03)", st_zl_b == 200, f"status={st_zl_b}")
-        st_zb_b, _ = api_call(
+        st_zl_b, res_zl_b = api_call("GET", f"/telemetry/room/{room_b_id}/latest", zm_token)
+        check(
+            results,
+            "ZONE_MANAGER GET /telemetry/room/{zoneB}/latest -> 403 / 4031",
+            st_zl_b == 403 and res_zl_b.get("code") == 4031,
+            f"status={st_zl_b} code={res_zl_b.get('code')}",
+        )
+        st_zb_b, res_zb_b = api_call(
             "GET",
             f"/telemetry/room/{room_b_id}/buckets?interval=1h&start={start_iso}&end={end_iso}",
             zm_token,
         )
-        check(results, "ZONE_MANAGER GET /telemetry/room/{zoneB}/buckets -> 200", st_zb_b == 200, f"status={st_zb_b}")
+        check(
+            results,
+            "ZONE_MANAGER GET /telemetry/room/{zoneB}/buckets -> 403 / 4031",
+            st_zb_b == 403 and res_zb_b.get("code") == 4031,
+            f"status={st_zb_b} code={res_zb_b.get('code')}",
+        )
         st_zh_a, _ = api_call("GET", f"/telemetry/room/{room_a_id}", zm_token)
         st_zh_b, res_zh_b = api_call("GET", f"/telemetry/room/{room_b_id}", zm_token)
         check(results, "ZONE_MANAGER raw telemetry ZONE_A -> 200", st_zh_a == 200, f"status={st_zh_a}")

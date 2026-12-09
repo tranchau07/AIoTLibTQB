@@ -37,6 +37,7 @@ export async function provisionInfrastructure(options = {}) {
   const adminUser = options.adminUsername || env.adminUsername;
   const adminPass = options.adminPassword || env.adminPassword;
   const forceRemote = options.forceRemote ?? env.forceRemote;
+  const createOnly = options.createOnly ?? (process.env.PROVISION_CREATE_ONLY === 'true' || process.argv.includes('--create-only'));
 
   assertSafeTarget(baseUrl, forceRemote, 'Backend REST API');
 
@@ -100,7 +101,7 @@ export async function provisionInfrastructure(options = {}) {
         existingRoom.type !== r.type ||
         existingRoom.capacity !== r.capacity;
 
-      if (polyChanged || metaChanged) {
+      if (!createOnly && (polyChanged || metaChanged)) {
         try {
           const updateRes = await fetchWithTimeout(`${baseUrl}/api/v1/rooms/${existingRoom.id}`, {
             method: 'PUT',
@@ -191,7 +192,7 @@ export async function provisionInfrastructure(options = {}) {
         existing.name !== d.name ||
         existing.zoneId !== d.zoneId;
 
-      if (needsUpdate) {
+      if (!createOnly && needsUpdate) {
         try {
           const updatePayload = {
             name: d.name,
@@ -201,7 +202,7 @@ export async function provisionInfrastructure(options = {}) {
             posY: d.posY,
             deviceType: d.deviceType || existing.deviceType || 'SENSOR_NODE',
             location: d.location,
-            firmwareVersion: d.firmwareVersion || existing.firmwareVersion || '1.2.0'
+            firmwareVersion: d.firmwareVersion || existing.firmwareVersion || '1.3.0'
           };
           const updateRes = await fetchWithTimeout(`${baseUrl}/api/v1/devices/${existing.id}`, {
             method: 'PUT',
@@ -230,7 +231,7 @@ export async function provisionInfrastructure(options = {}) {
         posY: d.posY,
         deviceType: d.deviceType || 'SENSOR_NODE',
         location: d.location,
-        firmwareVersion: d.firmwareVersion || '1.2.0'
+        firmwareVersion: d.firmwareVersion || '1.3.0'
       };
 
       const regRes = await fetchWithTimeout(`${baseUrl}/api/v1/devices/register`, {
