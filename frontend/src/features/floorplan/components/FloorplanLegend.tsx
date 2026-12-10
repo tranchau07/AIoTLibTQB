@@ -1,6 +1,7 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import {
   getPaletteCssGradient,
   METRIC_LAYER_META,
@@ -16,6 +17,8 @@ export interface FloorplanLegendProps {
   activeRoomTypes?: readonly RoomType[];
   showReliabilityKey?: boolean;
   floating?: boolean;
+  collapsible?: boolean;
+  defaultOpen?: boolean;
   className?: string;
 }
 
@@ -25,15 +28,60 @@ export function FloorplanLegend({
   activeRoomTypes = [],
   showReliabilityKey = false,
   floating = false,
+  collapsible,
+  defaultOpen = true,
   className = '',
 }: FloorplanLegendProps) {
   const { locale, fp } = useFloorplanI18n();
+  const [isOpen, setIsOpen] = useState<boolean>(defaultOpen);
+  const canCollapse = collapsible ?? floating;
   const meta = METRIC_LAYER_META[layer] ?? METRIC_LAYER_META.comfortScore;
   const stops = WEATHER_PALETTES[layer] ?? WEATHER_PALETTES.comfortScore;
   const gradientCss = getPaletteCssGradient(layer);
   const hasBookStorage = activeRoomTypes.includes('BOOK_STORAGE');
 
   const isComfort = layer === 'comfortScore';
+
+  if (canCollapse && !isOpen) {
+    return (
+      <div
+        data-testid="floorplan-legend"
+        role="region"
+        aria-label={fp.legend.ariaLabel}
+        className={`w-fit rounded-[6px] border border-border-base bg-surface/95 px-2.5 py-1.5 text-caption text-ink shadow-overlay ${
+          floating ? 'backdrop-blur-sm' : ''
+        } ${className}`}
+      >
+        <button
+          type="button"
+          data-testid="floorplan-legend-toggle"
+          aria-expanded={false}
+          aria-label={fp.legend.expand}
+          title={fp.legend.expand}
+          onClick={() => setIsOpen(true)}
+          className="flex items-center gap-1.5 text-caption font-medium text-ink transition-colors hover:text-primary"
+        >
+          <span
+            aria-hidden="true"
+            className="inline-block h-2.5 w-2.5 shrink-0 rounded-[2px] border border-border-base"
+            style={{ background: isComfort ? '#A8D5BA' : gradientCss }}
+          />
+          <span>{fp.legend.collapsedLabel}</span>
+          <span className="text-ink-muted" aria-hidden="true">
+            ·
+          </span>
+          <span className="max-w-[160px] truncate text-ink-muted">
+            {fp.metricShortLabels[layer] ?? meta.label}
+          </span>
+          <ChevronUp
+            className="h-3.5 w-3.5 shrink-0 text-ink-muted"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -57,11 +105,30 @@ export function FloorplanLegend({
           </span>
         </div>
 
-        {onlyExceedingThreshold && (
-          <span className="rounded border border-status-warn-border bg-status-warn-bg px-2 py-0.5 text-caption font-medium text-status-warn">
-            {fp.controls.onlyExceedingThreshold}
-          </span>
-        )}
+        <div className="ml-auto flex items-center gap-1.5">
+          {onlyExceedingThreshold && (
+            <span className="rounded border border-status-warn-border bg-status-warn-bg px-2 py-0.5 text-caption font-medium text-status-warn">
+              {fp.controls.onlyExceedingThreshold}
+            </span>
+          )}
+          {canCollapse && (
+            <button
+              type="button"
+              data-testid="floorplan-legend-toggle"
+              aria-expanded={true}
+              aria-label={fp.legend.collapse}
+              title={fp.legend.collapse}
+              onClick={() => setIsOpen(false)}
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] border border-transparent text-ink-muted transition-colors hover:border-border-base hover:bg-page hover:text-ink"
+            >
+              <ChevronDown
+                className="h-3.5 w-3.5"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            </button>
+          )}
+        </div>
       </div>
 
       {isComfort ? (

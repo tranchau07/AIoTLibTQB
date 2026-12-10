@@ -43,7 +43,6 @@ import { useAllRoomsQuery } from '@/features/rooms/queries';
 import { defaultZoneForRoom } from '@/features/zones/default-zone';
 import { useZonesQuery } from '@/features/zones/queries';
 import { useI18n } from '@/i18n';
-import { formatDateTime, formatRelativeTime } from '@/lib/format/datetime';
 import { formatNumber } from '@/lib/format/metrics';
 import { getDefaultDevicePositionForRoom } from '@/lib/floorplan/coords';
 import { parseRoomDisplay } from '@/lib/format/roomDisplay';
@@ -72,21 +71,6 @@ const DEFAULT_REGISTER_FORM: RegisterDeviceForm = {
   posY: '0.5',
 };
 
-function formatDeviceTypeLabel(
-  deviceType: string,
-  t: ReturnType<typeof useI18n>['t']
-): string {
-  if (
-    deviceType === 'ESP32_MULTI_SENSOR' ||
-    deviceType === 'ESP32_ENV_NODE'
-  ) {
-    return t.deviceAdmin.types.ESP32_ENV_NODE;
-  }
-  if (deviceType === 'GATEWAY') return t.deviceAdmin.types.GATEWAY;
-  if (deviceType === 'OTHER') return t.deviceAdmin.types.OTHER;
-  return deviceType;
-}
-
 function DevicesPageContent() {
   const { t, locale } = useI18n();
   const { pushToast } = useToast();
@@ -101,7 +85,6 @@ function DevicesPageContent() {
     'all' | 'online' | 'offline' | 'weak-wifi'
   >('all');
   const [roomIdFilter, setRoomIdFilter] = useState(initialRoomId);
-  const [nowTick, setNowTick] = useState<number>(0);
 
   const [registerOpen, setRegisterOpen] = useState(false);
   const [registerForm, setRegisterForm] =
@@ -125,12 +108,6 @@ function DevicesPageContent() {
     setRoomIdFilter(initialRoomId);
     setPage(0);
   }, [initialRoomId]);
-
-  useEffect(() => {
-    setNowTick(Date.now());
-    const timer = window.setInterval(() => setNowTick(Date.now()), 15000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -353,7 +330,7 @@ function DevicesPageContent() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title={t.devices.title}
         actions={
@@ -466,28 +443,20 @@ function DevicesPageContent() {
         <div className="space-y-4">
           <TableSurface>
             <TableScroll>
-              <Table>
+              <Table className="w-full min-w-[680px] table-fixed">
                 <TableHead>
                   <tr>
                     <TableHeaderCell>{t.deviceAdmin.columns.device}</TableHeaderCell>
-                    <TableHeaderCell>
-                      {t.deviceAdmin.columns.hardwareId}
+                    <TableHeaderCell className="w-[144px]">
+                      {t.deviceAdmin.columns.room}
                     </TableHeaderCell>
-                    <TableHeaderCell>{t.deviceAdmin.columns.room}</TableHeaderCell>
-                    <TableHeaderCell>{t.deviceAdmin.columns.type}</TableHeaderCell>
-                    <TableHeaderCell>
+                    <TableHeaderCell className="w-[140px]">
                       {t.deviceAdmin.columns.connection}
                     </TableHeaderCell>
-                    <TableHeaderCell>
+                    <TableHeaderCell className="w-[124px]">
                       {t.deviceAdmin.columns.rssi}
                     </TableHeaderCell>
-                    <TableHeaderCell>
-                      {t.deviceAdmin.columns.activeState}
-                    </TableHeaderCell>
-                    <TableHeaderCell>
-                      {t.deviceAdmin.columns.lastSeen}
-                    </TableHeaderCell>
-                    <TableHeaderCell align="right">
+                    <TableHeaderCell align="right" className="w-[96px]">
                       {t.deviceAdmin.columns.actions}
                     </TableHeaderCell>
                   </tr>
@@ -498,6 +467,11 @@ function DevicesPageContent() {
                       ? roomMap.get(device.roomId)
                       : undefined;
                     const parsedRoom = room ? parseRoomDisplay(room) : null;
+                    const roomFullLabel = parsedRoom
+                      ? parsedRoom.code
+                        ? `${parsedRoom.code} — ${parsedRoom.shortName}`
+                        : parsedRoom.shortName
+                      : null;
                     const rowActions = [
                       {
                         key: 'detail',
@@ -528,43 +502,51 @@ function DevicesPageContent() {
 
                     return (
                       <TableRow key={device.id}>
-                        <TableCell>
-                          <Link
-                            href={`/admin/devices/${encodeURIComponent(device.id)}`}
-                            className="font-medium text-ink hover:text-primary"
-                          >
-                            {device.name}
-                          </Link>
-                          {device.location && (
-                            <p className="text-caption text-ink-muted">
-                              {device.location}
+                        <TableCell className="min-w-0 py-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <Link
+                                href={`/admin/devices/${encodeURIComponent(device.id)}`}
+                                title={device.name}
+                                className="truncate font-medium text-ink hover:text-primary"
+                              >
+                                {device.name}
+                              </Link>
+                              {!device.active && (
+                                <span className="shrink-0 rounded-control bg-status-empty-bg px-1.5 py-0.5 text-caption text-ink-muted">
+                                  {t.deviceAdmin.disabledBadge}
+                                </span>
+                              )}
+                            </div>
+                            <p
+                              title={device.hardwareId}
+                              className="truncate font-mono text-caption text-ink-muted"
+                            >
+                              {device.hardwareId}
                             </p>
-                          )}
+                          </div>
                         </TableCell>
-                        <TableCell className="whitespace-nowrap font-mono text-caption text-ink-muted">
-                          {device.hardwareId}
-                        </TableCell>
-                        <TableCell className="text-ink">
+                        <TableCell nowrap className="py-2 text-ink">
                           {parsedRoom ? (
-                            <span>
-                              {parsedRoom.code} — {parsedRoom.shortName}
+                            <span
+                              title={roomFullLabel ?? undefined}
+                              className="block truncate"
+                            >
+                              {parsedRoom.code || parsedRoom.shortName}
                             </span>
                           ) : (
-                            <span className="text-ink-muted">
+                            <span className="block truncate text-ink-muted">
                               {t.deviceAdmin.unassignedRoom}
                             </span>
                           )}
                         </TableCell>
-                        <TableCell className="text-ink-muted">
-                          {formatDeviceTypeLabel(device.deviceType, t)}
-                        </TableCell>
-                        <TableCell>
+                        <TableCell nowrap className="py-2">
                           <ConnectionBadge
                             online={device.online}
                             connectionState={device.connectionState}
                           />
                         </TableCell>
-                        <TableCell className="whitespace-nowrap">
+                        <TableCell nowrap className="py-2">
                           {(() => {
                             const wifi = classifyWifiRssi(device.lastWifiRssi);
                             if (wifi.level === 'unknown') {
@@ -576,41 +558,23 @@ function DevicesPageContent() {
                                 : wifi.level === 'fair'
                                   ? t.deviceAdmin.rssiFair
                                   : t.deviceAdmin.rssiWeak;
+                            const rssiText = formatNumber(
+                              device.lastWifiRssi,
+                              0,
+                              'dBm',
+                              locale
+                            );
                             return (
-                              <StatusIndicator
-                                tone={wifi.tone}
-                                label={`${formatNumber(
-                                  device.lastWifiRssi,
-                                  0,
-                                  'dBm',
-                                  locale
-                                )} · ${qualityText}`}
-                              />
+                              <span title={`${rssiText} · ${qualityText}`}>
+                                <StatusIndicator
+                                  tone={wifi.tone}
+                                  label={rssiText}
+                                />
+                              </span>
                             );
                           })()}
                         </TableCell>
-                        <TableCell>
-                          <StatusIndicator
-                            tone={device.active ? 'ok' : 'empty'}
-                            label={
-                              device.active
-                                ? t.deviceAdmin.enabledBadge
-                                : t.deviceAdmin.disabledBadge
-                            }
-                          />
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-ink-muted tabular-nums">
-                          {device.lastSeenAt
-                            ? nowTick > 0
-                              ? formatRelativeTime(
-                                  device.lastSeenAt,
-                                  nowTick,
-                                  locale
-                                )
-                              : formatDateTime(device.lastSeenAt, locale)
-                            : t.common.neverConnected}
-                        </TableCell>
-                        <TableCell align="right">
+                        <TableCell align="right" nowrap className="py-2">
                           <RowActionMenu items={rowActions} />
                         </TableCell>
                       </TableRow>

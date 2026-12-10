@@ -4,7 +4,10 @@ import {
   TQB_BUILDING_WIDTH_M,
   resolveRoomPolygon,
 } from '@/config/tqb-floorplan-presets';
-import { computeVisualPolygonCenter } from '@/lib/floorplan/polygon';
+import {
+  computeVisualPolygonCenter,
+  isPointInPolygon,
+} from '@/lib/floorplan/polygon';
 import type { Point2D, RoomResponse } from '@/types/api';
 
 export function normalizedToPixel(
@@ -523,4 +526,151 @@ export function formatDevicePositionMetersVi(
     secondary: `Toàn sàn ${TQB_BUILDING_WIDTH_M.toFixed(0)} × ${TQB_BUILDING_DEPTH_M.toFixed(1)} m`,
     isRoomLocal: false,
   };
+}
+
+export interface WallDistanceRay {
+  readonly hitNorm: Point2D;
+  readonly distanceM: number;
+}
+
+export interface RoomWallDistancesMeters {
+  readonly west: WallDistanceRay;
+  readonly east: WallDistanceRay;
+  readonly north: WallDistanceRay;
+  readonly south: WallDistanceRay;
+  readonly inside: boolean;
+  readonly hasPolygon: boolean;
+}
+
+export function computeRoomWallDistancesMeters(
+  point: Point2D,
+  polygon: readonly Point2D[] | undefined | null
+): RoomWallDistancesMeters {
+  const px = clampUnit(point.x);
+  const py = clampUnit(point.y);
+  const hasPolygon = Array.isArray(polygon) && polygon.length >= 3;
+  const inside = hasPolygon ? isPointInPolygon({ x: px, y: py }, polygon) : true;
+
+  let westX: number | null = null;
+  let eastX: number | null = null;
+  let northY: number | null = null;
+  let southY: number | null = null;
+
+  if (hasPolygon && inside) {
+    const n = polygon.length;
+    const eps = 1e-7;
+    for (let i = 0; i < n; i += 1) {
+      const a = polygon[i];
+      const b = polygon[(i + 1) % n];
+
+      const minEy = Math.min(a.y, b.y);
+      const maxEy = Math.max(a.y, b.y);
+      if (py >= minEy - eps && py <= maxEy + eps && Math.abs(b.y - a.y) > eps) {
+        const t = (py - a.y) / (b.y - a.y);
+        if (t >= -eps && t <= 1 + eps) {
+          const ix = a.x + t * (b.x - a.x);
+          if (ix <= px + eps && (westX === null || ix > westX)) {
+            westX = ix;
+          }
+          if (ix >= px - eps && (eastX === null || ix < eastX)) {
+            eastX = ix;
+          }
+        }
+      } else if (Math.abs(a.y - py) <= eps && Math.abs(b.y - py) <= eps) {
+        for (const candX of [a.x, b.x]) {
+          if (candX <= px + eps && (westX === null || candX > westX)) {
+            westX = candX;
+          }
+          if (candX >= px - eps && (eastX === null || candX < eastX)) {
+            eastX = candX;
+          }
+        }
+      }
+
+      const minEx = Math.min(a.x, b.x);
+      const maxEx = Math.max(a.x, b.x);
+      if (px >= minEx - eps && px <= maxEx + eps && Math.abs(b.x - a.x) > eps) {
+        const t = (px - a.x) / (b.x - a.x);
+        if (t >= -eps && t <= 1 + eps) {
+          const iy = a.y + t * (b.y - a.y);
+          if (iy <= py + eps && (northY === null || iy > northY)) {
+            northY = iy;
+          }
+          if (iy >= py - eps && (southY === null || iy < southY)) {
+            southY = iy;
+          }
+        }
+      } else if (Math.abs(a.x - px) <= eps && Math.abs(b.x - px) <= eps) {
+        for (const candY of [a.y, b.y]) {
+          if (candY <= py + eps && (northY === null || candY > northY)) {
+            northY = candY;
+          }
+          if (candY >= py - eps && (southY === null || candY < southY)) {
+            southY = candY;
+          }
+        }
+      }
+    }
+  }
+
+  const bounds = hasPolygon ? getRoomBoundsMeters(polygon) : null;
+  const fallbackWestX = bounds ? bounds.minXM / TQB_BUILDING_WIDTH_M : 0;
+  const fallbackEastX = bounds ? bounds.maxXM / TQB_BUILDING_WIDTH_M : 1;
+  const fallbackNorthY = bounds ? bounds.minYM / TQB_BUILDING_DEPTH_M : 0;
+  const fallbackSouthY = bounds ? bounds.maxYM / TQB_BUILDING_DEPTH_M : 1;
+
+  const finalWestX = clampUnit(westX ?? fallbackWestX);
+  const finalEastX = clampUnit(eastX ?? fallbackEastX);
+  const finalNorthY = clampUnit(northY ?? fallbackNorthY);
+  const finalSouthY = clampUnit(southY ?? fallbackSouthY);
+
+  return {
+    west: {
+      hitNorm: { x: finalWestX, y: py },
+      distanceM: Number(
+        (Math.abs(px - finalWestX) * TQB_BUILDING_WIDTH_M).toFixed(2)
+      ),
+    },
+    east: {
+      hitNorm: { x: finalEastX, y: py },
+      distanceM: Number(
+        (Math.abs(finalEastX - px) * TQB_BUILDING_WIDTH_M).toFixed(2)
+      ),
+    },
+    north: {
+      hitNorm: { x: px, y: finalNorthY },
+      distanceM: Number(
+        (Math.abs(py - finalNorthY) * TQB_BUILDING_DEPTH_M).toFixed(2)
+      ),
+    },
+    south: {
+      hitNorm: { x: px, y: finalSouthY },
+      distanceM: Number(
+        (Math.abs(finalSouthY - py) * TQB_BUILDING_DEPTH_M).toFixed(2)
+      ),
+    },
+    inside,
+    hasPolygon,
+  };
+}
+
+export function snapNormalizedToMeters(
+  point: Point2D,
+  stepM: number,
+  polygon?: readonly Point2D[] | null
+): Point2D {
+  const safeStep = Number.isFinite(stepM) && stepM > 0 ? stepM : 0.25;
+  const bounds = polygon && polygon.length >= 3 ? getRoomBoundsMeters(polygon) : null;
+  const floorM = normalizedToFloorMeters(point);
+  if (bounds) {
+    const snappedLocalX = Math.round((floorM.x - bounds.minXM) / safeStep) * safeStep;
+    const snappedLocalY = Math.round((floorM.y - bounds.minYM) / safeStep) * safeStep;
+    return floorMetersToNormalized({
+      x: bounds.minXM + snappedLocalX,
+      y: bounds.minYM + snappedLocalY,
+    });
+  }
+  const snappedX = Math.round(floorM.x / safeStep) * safeStep;
+  const snappedY = Math.round(floorM.y / safeStep) * safeStep;
+  return floorMetersToNormalized({ x: snappedX, y: snappedY });
 }

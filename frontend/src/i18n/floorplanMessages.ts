@@ -60,6 +60,9 @@ export interface FloorplanUiMessages {
     viewRoomDetail: string;
     editRoomPolygon: string;
     compare1hDelta: string;
+    toolbarCollapse: string;
+    toolbarExpand: string;
+    toolbarLabel: string;
   };
   legend: {
     titlePrefix: string;
@@ -74,6 +77,9 @@ export interface FloorplanUiMessages {
     statusAttention: string;
     statusCritical: string;
     ariaLabel: string;
+    collapse: string;
+    expand: string;
+    collapsedLabel: string;
   };
   tree: {
     ariaLabel: string;
@@ -425,6 +431,9 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       viewRoomDetail: 'Chi tiết phòng',
       editRoomPolygon: 'Sửa ranh giới',
       compare1hDelta: 'Biến động 1h trước',
+      toolbarCollapse: 'Thu gọn thanh công cụ bản đồ',
+      toolbarExpand: 'Mở thanh công cụ bản đồ',
+      toolbarLabel: 'Công cụ',
     },
     legend: {
       titlePrefix: 'Chú giải thang màu',
@@ -439,6 +448,9 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       statusAttention: 'Lưu ý',
       statusCritical: 'Vượt ngưỡng',
       ariaLabel: 'Chú giải màu và ngưỡng',
+      collapse: 'Thu gọn chú giải',
+      expand: 'Mở chú giải',
+      collapsedLabel: 'Chú giải',
     },
     tree: {
       ariaLabel: 'Danh sách tầng và phòng',
@@ -821,6 +833,9 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       viewRoomDetail: 'Room detail',
       editRoomPolygon: 'Edit boundary',
       compare1hDelta: '1h delta',
+      toolbarCollapse: 'Collapse map toolbar',
+      toolbarExpand: 'Expand map toolbar',
+      toolbarLabel: 'Tools',
     },
     legend: {
       titlePrefix: 'Scale',
@@ -835,6 +850,9 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       statusAttention: 'Caution',
       statusCritical: 'Exceeding',
       ariaLabel: 'Color legend and thresholds',
+      collapse: 'Collapse legend',
+      expand: 'Expand legend',
+      collapsedLabel: 'Legend',
     },
     tree: {
       ariaLabel: 'Floors and rooms navigation tree',

@@ -250,6 +250,7 @@ describe('Phase 5 & Phase 6 improvements', () => {
         zoneId: 'ZONE_A',
         roomId: 'room-301',
         deviceType: 'ESP32_ENV_NODE',
+        location: 'Dãy bàn sát cửa sổ Tây Bắc P.301',
         active: true,
         online: true,
         connectionState: 'ONLINE',
@@ -264,7 +265,8 @@ describe('Phase 5 & Phase 6 improvements', () => {
         zoneId: 'ZONE_B',
         roomId: 'room-301',
         deviceType: 'ESP32_ENV_NODE',
-        active: true,
+        location: 'Hành lang khu đọc nhóm',
+        active: false,
         online: false,
         connectionState: 'OFFLINE',
         lastWifiRssi: -79,
@@ -299,6 +301,15 @@ describe('Phase 5 & Phase 6 improvements', () => {
     });
     expect(screen.getByText(/-52 dBm/)).toBeInTheDocument();
     expect(screen.getByText(/-79 dBm/)).toBeInTheDocument();
+    expect(screen.getAllByRole('columnheader').map((el) => el.textContent)).toEqual([
+      'Thiết bị',
+      'Phòng',
+      'Kết nối',
+      'Wi-Fi (dBm)',
+      'Thao tác',
+    ]);
+    expect(screen.queryByText('Dãy bàn sát cửa sổ Tây Bắc P.301')).not.toBeInTheDocument();
+    expect(screen.getByText('Tạm ngưng')).toBeInTheDocument();
 
     const statusSelect = screen.getByLabelText('Trạng thái');
     fireEvent.change(statusSelect, { target: { value: 'weak-wifi' } });
