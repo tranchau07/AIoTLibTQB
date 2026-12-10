@@ -62,7 +62,25 @@ docker compose logs --tail=100 backend mosquitto
 
 ---
 
-## 4. Tổng Hợp Các Thông Tin Cần Bổ Sung Ngoài Mã Nguồn / Missing Organizational Knowledge
+## 4. Làm Rỗng Cơ Sở Dữ Liệu Production Về Trạng Thái Lõi Sạch / Reset Production DB to Clean Core
+
+Khi cần đưa MongoDB Production về trạng thái trống hoàn toàn dữ liệu tùy chỉnh/demo (chỉ giữ lõi bắt buộc: `16` permissions chuẩn, `7` roles chuẩn, `1` tài khoản `admin` theo `INITIAL_ADMIN_PASSWORD`, app user `aiot_app` và schema/index TimeSeries; toàn bộ `rooms`, `room_furniture_layouts`, `devices`, `alerts`, `telemetry_*`, `invalidated_tokens` = `0` và tắt simulator):
+
+- **Cách 1 — Chạy trực tiếp trên GitHub Actions (không cần SSH tay):**
+  1. Vào tab **Actions → CI/CD Pipeline → Run workflow**.
+  2. Chọn nhánh **`main`**, tick **`reset_prod_db = true`**, giữ **`enable_simulator = false`** và **`skip_deploy = false`**.
+  3. Pipeline sẽ tự sao lưu MongoDB + DR bundle trước khi xóa, làm rỗng toàn bộ collection tùy chỉnh, dọn user thiết bị demo/cũ trong Mosquitto, khởi động lại backend để seed lại lõi hệ thống và in bảng kiểm đếm xác nhận ngay trong log.
+  4. *(Khuyến nghị)* Đảm bảo biến repository `VPS_ENABLE_SIMULATOR` được đặt là `false` để các lần deploy sau không bơm lại dữ liệu mô phỏng.
+- **Cách 2 — Chạy trực tiếp trên VPS qua SSH:**
+  ```bash
+  cd ~/aiotlibtqb
+  ./deploy/reset-prod-db.sh --yes-reset-prod-db
+  ```
+  *(Kiểm tra lại số lượng bản ghi bất kỳ lúc nào bằng `./deploy/reset-prod-db.sh --verify-only`.)*
+
+---
+
+## 5. Tổng Hợp Các Thông Tin Cần Bổ Sung Ngoài Mã Nguồn / Missing Organizational Knowledge
 
 - `[CẦN BỔ SUNG / TO BE ADDED: Quy trình phân công trực ca (On-call Roster), kênh liên hệ leo thang khẩn cấp ngoài phần mềm (Hotline Bảo vệ / Ban quản lý tòa nhà Tạ Quang Bửu).]`
 - `[CẦN BỔ SUNG / TO BE ADDED: Lịch bảo trì & hiệu chuẩn (Calibration SOP) định kỳ cho các module phần cứng Sharp GP2Y1014 / SPS30, SHT31, SCD40 (CO₂), INMP441, BH1750 ngoài thực địa.]`

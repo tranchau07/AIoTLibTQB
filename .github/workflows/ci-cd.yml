@@ -15,6 +15,10 @@ on:
         description: "Enable --profile simulator during VPS deployment"
         type: boolean
         default: false
+      reset_prod_db:
+        description: "Reset production MongoDB to clean core state (keeps only system permissions/roles/admin; auto-backups first)"
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -272,11 +276,24 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER || vars.VPS_USER }}
           VPS_PORT: ${{ secrets.VPS_PORT || vars.VPS_PORT || '22' }}
           VPS_DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH || vars.VPS_DEPLOY_PATH || '~/aiotlibtqb' }}
+          INPUT_ENABLE_SIMULATOR: ${{ inputs.enable_simulator == true && 'true' || 'false' }}
           VPS_ENABLE_SIMULATOR: ${{ inputs.enable_simulator || vars.VPS_ENABLE_SIMULATOR || 'false' }}
+          VPS_RESET_PROD_DB: ${{ github.event_name == 'workflow_dispatch' && inputs.reset_prod_db == true && 'true' || 'false' }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
         run: |
           set -euo pipefail
+
+          if [ "$VPS_RESET_PROD_DB" = "true" ]; then
+            if [ "$INPUT_ENABLE_SIMULATOR" = "true" ]; then
+              echo "::error::Cannot enable reset_prod_db=true while enable_simulator=true."
+              exit 1
+            fi
+            if [ "$VPS_ENABLE_SIMULATOR" = "true" ]; then
+              echo "::warning::Overriding VPS_ENABLE_SIMULATOR=false during reset_prod_db run. Please also set repository variable VPS_ENABLE_SIMULATOR=false so future deploys do not re-seed demo data."
+              VPS_ENABLE_SIMULATOR="false"
+            fi
+          fi
 
           OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
           IMAGE_TAG="sha-${GITHUB_SHA::7}"
@@ -308,7 +325,7 @@ jobs:
             "docker login ghcr.io -u ${GHCR_USER_Q} --password-stdin"
 
           ssh "${SSH_OPTS[@]}" "$TARGET" \
-            "GHCR_OWNER='${OWNER_LOWER}' IMAGE_TAG='${IMAGE_TAG}' DEPLOY_DIR_RAW=${DEPLOY_DIR_Q} ENABLE_SIM='${VPS_ENABLE_SIMULATOR}' bash -s" <<'REMOTE_EOF'
+            "GHCR_OWNER='${OWNER_LOWER}' IMAGE_TAG='${IMAGE_TAG}' DEPLOY_DIR_RAW=${DEPLOY_DIR_Q} ENABLE_SIM='${VPS_ENABLE_SIMULATOR}' RESET_PROD_DB='${VPS_RESET_PROD_DB}' bash -s" <<'REMOTE_EOF'
           set -euo pipefail
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
 
@@ -393,8 +410,13 @@ jobs:
             docker logs --tail 60 aiot_mongodb || true
             exit 1
           fi
-          bash deploy/ensure-mongo-app-user.sh
-          bash deploy/ensure-mongo-schema.sh
+          if [ "$RESET_PROD_DB" = "true" ]; then
+            echo "Running production DB reset to clean core state (auto-backup enabled)..."
+            bash deploy/reset-prod-db.sh --yes-reset-prod-db --no-restart
+          else
+            bash deploy/ensure-mongo-app-user.sh
+            bash deploy/ensure-mongo-schema.sh
+          fi
           "${COMPOSE_CMD[@]}" up -d --no-build --remove-orphans
 
           CHECK_CONTAINERS=(aiot_mongodb aiot_mosquitto aiot_backend aiot_frontend aiot_caddy)
@@ -443,6 +465,10 @@ jobs:
               rollback_release
               exit 1
             fi
+          fi
+
+          if [ "$RESET_PROD_DB" = "true" ]; then
+            bash deploy/reset-prod-db.sh --verify-only
           fi
 
           "${COMPOSE_CMD[@]}" ps
