@@ -192,6 +192,8 @@ export default function RoomPolygonEditorPage() {
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const canvasFrameRef = useRef<HTMLDivElement | null>(null);
+  const hydratedRoomIdRef = useRef<string | null>(null);
+  const polygonDirtyRef = useRef(false);
   const panSessionRef = useRef<{
     active: boolean;
     moved: boolean;
@@ -212,7 +214,15 @@ export default function RoomPolygonEditorPage() {
   }, [mode, canEditPolygon, canEditSensors]);
 
   useEffect(() => {
+    polygonDirtyRef.current = polygonDirty;
+  }, [polygonDirty]);
+
+  useEffect(() => {
     if (!room) return;
+    if (hydratedRoomIdRef.current === room.id && polygonDirtyRef.current) {
+      return;
+    }
+    hydratedRoomIdRef.current = room.id;
     setVertices(
       Array.isArray(room.boundaryPolygon)
         ? room.boundaryPolygon.map((pt) => ({ x: pt.x, y: pt.y }))
@@ -452,6 +462,8 @@ export default function RoomPolygonEditorPage() {
         return;
       }
       if (mode === 'device' && canEditSensors && selectedDeviceId) {
+        setWestMeterDraft(null);
+        setNorthMeterDraft(null);
         setDeviceDrafts((prev) => ({ ...prev, [selectedDeviceId]: pt }));
         setDevicesDirty(true);
       }
@@ -525,6 +537,8 @@ export default function RoomPolygonEditorPage() {
     } else if (draggingDeviceId && canEditSensors) {
       const pt = clientToNorm(e.clientX, e.clientY, 'device');
       if (!pt) return;
+      setWestMeterDraft(null);
+      setNorthMeterDraft(null);
       setDeviceDrafts((prev) => ({ ...prev, [draggingDeviceId]: pt }));
       setDevicesDirty(true);
     }
@@ -608,6 +622,7 @@ export default function RoomPolygonEditorPage() {
         id: room.id,
         body: { boundaryPolygon: vertices },
       });
+      polygonDirtyRef.current = false;
       setPolygonDirty(false);
       pushToast({
         title: t.polygonEditor.savedPolygonToast,
@@ -830,16 +845,14 @@ export default function RoomPolygonEditorPage() {
 
   const handleWestMetersChange = (raw: string) => {
     if (!selectedDevice) return;
+    setWestMeterDraft(raw);
     if (isIntermediateDecimal(raw)) {
-      setWestMeterDraft(raw);
       return;
     }
     const parsed = Number.parseFloat(raw);
     if (!Number.isFinite(parsed)) {
-      setWestMeterDraft(raw);
       return;
     }
-    setWestMeterDraft(null);
     const nextPt = polyBounds
       ? roomLocalMetersToNormalized(parsed, currentNorthM, vertices)
       : floorMetersToNormalized({ x: parsed, y: currentNorthM });
@@ -849,16 +862,14 @@ export default function RoomPolygonEditorPage() {
 
   const handleNorthMetersChange = (raw: string) => {
     if (!selectedDevice) return;
+    setNorthMeterDraft(raw);
     if (isIntermediateDecimal(raw)) {
-      setNorthMeterDraft(raw);
       return;
     }
     const parsed = Number.parseFloat(raw);
     if (!Number.isFinite(parsed)) {
-      setNorthMeterDraft(raw);
       return;
     }
-    setNorthMeterDraft(null);
     const nextPt = polyBounds
       ? roomLocalMetersToNormalized(currentWestM, parsed, vertices)
       : floorMetersToNormalized({ x: currentWestM, y: parsed });
@@ -1926,7 +1937,7 @@ export default function RoomPolygonEditorPage() {
                       id="poly-dev-x"
                       data-testid="polygon-sensor-west-input"
                       type="number"
-                      step="0.05"
+                      step="any"
                       min={0}
                       max={
                         polyBounds
@@ -1966,7 +1977,7 @@ export default function RoomPolygonEditorPage() {
                       id="poly-dev-y"
                       data-testid="polygon-sensor-north-input"
                       type="number"
-                      step="0.05"
+                      step="any"
                       min={0}
                       max={
                         polyBounds

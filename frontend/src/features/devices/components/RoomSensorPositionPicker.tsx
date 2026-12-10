@@ -167,16 +167,14 @@ export function RoomSensorPositionPicker({
   };
 
   const handleXMetersChange = (raw: string) => {
+    setXDraft(raw);
     if (isIntermediateNum(raw)) {
-      setXDraft(raw);
       return;
     }
     const parsed = Number.parseFloat(raw);
     if (!Number.isFinite(parsed)) {
-      setXDraft(raw);
       return;
     }
-    setXDraft(null);
     if (polygon) {
       onChange(roomLocalMetersToNormalized(parsed, yMetersValue, polygon));
     } else {
@@ -185,16 +183,14 @@ export function RoomSensorPositionPicker({
   };
 
   const handleYMetersChange = (raw: string) => {
+    setYDraft(raw);
     if (isIntermediateNum(raw)) {
-      setYDraft(raw);
       return;
     }
     const parsed = Number.parseFloat(raw);
     if (!Number.isFinite(parsed)) {
-      setYDraft(raw);
       return;
     }
-    setYDraft(null);
     if (polygon) {
       onChange(roomLocalMetersToNormalized(xMetersValue, parsed, polygon));
     } else {
@@ -204,6 +200,8 @@ export function RoomSensorPositionPicker({
 
   const handleCenter = () => {
     if (disabled) return;
+    setXDraft(null);
+    setYDraft(null);
     onChange(getDefaultDevicePositionForRoom(room));
   };
 
@@ -301,6 +299,8 @@ export function RoomSensorPositionPicker({
                 }
                 const pt = clientToNorm(e.clientX, e.clientY);
                 if (pt) {
+                  setXDraft(null);
+                  setYDraft(null);
                   setIsDragging(true);
                   onChange(pt);
                 }
@@ -308,7 +308,11 @@ export function RoomSensorPositionPicker({
               onPointerMove={(e) => {
                 if (disabled || !isDragging) return;
                 const pt = clientToNorm(e.clientX, e.clientY);
-                if (pt) onChange(pt);
+                if (pt) {
+                  setXDraft(null);
+                  setYDraft(null);
+                  onChange(pt);
+                }
               }}
               onPointerUp={(e) => {
                 try {
@@ -481,7 +485,7 @@ export function RoomSensorPositionPicker({
               id={`${idPrefix}-x-input`}
               data-testid="sensor-pos-x-input"
               type="number"
-              step="0.01"
+              step="any"
               min={0}
               max={roomBounds ? roomBounds.widthM + 5 : TQB_BUILDING_WIDTH_M}
               disabled={disabled}
@@ -512,7 +516,7 @@ export function RoomSensorPositionPicker({
               id={`${idPrefix}-y-input`}
               data-testid="sensor-pos-y-input"
               type="number"
-              step="0.01"
+              step="any"
               min={0}
               max={roomBounds ? roomBounds.depthM + 5 : TQB_BUILDING_DEPTH_M}
               disabled={disabled}

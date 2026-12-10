@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import {
   Button,
@@ -98,6 +98,8 @@ export default function AdminDeviceDetailPage() {
     posY: '',
   });
   const [formError, setFormError] = useState<string | null>(null);
+  const hydratedDeviceIdRef = useRef<string | null>(null);
+  const formDirtyRef = useRef(false);
   const [confirmRotateOpen, setConfirmRotateOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [keyDialog, setKeyDialog] = useState<{
@@ -107,6 +109,11 @@ export default function AdminDeviceDetailPage() {
 
   useEffect(() => {
     if (!device) return;
+    if (hydratedDeviceIdRef.current === device.id && formDirtyRef.current) {
+      return;
+    }
+    hydratedDeviceIdRef.current = device.id;
+    formDirtyRef.current = false;
     setForm({
       name: device.name,
       deviceType: device.deviceType || 'ESP32_MULTI_SENSOR',
@@ -284,6 +291,7 @@ export default function AdminDeviceDetailPage() {
           posY: Number.isFinite(parsedY) ? parsedY : undefined,
         },
       });
+      formDirtyRef.current = false;
       pushToast({
         title: t.deviceAdmin.configSavedToast,
         message: '',
@@ -436,9 +444,10 @@ export default function AdminDeviceDetailPage() {
               required
               disabled={!capabilities.canManageDevices}
               value={form.name}
-              onChange={(e) =>
-                setForm((p) => ({ ...p, name: e.target.value }))
-              }
+              onChange={(e) => {
+                formDirtyRef.current = true;
+                setForm((p) => ({ ...p, name: e.target.value }));
+              }}
             />
           </FormField>
 
@@ -447,9 +456,10 @@ export default function AdminDeviceDetailPage() {
               id="dev-type"
               disabled={!capabilities.canManageDevices}
               value={form.deviceType}
-              onChange={(e) =>
-                setForm((p) => ({ ...p, deviceType: e.target.value }))
-              }
+              onChange={(e) => {
+                formDirtyRef.current = true;
+                setForm((p) => ({ ...p, deviceType: e.target.value }));
+              }}
             >
               <option value="ESP32_MULTI_SENSOR">
                 {t.deviceAdmin.types.ESP32_ENV_NODE}
@@ -465,6 +475,7 @@ export default function AdminDeviceDetailPage() {
               disabled={!capabilities.canManageDevices}
               value={form.roomId}
               onChange={(e) => {
+                formDirtyRef.current = true;
                 const nextRoomId = e.target.value;
                 const nextRoom = nextRoomId
                   ? rooms.find((r) => r.id === nextRoomId) ?? null
@@ -501,9 +512,10 @@ export default function AdminDeviceDetailPage() {
               required
               disabled={!capabilities.canManageDevices}
               value={form.zoneId}
-              onChange={(e) =>
-                setForm((p) => ({ ...p, zoneId: e.target.value }))
-              }
+              onChange={(e) => {
+                formDirtyRef.current = true;
+                setForm((p) => ({ ...p, zoneId: e.target.value }));
+              }}
             >
               <option value="">—</option>
               {zones.map((z) => (
@@ -523,9 +535,10 @@ export default function AdminDeviceDetailPage() {
               disabled={!capabilities.canManageDevices}
               placeholder={t.deviceAdmin.fieldLocationPlaceholder}
               value={form.location}
-              onChange={(e) =>
-                setForm((p) => ({ ...p, location: e.target.value }))
-              }
+              onChange={(e) => {
+                formDirtyRef.current = true;
+                setForm((p) => ({ ...p, location: e.target.value }));
+              }}
             />
           </FormField>
 
@@ -533,6 +546,7 @@ export default function AdminDeviceDetailPage() {
             <Input
               id="dev-fw"
               disabled
+              readOnly
               value={device.firmwareVersion || t.deviceAdmin.firmwareUnknown}
             />
           </FormField>
@@ -552,13 +566,14 @@ export default function AdminDeviceDetailPage() {
               ? { x: parseFloat(form.posX), y: parseFloat(form.posY) }
               : null
           }
-          onChange={(next) =>
+          onChange={(next) => {
+            formDirtyRef.current = true;
             setForm((p) => ({
               ...p,
               posX: String(next.x),
               posY: String(next.y),
-            }))
-          }
+            }));
+          }}
         />
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-base pt-4">

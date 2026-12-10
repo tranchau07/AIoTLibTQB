@@ -254,18 +254,32 @@ export function ModalDialog({
 }) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  const closableRef = useRef(closable);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+    closableRef.current = closable;
+  }, [onClose, closable]);
 
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && closable) {
-        onClose();
+      if (e.key === 'Escape' && closableRef.current) {
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    dialogRef.current?.focus();
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, closable, onClose]);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const dialogEl = dialogRef.current;
+    if (dialogEl && !dialogEl.contains(document.activeElement)) {
+      dialogEl.focus();
+    }
+  }, [open]);
 
   if (!open) return null;
 

@@ -376,6 +376,8 @@ export default function AdminRolesPage() {
               variant="secondary"
               size="md"
               onClick={() => {
+                setNewPermName('');
+                setNewPermDesc('');
                 setCreatePermError(null);
                 setCreatePermOpen(true);
               }}
@@ -387,6 +389,8 @@ export default function AdminRolesPage() {
               variant={hasDirty ? 'secondary' : 'primary'}
               size="md"
               onClick={() => {
+                setNewRoleName('');
+                setNewRoleDesc('');
                 setCreateRoleError(null);
                 setCreateRoleOpen(true);
               }}
@@ -416,7 +420,12 @@ export default function AdminRolesPage() {
           title={t.roles.emptyTitle}
           description={t.roles.emptyDesc}
           actionLabel={t.roles.addRole}
-          onAction={() => setCreateRoleOpen(true)}
+          onAction={() => {
+            setNewRoleName('');
+            setNewRoleDesc('');
+            setCreateRoleError(null);
+            setCreateRoleOpen(true);
+          }}
         />
       ) : (
         <TableSurface>

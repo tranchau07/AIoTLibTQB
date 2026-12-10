@@ -50,7 +50,7 @@ import type { RoomResponse, RoomType } from '@/types/api';
 interface RoomFormState {
   code: string;
   name: string;
-  floor: number;
+  floor: string;
   capacity: string;
   targetComfortScore: string;
   type: RoomType;
@@ -99,7 +99,7 @@ function getDefaultThresholdsForType(type: RoomType): Pick<
 const DEFAULT_FORM: RoomFormState = {
   code: '',
   name: '',
-  floor: 1,
+  floor: '1',
   capacity: '80',
   targetComfortScore: '80',
   type: 'STUDY_ROOM',
@@ -171,7 +171,7 @@ export default function AdminRoomsPage() {
     setEditingRoom(null);
     setForm({
       ...DEFAULT_FORM,
-      floor: selectedFloor ?? availableFloors[0] ?? 1,
+      floor: String(selectedFloor ?? availableFloors[0] ?? 1),
     });
     setThresholdsCustomized(false);
     setFormError(null);
@@ -186,7 +186,7 @@ export default function AdminRoomsPage() {
     setForm({
       code: room.code,
       name: room.name,
-      floor: room.floor,
+      floor: String(room.floor),
       capacity: room.capacity !== undefined ? String(room.capacity) : '',
       targetComfortScore:
         room.targetComfortScore !== undefined
@@ -224,7 +224,9 @@ export default function AdminRoomsPage() {
       setFormError(t.errors[5004]);
       return;
     }
-    if (!Number.isFinite(form.floor) || form.floor < 0 || form.floor > 20) {
+    const parsedFloor =
+      form.floor.trim() !== '' ? Number(form.floor) : Number.NaN;
+    if (!Number.isInteger(parsedFloor) || parsedFloor < 0 || parsedFloor > 20) {
       setFormError(t.errors[9002]);
       return;
     }
@@ -233,7 +235,7 @@ export default function AdminRoomsPage() {
       form.capacity.trim() !== '' ? Number(form.capacity) : undefined;
     if (
       parsedCapacity !== undefined &&
-      (!Number.isFinite(parsedCapacity) || parsedCapacity < 0)
+      (!Number.isInteger(parsedCapacity) || parsedCapacity < 0)
     ) {
       setFormError(t.errors[9002]);
       return;
@@ -320,7 +322,7 @@ export default function AdminRoomsPage() {
           id: editingRoom.id,
           body: {
             name: trimmedName,
-            floor: form.floor,
+            floor: parsedFloor,
             capacity: parsedCapacity,
             clearCapacity: shouldClearCapacity ? true : undefined,
             targetComfortScore: parsedTarget,
@@ -353,7 +355,7 @@ export default function AdminRoomsPage() {
         const created = await createMutation.mutateAsync({
           code: trimmedCode,
           name: trimmedName,
-          floor: form.floor,
+          floor: parsedFloor,
           capacity: parsedCapacity,
           targetComfortScore: parsedTarget,
           type: form.type,
@@ -680,6 +682,7 @@ export default function AdminRoomsPage() {
               <Input
                 id="room-floor"
                 type="number"
+                step={1}
                 min={0}
                 max={20}
                 required
@@ -687,7 +690,7 @@ export default function AdminRoomsPage() {
                 onChange={(e) =>
                   setForm((prev) => ({
                     ...prev,
-                    floor: Number(e.target.value),
+                    floor: e.target.value,
                   }))
                 }
                 className="tabular-nums"
@@ -743,6 +746,7 @@ export default function AdminRoomsPage() {
               <Input
                 id="room-capacity"
                 type="number"
+                step={1}
                 min={0}
                 value={form.capacity}
                 onChange={(e) =>
@@ -760,6 +764,7 @@ export default function AdminRoomsPage() {
               <Input
                 id="room-target-score"
                 type="number"
+                step="any"
                 min={0}
                 max={100}
                 value={form.targetComfortScore}
@@ -810,7 +815,7 @@ export default function AdminRoomsPage() {
                       <Input
                         id="th-noise-avg"
                         type="number"
-                        step="0.5"
+                        step="any"
                         disabled={thresholdsReadOnly}
                         value={form.noiseAvgMax}
                         onChange={(e) => {
@@ -831,7 +836,7 @@ export default function AdminRoomsPage() {
                       <Input
                         id="th-noise-peak"
                         type="number"
-                        step="0.5"
+                        step="any"
                         disabled={thresholdsReadOnly}
                         value={form.noisePeakMax}
                         onChange={(e) => {
@@ -853,7 +858,7 @@ export default function AdminRoomsPage() {
                         id="th-noise-peak-immediate"
                         data-testid="th-noise-peak-immediate"
                         type="number"
-                        step="0.5"
+                        step="any"
                         disabled={thresholdsReadOnly}
                         value={form.noisePeakImmediate}
                         onChange={(e) => {
@@ -874,7 +879,7 @@ export default function AdminRoomsPage() {
                       <Input
                         id="th-temp-min"
                         type="number"
-                        step="0.5"
+                        step="any"
                         disabled={thresholdsReadOnly}
                         value={form.tempMin}
                         onChange={(e) => {
@@ -895,7 +900,7 @@ export default function AdminRoomsPage() {
                       <Input
                         id="th-temp-max"
                         type="number"
-                        step="0.5"
+                        step="any"
                         disabled={thresholdsReadOnly}
                         value={form.tempMax}
                         onChange={(e) => {
@@ -916,7 +921,7 @@ export default function AdminRoomsPage() {
                       <Input
                         id="th-pm25-max"
                         type="number"
-                        step="1"
+                        step="any"
                         disabled={thresholdsReadOnly}
                         value={form.pm25Max}
                         onChange={(e) => {
@@ -940,7 +945,7 @@ export default function AdminRoomsPage() {
                         <Input
                           id="th-hum-min"
                           type="number"
-                          step="1"
+                          step="any"
                           disabled={thresholdsReadOnly}
                           value={form.humidityMin}
                           onChange={(e) => {
@@ -961,7 +966,7 @@ export default function AdminRoomsPage() {
                         <Input
                           id="th-hum-max"
                           type="number"
-                          step="1"
+                          step="any"
                           disabled={thresholdsReadOnly}
                           value={form.humidityMax}
                           onChange={(e) => {

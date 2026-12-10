@@ -335,6 +335,7 @@ export default function DeviceDiscoveryPage() {
               <Input
                 id="claim-hw-id"
                 disabled
+                readOnly
                 value={claimForm.hardwareId}
                 className="font-mono"
               />

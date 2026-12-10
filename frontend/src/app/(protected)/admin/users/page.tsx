@@ -554,6 +554,7 @@ export default function AdminUsersPage() {
             <Input
               id="create-username"
               type="text"
+              autoComplete="off"
               value={newUsername}
               onChange={(e) => setNewUsername(e.target.value)}
               placeholder="nguyen_van_a"
@@ -568,6 +569,7 @@ export default function AdminUsersPage() {
             <Input
               id="create-password"
               type="password"
+              autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="••••••••"
@@ -733,6 +735,7 @@ export default function AdminUsersPage() {
             <Input
               id="edit-password"
               type="password"
+              autoComplete="new-password"
               value={editPassword}
               onChange={(e) => setEditPassword(e.target.value)}
               placeholder="••••••••"

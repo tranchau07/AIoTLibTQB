@@ -902,7 +902,7 @@ export function FurnitureLayerEditor({
                 }
                 onChange={(e) => {
                   const raw = e.target.value;
-                  if (isIntermediateNumericInput(raw)) {
+                  if (isIntermediateNumericInput(raw) || raw.trim() === '0') {
                     setNumericDrafts((prev) => ({ ...prev, width: raw }));
                     return;
                   }
@@ -944,7 +944,7 @@ export function FurnitureLayerEditor({
                 }
                 onChange={(e) => {
                   const raw = e.target.value;
-                  if (isIntermediateNumericInput(raw)) {
+                  if (isIntermediateNumericInput(raw) || raw.trim() === '0') {
                     setNumericDrafts((prev) => ({ ...prev, depth: raw }));
                     return;
                   }
