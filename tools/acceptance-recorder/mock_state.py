@@ -16,64 +16,109 @@ def make_jwt(username: str, scope: str) -> str:
     body = b64({"sub": username, "scope": scope, "exp": 2099999999})
     return f"{header}.{body}.mock-signature"
 
+CANONICAL_ZONES: list[dict[str, str]] = [
+    {"id": "ZONE_A", "name": "Khu Vực Học Tập Yên Tĩnh & Phòng Đọc Chính"},
+    {"id": "ZONE_B", "name": "Khu Vực Thảo Luận Nhóm & Phòng Đọc Cánh Đông"},
+    {"id": "ZONE_C", "name": "Khu Lưu Trữ Đặc Biệt & Phòng Truyền Thống"},
+    {"id": "ZONE_HALL", "name": "Khu Vực Sảnh Lưu Thông & Dịch Vụ Bạn Đọc"},
+]
+
+ALL_PERMISSIONS_DEF: list[dict[str, str]] = [
+    {"name": "READ_SENSOR_DATA", "description": "Đọc dữ liệu cảm biến"},
+    {"name": "READ_SENSOR_DETAIL", "description": "Xem dữ liệu raw chi tiết"},
+    {"name": "WRITE_SENSOR_DATA", "description": "Ghi dữ liệu telemetry thiết bị IoT"},
+    {"name": "VIEW_ALERTS", "description": "Xem danh sách cảnh báo"},
+    {"name": "ACKNOWLEDGE_ALERT", "description": "Tiếp nhận & xử lý cảnh báo"},
+    {"name": "MANAGE_ALERT_CONFIG", "description": "Cấu hình ngưỡng cảnh báo"},
+    {"name": "MANAGE_DEVICES", "description": "Đăng ký, cấp phát & cấu hình thiết bị"},
+    {"name": "VIEW_DEVICE_STATUS", "description": "Xem danh sách & trạng thái thiết bị"},
+    {"name": "MANAGE_ZONES", "description": "Quản lý phòng đọc & mặt bằng"},
+    {"name": "VIEW_ZONE_SUMMARY", "description": "Xem tổng quan khu vực"},
+    {"name": "GENERATE_REPORT", "description": "Xuất báo cáo định kỳ"},
+    {"name": "VIEW_ANALYTICS", "description": "Xem thống kê lịch sử"},
+    {"name": "MANAGE_USERS", "description": "Quản lý tài khoản người dùng"},
+    {"name": "MANAGE_ROLES", "description": "Phân quyền vai trò & quyền hạn"},
+    {"name": "VIEW_ALL_ZONES", "description": "Xem dữ liệu và cảnh báo toàn thư viện"},
+    {"name": "EDIT_FURNITURE", "description": "Chỉnh sửa bố trí nội thất 1:100"},
+]
+
+_PERM_BY_NAME: dict[str, dict[str, str]] = {p["name"]: p for p in ALL_PERMISSIONS_DEF}
+
+
+def _perms(*names: str) -> list[dict[str, str]]:
+    return [copy.deepcopy(_PERM_BY_NAME[n]) for n in names if n in _PERM_BY_NAME]
+
+
 ROLE_CATALOG: list[dict[str, Any]] = [
     {
         "name": "ADMIN",
         "description": "Quản trị toàn bộ hệ thống",
-        "permissions": [
-            {"name": "READ_SENSOR_DATA", "description": "Đọc dữ liệu cảm biến"},
-            {"name": "READ_SENSOR_DETAIL", "description": "Xem dữ liệu raw chi tiết"},
-            {"name": "VIEW_ZONE_SUMMARY", "description": "Xem tổng quan khu vực"},
-            {"name": "VIEW_ANALYTICS", "description": "Xem thống kê lịch sử"},
-            {"name": "VIEW_ALERTS", "description": "Xem danh sách cảnh báo"},
-            {"name": "ACKNOWLEDGE_ALERT", "description": "Tiếp nhận & xử lý cảnh báo"},
-            {"name": "MANAGE_ALERT_CONFIG", "description": "Cấu hình ngưỡng cảnh báo"},
-            {"name": "VIEW_DEVICE_STATUS", "description": "Xem danh sách & trạng thái thiết bị"},
-            {"name": "MANAGE_DEVICES", "description": "Đăng ký, cấp phát & cấu hình thiết bị"},
-            {"name": "MANAGE_ZONES", "description": "Quản lý phòng đọc & mặt bằng"},
-            {"name": "MANAGE_USERS", "description": "Quản lý tài khoản người dùng"},
-            {"name": "MANAGE_ROLES", "description": "Phân quyền vai trò & quyền hạn"},
-        ],
+        "permissions": _perms(*[p["name"] for p in ALL_PERMISSIONS_DEF]),
+    },
+    {
+        "name": "LIBRARIAN",
+        "description": "Thủ thư chính vận hành toàn thư viện",
+        "permissions": _perms(
+            "READ_SENSOR_DATA",
+            "READ_SENSOR_DETAIL",
+            "VIEW_ZONE_SUMMARY",
+            "VIEW_ANALYTICS",
+            "VIEW_ALERTS",
+            "MANAGE_ALERT_CONFIG",
+            "MANAGE_ZONES",
+            "VIEW_DEVICE_STATUS",
+            "MANAGE_DEVICES",
+            "GENERATE_REPORT",
+            "VIEW_ALL_ZONES",
+            "EDIT_FURNITURE",
+        ),
     },
     {
         "name": "ZONE_MANAGER",
         "description": "Quản lý khu vực & tầng đọc",
-        "permissions": [
-            {"name": "READ_SENSOR_DATA", "description": "Đọc dữ liệu cảm biến"},
-            {"name": "READ_SENSOR_DETAIL", "description": "Xem dữ liệu raw chi tiết"},
-            {"name": "VIEW_ZONE_SUMMARY", "description": "Xem tổng quan khu vực"},
-            {"name": "VIEW_ALERTS", "description": "Xem danh sách cảnh báo"},
-            {"name": "ACKNOWLEDGE_ALERT", "description": "Tiếp nhận & xử lý cảnh báo"},
-            {"name": "MANAGE_ZONES", "description": "Quản lý phòng đọc & mặt bằng"},
-            {"name": "VIEW_DEVICE_STATUS", "description": "Xem danh sách & trạng thái thiết bị"},
-        ],
+        "permissions": _perms(
+            "READ_SENSOR_DATA",
+            "READ_SENSOR_DETAIL",
+            "VIEW_ZONE_SUMMARY",
+            "VIEW_ANALYTICS",
+            "VIEW_ALERTS",
+            "ACKNOWLEDGE_ALERT",
+            "MANAGE_ZONES",
+            "VIEW_DEVICE_STATUS",
+        ),
     },
     {
-        "name": "LIBRARIAN",
-        "description": "Thủ thư vận hành quầy trực",
-        "permissions": [
-            {"name": "READ_SENSOR_DATA", "description": "Đọc dữ liệu cảm biến"},
-            {"name": "VIEW_ZONE_SUMMARY", "description": "Xem tổng quan khu vực"},
-            {"name": "VIEW_ALERTS", "description": "Xem danh sách cảnh báo"},
-            {"name": "VIEW_DEVICE_STATUS", "description": "Xem danh sách & trạng thái thiết bị"},
-        ],
+        "name": "MAINTENANCE",
+        "description": "Kỹ thuật bảo trì thiết bị & bố cục phòng",
+        "permissions": _perms(
+            "READ_SENSOR_DATA",
+            "VIEW_ZONE_SUMMARY",
+            "VIEW_ALERTS",
+            "ACKNOWLEDGE_ALERT",
+            "VIEW_DEVICE_STATUS",
+            "MANAGE_DEVICES",
+            "EDIT_FURNITURE",
+        ),
     },
     {
         "name": "VIEWER",
         "description": "Sinh viên / người xem công khai",
-        "permissions": [
-            {"name": "READ_SENSOR_DATA", "description": "Đọc dữ liệu cảm biến"},
-            {"name": "VIEW_ZONE_SUMMARY", "description": "Xem tổng quan khu vực"},
-        ],
+        "permissions": _perms("READ_SENSOR_DATA", "VIEW_ZONE_SUMMARY"),
+    },
+    {
+        "name": "USER",
+        "description": "Người dùng chuẩn nội bộ",
+        "permissions": _perms("READ_SENSOR_DATA", "VIEW_ZONE_SUMMARY"),
+    },
+    {
+        "name": "DEVICE",
+        "description": "Tài khoản thiết bị cảm biến IoT",
+        "permissions": _perms("WRITE_SENSOR_DATA"),
     },
 ]
 
 def _build_all_permissions() -> list[dict[str, str]]:
-    seen: dict[str, dict[str, str]] = {}
-    for role in ROLE_CATALOG:
-        for perm in role["permissions"]:
-            seen[perm["name"]] = copy.deepcopy(perm)
-    return list(seen.values())
+    return copy.deepcopy(ALL_PERMISSIONS_DEF)
 
 INITIAL_USERS: list[dict[str, Any]] = [
     {
@@ -91,7 +136,7 @@ INITIAL_USERS: list[dict[str, Any]] = [
         "email": "tang3@tqb.hust.edu.vn",
         "phone": "0912345678",
         "active": True,
-        "roles": [copy.deepcopy(ROLE_CATALOG[1])],
+        "roles": [copy.deepcopy(ROLE_CATALOG[2])],
         "assignedZones": ["ZONE_A", "ZONE_B"],
     },
     {
@@ -100,7 +145,7 @@ INITIAL_USERS: list[dict[str, Any]] = [
         "email": "thuthu@tqb.hust.edu.vn",
         "phone": "0987654321",
         "active": False,
-        "roles": [copy.deepcopy(ROLE_CATALOG[2])],
+        "roles": [copy.deepcopy(ROLE_CATALOG[1])],
         "assignedZones": ["ZONE_HALL"],
     },
 ]
@@ -111,6 +156,8 @@ INITIAL_ROOMS: list[dict[str, Any]] = [
         "code": "TQB_001",
         "name": "Sảnh tầng trệt 001 (TQB_001) (140 m²)",
         "floor": 0,
+        "zoneId": "ZONE_HALL",
+        "publicVisible": True,
         "type": "CIRCULATION_HALL",
         "capacity": 60,
         "targetComfortScore": 75,
@@ -128,6 +175,8 @@ INITIAL_ROOMS: list[dict[str, Any]] = [
         "code": "TQB_101",
         "name": "Sảnh Trung Tâm & Cửa Từ Kiểm Soát 101 (TQB_101) (1448 m²)",
         "floor": 1,
+        "zoneId": "ZONE_HALL",
+        "publicVisible": True,
         "type": "CIRCULATION_HALL",
         "capacity": 220,
         "targetComfortScore": 78,
@@ -149,6 +198,8 @@ INITIAL_ROOMS: list[dict[str, Any]] = [
         "code": "TQB_201",
         "name": "Phòng Multimedia & Mượn Giáo Trình 201 (TQB_201) (571 m²)",
         "floor": 2,
+        "zoneId": "ZONE_A",
+        "publicVisible": True,
         "type": "STUDY_ROOM",
         "capacity": 180,
         "targetComfortScore": 80,
@@ -170,6 +221,8 @@ INITIAL_ROOMS: list[dict[str, Any]] = [
         "code": "TQB_301",
         "name": "Phòng Đọc Đa Phương Tiện 301 (TQB_301) (571 m²)",
         "floor": 3,
+        "zoneId": "ZONE_A",
+        "publicVisible": True,
         "type": "STUDY_ROOM",
         "capacity": 200,
         "targetComfortScore": 85,
@@ -191,6 +244,8 @@ INITIAL_ROOMS: list[dict[str, Any]] = [
         "code": "TQB_302",
         "name": "Phòng Đọc Lớn Cánh Tây 302 (TQB_302) (301 m²)",
         "floor": 3,
+        "zoneId": "ZONE_A",
+        "publicVisible": True,
         "type": "STUDY_ROOM",
         "capacity": 120,
         "targetComfortScore": 82,
@@ -210,13 +265,15 @@ INITIAL_ROOMS: list[dict[str, Any]] = [
     {
         "id": "room-402",
         "code": "TQB_402",
-        "name": "Kho Sách Quý Hiếm 402 (TQB_402) (333 m²)",
+        "name": "Phòng Đọc Chuyên Ngành Nam 402 (TQB_402) (333 m²)",
         "floor": 4,
-        "type": "BOOK_STORAGE",
+        "zoneId": "ZONE_B",
+        "publicVisible": True,
+        "type": "STUDY_ROOM",
         "capacity": 130,
         "targetComfortScore": 85,
-        "description": "Kho bảo quản tài liệu quý hiếm cánh Nam tầng 4",
-        "thresholds": {"noiseAvgMax": 70, "noisePeakMax": 80, "noisePeakImmediate": 85, "tempMax": 24, "humidityMin": 45, "humidityMax": 60, "pm25Max": 35},
+        "description": "Phòng đọc chuyên ngành cánh Nam tầng 4",
+        "thresholds": {"noiseAvgMax": 65, "noisePeakMax": 75, "noisePeakImmediate": 85, "tempMin": 18, "tempMax": 31, "pm25Max": 45},
         "boundaryPolygon": [
             {"x": 0.301, "y": 0.756},
             {"x": 0.699, "y": 0.756},
@@ -229,6 +286,8 @@ INITIAL_ROOMS: list[dict[str, Any]] = [
         "code": "TQB_501",
         "name": "Phòng Đọc Chuyên Ngành Lớn 501 (TQB_501) (571 m²)",
         "floor": 5,
+        "zoneId": "ZONE_A",
+        "publicVisible": True,
         "type": "STUDY_ROOM",
         "capacity": 200,
         "targetComfortScore": 80,
@@ -255,7 +314,7 @@ def build_initial_devices() -> list[dict[str, Any]]:
             "id": "dev-301",
             "name": "Cảm biến T3 - P.301 Cửa Bắc",
             "hardwareId": "ESP32-LIB-T3-01",
-            "zoneId": "ZONE_FLOOR_3",
+            "zoneId": "ZONE_A",
             "roomId": "room-301",
             "posX": 0.48,
             "posY": 0.14,
@@ -273,7 +332,7 @@ def build_initial_devices() -> list[dict[str, Any]]:
             "id": "dev-302",
             "name": "Cảm biến T3 - P.302 Cánh Tây",
             "hardwareId": "ESP32-LIB-T3-02",
-            "zoneId": "ZONE_FLOOR_3",
+            "zoneId": "ZONE_A",
             "roomId": "room-302",
             "posX": 0.11,
             "posY": 0.56,
@@ -291,7 +350,7 @@ def build_initial_devices() -> list[dict[str, Any]]:
             "id": "dev-402",
             "name": "Cảm biến Kho Sách 402",
             "hardwareId": "ESP32-LIB-T4-02",
-            "zoneId": "ZONE_FLOOR_4",
+            "zoneId": "ZONE_B",
             "roomId": "room-402",
             "posX": 0.50,
             "posY": 0.85,
@@ -309,7 +368,7 @@ def build_initial_devices() -> list[dict[str, Any]]:
             "id": "dev-501",
             "name": "Cảm biến Hội Thảo 501",
             "hardwareId": "ESP32-LIB-T5-01",
-            "zoneId": "ZONE_FLOOR_5",
+            "zoneId": "ZONE_A",
             "roomId": "room-501",
             "posX": 0.50,
             "posY": 0.16,
@@ -423,7 +482,7 @@ def build_initial_alerts() -> list[dict[str, Any]]:
         {
             "id": "alert-301",
             "roomId": "room-301",
-            "zoneId": "ZONE_FLOOR_3",
+            "zoneId": "ZONE_A",
             "deviceId": "dev-301",
             "hardwareId": "ESP32-LIB-T3-01",
             "type": "NOISE_EXCEEDED",
@@ -458,7 +517,7 @@ def build_initial_alerts() -> list[dict[str, Any]]:
         {
             "id": "alert-302",
             "roomId": "room-302",
-            "zoneId": "ZONE_FLOOR_3",
+            "zoneId": "ZONE_A",
             "deviceId": "dev-302",
             "hardwareId": "ESP32-LIB-T3-02",
             "type": "AIR_UNHEALTHY",
@@ -484,7 +543,7 @@ def build_initial_alerts() -> list[dict[str, Any]]:
         {
             "id": "alert-501",
             "roomId": "room-501",
-            "zoneId": "ZONE_FLOOR_5",
+            "zoneId": "ZONE_A",
             "deviceId": "dev-501",
             "hardwareId": "ESP32-LIB-T5-01",
             "type": "DEVICE_OFFLINE",
@@ -782,13 +841,26 @@ class StatefulMockApi:
             floor_val = int(floor_param) if floor_param is not None else None
             return ok(self._public_rooms_payload(floor_val))
 
+        if path.startswith("/public/rooms/") and path.endswith("/latest") and method == "GET":
+            rid = urllib.parse.unquote(path.split("/")[3])
+            room = next((r for r in self.rooms if r["id"] == rid), None)
+            if not room or room.get("publicVisible") is False:
+                return err(404, 5002, "Room not found")
+            tel = self.telemetry_by_room.get(rid)
+            return ok(tel)
+
         if path.startswith("/public/rooms/") and path.endswith("/furniture") and method == "GET":
             rid = urllib.parse.unquote(path.split("/")[3])
             furn = self.furniture_by_room.get(
                 rid,
                 {"roomId": rid, "version": 1, "items": [], "auditHistory": []},
             )
-            return ok(furn)
+            public_items = [
+                copy.deepcopy(item)
+                for item in furn.get("items", [])
+                if item.get("typeId") != "IOT_NODE"
+            ]
+            return ok({"roomId": rid, "items": public_items})
 
         if not headers.get("authorization", "").startswith("Bearer "):
             return err(401, 1006, "Unauthorized")
@@ -801,7 +873,7 @@ class StatefulMockApi:
             new_pwd = str(body_data.get("newPassword", ""))
             expected = self.valid_demo_passwords.get(self.active_username, "Admin@Demo123")
             if old_pwd != expected:
-                return err(400, 1004, "Current password is incorrect")
+                return err(400, 1011, "Current password does not match")
             self.valid_demo_passwords[self.active_username] = new_pwd
             return ok(None)
 
@@ -825,7 +897,7 @@ class StatefulMockApi:
         if path == "/users" and method == "POST":
             uname = str(body_data.get("username", "")).strip()
             if any(u["username"] == uname for u in self.users):
-                return err(400, 1002, "User already existed")
+                return err(400, 1001, "User already existed")
             req_roles = body_data.get("roles") or ["VIEWER"]
             resolved_roles = [copy.deepcopy(r) for r in self.roles if r["name"] in req_roles]
             new_user = {
@@ -891,7 +963,7 @@ class StatefulMockApi:
                     role["description"] = body_data.get("description", role.get("description", ""))
                     role["permissions"] = [copy.deepcopy(p) for p in self.permissions if p["name"] in perm_set]
                     return ok(role)
-            return err(404, 1005, "Role not found")
+            return err(404, 2002, "Role does not exist")
 
         if path == "/permissions" and method == "GET":
             return ok(self.permissions)
@@ -964,7 +1036,11 @@ class StatefulMockApi:
                 rid,
                 {"roomId": rid, "version": 0, "items": [], "auditHistory": []},
             )
-            next_version = int(prev.get("version") or 0) + 1
+            current_version = int(prev.get("version") or 0)
+            expected_version = body_data.get("expectedVersion")
+            if expected_version is not None and int(expected_version) != current_version:
+                return err(409, 5007, "Furniture layout was modified by another user")
+            next_version = current_version + 1
             note = str(body_data.get("changeNote") or "Cập nhật bố cục nội thất")
             updated_furn = {
                 "roomId": rid,
@@ -1024,7 +1100,7 @@ class StatefulMockApi:
                 "id": self._next_id("dev"),
                 "name": str(body_data.get("name", hw_id)).strip(),
                 "hardwareId": hw_id,
-                "zoneId": body_data.get("zoneId", "ZONE_FLOOR_4"),
+                "zoneId": body_data.get("zoneId", "ZONE_A"),
                 "roomId": body_data.get("roomId"),
                 "posX": body_data.get("posX"),
                 "posY": body_data.get("posY"),
@@ -1050,12 +1126,32 @@ class StatefulMockApi:
 
         if path == "/devices" and method == "GET":
             room_filter = query.get("roomId", [None])[0]
+            zone_filter = query.get("zoneId", [None])[0]
+            status_filter = (query.get("status", [None])[0] or "").strip().lower()
+            search_filter = (query.get("search", [None])[0] or "").strip().lower()
             page = int(query.get("page", ["0"])[0])
             size = int(query.get("size", ["100"])[0])
-            filtered = [
-                d for d in self.devices
-                if not room_filter or d.get("roomId") == room_filter
-            ]
+            filtered = []
+            for d in self.devices:
+                if room_filter and d.get("roomId") != room_filter:
+                    continue
+                if zone_filter and d.get("zoneId") != zone_filter:
+                    continue
+                if status_filter == "online" and not d.get("online"):
+                    continue
+                if status_filter == "offline" and d.get("online"):
+                    continue
+                if status_filter == "weak-wifi":
+                    rssi = d.get("lastWifiRssi")
+                    if rssi is None or rssi >= -75:
+                        continue
+                if search_filter:
+                    haystack = " ".join(
+                        str(d.get(k) or "") for k in ("name", "hardwareId", "location", "zoneId")
+                    ).lower()
+                    if search_filter not in haystack:
+                        continue
+                filtered.append(d)
             start = page * size
             slice_items = filtered[start : start + size]
             total_pages = max(1, (len(filtered) + size - 1) // size)
@@ -1074,7 +1170,7 @@ class StatefulMockApi:
             did = urllib.parse.unquote(path.split("/")[2])
             found = next((d for d in self.devices if d["id"] == did), None)
             if not found:
-                return err(404, 2001, "Device not found")
+                return err(404, 3001, "Device does not exist")
             return ok(
                 {
                     **found,
@@ -1090,13 +1186,13 @@ class StatefulMockApi:
                 if dev["id"] == did:
                     dev["active"] = active_param
                     return ok(dev)
-            return err(404, 2001, "Device not found")
+            return err(404, 3001, "Device does not exist")
 
         if path.startswith("/devices/") and method == "GET":
             did = urllib.parse.unquote(path.split("/")[2])
             found = next((d for d in self.devices if d["id"] == did), None)
             if not found:
-                return err(404, 2001, "Device not found")
+                return err(404, 3001, "Device does not exist")
             return ok(found)
 
         if path.startswith("/devices/") and method == "PUT":
@@ -1107,7 +1203,7 @@ class StatefulMockApi:
                         if key in body_data and body_data[key] is not None:
                             dev[key] = body_data[key]
                     return ok(dev)
-            return err(404, 2001, "Device not found")
+            return err(404, 3001, "Device does not exist")
 
         if path.startswith("/devices/") and method == "DELETE":
             did = urllib.parse.unquote(path.split("/")[2])
@@ -1155,6 +1251,12 @@ class StatefulMockApi:
             unread = sum(1 for a in self.alerts if a["status"] != "RESOLVED")
             return ok(unread)
 
+        if path == "/alerts/unassigned-count" and method == "GET":
+            unassigned = sum(
+                1 for a in self.alerts if a["status"] != "RESOLVED" and not a.get("assignedTo")
+            )
+            return ok(unassigned)
+
         if path == "/alerts" and method == "GET":
             room_filter = query.get("roomId", [None])[0]
             type_filter = query.get("type", [None])[0]
@@ -1191,7 +1293,7 @@ class StatefulMockApi:
                     alert["acknowledgedAt"] = _iso_minutes_ago(0)
                     alert["acknowledgedBy"] = self.active_username
                     return ok(alert)
-            return err(404, 3001, "Alert not found")
+            return err(404, 6001, "Alert does not exist")
 
         if path.startswith("/alerts/") and path.endswith("/resolve"):
             aid = urllib.parse.unquote(path.split("/")[2])
@@ -1202,7 +1304,7 @@ class StatefulMockApi:
                     alert["resolvedAt"] = _iso_minutes_ago(0)
                     alert["resolvedBy"] = self.active_username
                     return ok(alert)
-            return err(404, 3001, "Alert not found")
+            return err(404, 6001, "Alert does not exist")
 
         if path.startswith("/alerts/") and path.endswith("/workflow") and method == "PATCH":
             aid = urllib.parse.unquote(path.split("/")[2])
@@ -1225,9 +1327,9 @@ class StatefulMockApi:
                     if "resolutionTag" in body_data and body_data["resolutionTag"] is not None:
                         alert["resolutionTag"] = body_data["resolutionTag"]
                     return ok(alert)
-            return err(404, 3001, "Alert not found")
+            return err(404, 6001, "Alert does not exist")
 
         if path == "/zones" and method == "GET":
-            return ok([{"id": f"ZONE_FLOOR_{f}", "name": f"Tầng {f}"} for f in range(6)])
+            return ok(copy.deepcopy(CANONICAL_ZONES))
 
         return ok({})

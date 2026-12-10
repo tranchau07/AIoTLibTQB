@@ -27,8 +27,8 @@ export function generateDeviceTelemetry(
 ) {
   const profile = profilesConfig[roomType] || profilesConfig.STUDY_ROOM;
 
-  const date = new Date(virtualTimestamp);
-  const hour = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
+  const vnDate = new Date(virtualTimestamp + 7 * 3600_000);
+  const hour = vnDate.getUTCHours() + vnDate.getUTCMinutes() / 60 + vnDate.getUTCSeconds() / 3600;
 
   const diurnalRad = ((hour - 4) / 24) * 2 * Math.PI;
   const diurnalFactor = Math.sin(diurnalRad);
@@ -47,7 +47,11 @@ export function generateDeviceTelemetry(
   let locLuxOffset = 0;
 
   const loc = ((device.location || '') + ' ' + (device.name || '')).toLowerCase();
-  if (loc.includes('cửa sổ') || loc.includes('hướng đông') || loc.includes('window') || loc.includes('nắng')) {
+  if (loc.includes('yên tĩnh') || loc.includes('sách cổ') || loc.includes('bản thảo')) {
+    locNoiseOffset -= 4.0;
+    locTempOffset -= 0.5;
+    locLuxOffset -= 50.0;
+  } else if (loc.includes('cửa sổ') || loc.includes('hướng đông') || loc.includes('window') || loc.includes('nắng')) {
     locTempOffset += 1.8 + Math.max(0, diurnalFactor) * 1.2;
     locHumOffset -= 5.0;
     locLuxOffset += 180.0;
@@ -63,10 +67,6 @@ export function generateDeviceTelemetry(
   } else if (loc.includes('tranh biện') || loc.includes('thảo luận') || loc.includes('thuyết trình') || loc.includes('máy tính')) {
     locNoiseOffset += 8.5 + Math.random() * 5.0;
     locTempOffset += 0.6;
-  } else if (loc.includes('yên tĩnh') || loc.includes('sách cổ') || loc.includes('bản thảo')) {
-    locNoiseOffset -= 4.0;
-    locTempOffset -= 0.5;
-    locLuxOffset -= 50.0;
   }
 
   const tempNoise = randomGaussian(0, profile.temperature.noiseStd);
@@ -75,7 +75,7 @@ export function generateDeviceTelemetry(
   const tempProfileMax = profile.temperature.max ?? 60.0;
   const tempNormal = clamp(tempBase + tempNoise + locTempOffset, tempProfileMin, tempProfileMax);
   let temp = clamp(tempNormal + (modifiers.tempOffset || 0), 0.0, 60.0);
-  if (modifiers.tempOverride !== undefined) temp = modifiers.tempOverride;
+  if (modifiers.tempOverride !== undefined) temp = clamp(modifiers.tempOverride, -20.0, 80.0);
 
   const humNoise = randomGaussian(0, profile.humidity.noiseStd);
   const humBase = profile.humidity.baseline - profile.humidity.diurnalAmplitude * diurnalFactor + crowdFactor * 1.5;
@@ -83,7 +83,7 @@ export function generateDeviceTelemetry(
   const humProfileMax = profile.humidity.max ?? 100.0;
   const humNormal = clamp(humBase + humNoise + locHumOffset, humProfileMin, humProfileMax);
   let hum = clamp(humNormal + (modifiers.humidityOffset || 0), 0.0, 100.0);
-  if (modifiers.humidityOverride !== undefined) hum = modifiers.humidityOverride;
+  if (modifiers.humidityOverride !== undefined) hum = clamp(modifiers.humidityOverride, 0.0, 100.0);
 
   const noiseJitter = randomGaussian(0, profile.acoustics.noiseStd);
   const noiseBase = profile.acoustics.baselineAvg + Math.max(0, profile.acoustics.diurnalAmplitude * diurnalFactor) + crowdFactor * 5.0;
@@ -111,7 +111,7 @@ export function generateDeviceTelemetry(
   const pmNoise = randomGaussian(0, profile.airQuality.noiseStd);
   const pm25Base = profile.airQuality.baselinePm25 + Math.max(0, profile.airQuality.diurnalAmplitude * diurnalFactor) + crowdFactor * 3.5;
   let pm2_5 = clamp(pm25Base + pmNoise + locPmOffset + (modifiers.pm25Offset || 0), 0.0, 1000.0);
-  if (modifiers.pm25Override !== undefined) pm2_5 = modifiers.pm25Override;
+  if (modifiers.pm25Override !== undefined) pm2_5 = clamp(modifiers.pm25Override, 0.0, 1000.0);
 
   const luxProfileMin = profile.lux.min ?? 0.0;
   const luxProfileMax = profile.lux.max ?? 65535.0;
@@ -124,9 +124,16 @@ export function generateDeviceTelemetry(
     luxNormal = clamp(15.0 + Math.random() * 20.0, 0.0, luxProfileMax);
   }
   let lux = clamp(luxNormal + (modifiers.luxOffset || 0), 0.0, 65535.0);
-  if (modifiers.luxOverride !== undefined) lux = modifiers.luxOverride;
+  if (modifiers.luxOverride !== undefined) lux = clamp(modifiers.luxOverride, 0.0, 65535.0);
 
   const wifiRssi = Math.round(clamp(-58 + randomGaussian(0, 3) + (modifiers.rssiOffset || 0), -85, -35));
+
+  const co2Base = roomType === 'BOOK_STORAGE' ? 410 : roomType === 'CIRCULATION_HALL' ? 460 : 440;
+  const co2Crowd = roomType === 'BOOK_STORAGE' ? crowdFactor * 40 : crowdFactor * 220;
+  let co2 = Math.round(clamp(co2Base + co2Crowd + randomGaussian(0, 25) + (modifiers.co2Offset || 0), 380, 5000));
+  if (modifiers.co2Override !== undefined) {
+    co2 = Math.round(clamp(modifiers.co2Override, 380, 5000));
+  }
 
   const roundedNoiseAvg = roundTo(noiseAvg, 1);
   const roundedNoisePeak = Math.max(roundedNoiseAvg, roundTo(noisePeak, 1));
@@ -147,7 +154,7 @@ export function generateDeviceTelemetry(
         temperature: roundTo(temp, 1),
         humidity: roundTo(hum, 1),
         lux: roundTo(lux, 1),
-        co2: Math.round(clamp(440 + crowdFactor * 220 + randomGaussian(0, 25), 380, 1200))
+        co2
       }
     }
   };

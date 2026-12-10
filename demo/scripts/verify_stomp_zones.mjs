@@ -2,12 +2,16 @@ import { createRequire } from 'node:module';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '../..');
 const require = createRequire(import.meta.url);
-const { Client } = require(path.resolve('frontend/node_modules/@stomp/stompjs'));
-const WebSocketImpl = require(path.resolve('frontend/node_modules/ws'));
+const { Client } = require(path.resolve(REPO_ROOT, 'frontend/node_modules/@stomp/stompjs'));
 
 if (typeof globalThis.WebSocket === 'undefined') {
+  const WebSocketImpl = require(path.resolve(REPO_ROOT, 'frontend/node_modules/ws'));
   globalThis.WebSocket = WebSocketImpl;
 }
 
@@ -22,18 +26,26 @@ function assertLocalTarget() {
   }
 }
 
+function stripQuotes(raw) {
+  const val = raw.trim();
+  if (val.length >= 2 && ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))) {
+    return val.slice(1, -1);
+  }
+  return val;
+}
+
 function readAdminPassword() {
   if (process.env.INITIAL_ADMIN_PASSWORD) {
     return process.env.INITIAL_ADMIN_PASSWORD;
   }
-  const envPath = path.resolve('.env');
+  const envPath = path.resolve(REPO_ROOT, '.env');
   if (fs.existsSync(envPath)) {
     for (const line of fs.readFileSync(envPath, 'utf-8').split(/\r?\n/)) {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith('#') || !trimmed.includes('=')) continue;
       const idx = trimmed.indexOf('=');
       const key = trimmed.slice(0, idx).trim();
-      const val = trimmed.slice(idx + 1).trim();
+      const val = stripQuotes(trimmed.slice(idx + 1));
       if (key === 'INITIAL_ADMIN_PASSWORD' && val) return val;
     }
   }
@@ -66,7 +78,50 @@ async function login(username, password) {
   throw new Error(`Login rate-limited for ${username}`);
 }
 
-function subscribeOnce(token, destination, expectAllow) {
+function subscribeOnce(token, destination, expectAllow, extraHeaders = {}) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let fallbackTimer = null;
+    const finish = (ok, detail) => {
+      if (settled) return;
+      settled = true;
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      try {
+        void client.deactivate();
+      } catch {
+      }
+      resolve({ ok, detail });
+    };
+
+    const receiptId = `rcpt-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+    const client = new Client({
+      brokerURL: WS_URL,
+      reconnectDelay: 0,
+      connectHeaders: token ? { Authorization: `Bearer ${token}`, ...extraHeaders } : { ...extraHeaders },
+      onConnect: () => {
+        client.watchForReceipt(receiptId, () => {
+          finish(expectAllow, expectAllow ? 'receipt confirmed' : 'unexpectedly confirmed receipt');
+        });
+        client.subscribe(destination, () => {}, { receipt: receiptId });
+        fallbackTimer = setTimeout(() => {
+          finish(expectAllow, expectAllow ? 'subscribed cleanly (no error frame)' : 'unexpectedly allowed without STOMP ERROR');
+        }, 900);
+      },
+      onStompError: (frame) => {
+        const msg = frame.headers?.message || 'STOMP ERROR';
+        finish(!expectAllow, `broker error: ${msg}`);
+      },
+      onWebSocketError: () => {
+        finish(false, 'websocket transport error');
+      },
+    });
+
+    setTimeout(() => finish(false, 'timeout'), 5000);
+    client.activate();
+  });
+}
+
+function publishBlockedCheck(token, destination) {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (ok, detail) => {
@@ -82,16 +137,22 @@ function subscribeOnce(token, destination, expectAllow) {
     const client = new Client({
       brokerURL: WS_URL,
       reconnectDelay: 0,
-      connectHeaders: { Authorization: `Bearer ${token}` },
+      connectHeaders: token ? { Authorization: `Bearer ${token}` } : {},
       onConnect: () => {
-        client.subscribe(destination, () => {}, { receipt: `rcpt-${Date.now()}` });
+        client.publish({
+          destination,
+          body: JSON.stringify({ spoof: true }),
+          headers: { receipt: `send-${Date.now()}` },
+        });
         setTimeout(() => {
-          finish(expectAllow, expectAllow ? 'subscribed cleanly' : 'unexpectedly allowed without STOMP ERROR');
-        }, 700);
+          finish(false, 'SEND to broker topic was not rejected');
+        }, 900);
       },
       onStompError: (frame) => {
-        const msg = frame.headers?.message || 'STOMP ERROR';
-        finish(!expectAllow, `broker error: ${msg}`);
+        finish(true, `broker rejected SEND: ${frame.headers?.message || 'STOMP ERROR'}`);
+      },
+      onWebSocketClose: () => {
+        finish(true, 'connection closed after forbidden SEND');
       },
       onWebSocketError: () => {
         finish(false, 'websocket transport error');
@@ -112,11 +173,22 @@ async function main() {
     return m;
   }, {});
 
+  const devsRes = await api('GET', '/devices?page=0&size=200', adminToken);
+  const devices = devsRes.json?.result?.content || [];
+  const zoneADev = devices.find((d) => d.zoneId === 'ZONE_A' && d.roomId);
+  const zoneBDev = devices.find((d) => d.zoneId === 'ZONE_B' && d.roomId);
+
+  const roomsRes = await api('GET', '/rooms?page=0&size=200', adminToken);
+  const allRooms = roomsRes.json?.result?.content || [];
+  const publicRoom = allRooms.find((r) => r.type !== 'BOOK_STORAGE' && r.publicVisible !== false);
+  const privateStorageRoom = allRooms.find((r) => r.type === 'BOOK_STORAGE' || r.publicVisible === false);
+
   const tempUsers = [
     { username: 'qa_stomp_lib', role: 'LIBRARIAN', zones: [] },
     { username: 'qa_stomp_zm', role: 'ZONE_MANAGER', zones: ['ZONE_A'] },
   ];
   const createdIds = [];
+  const createdDeviceIds = [];
   const results = [];
 
   try {
@@ -146,13 +218,66 @@ async function main() {
       ['ZONE_MANAGER /topic/alerts rejected', await subscribeOnce(zmToken, '/topic/alerts', false)],
       ['ZONE_MANAGER /topic/zones/ZONE_A/alerts allowed', await subscribeOnce(zmToken, '/topic/zones/ZONE_A/alerts', true)],
       ['ZONE_MANAGER /topic/zones/ZONE_B/alerts rejected', await subscribeOnce(zmToken, '/topic/zones/ZONE_B/alerts', false)],
+      ['ANONYMOUS without X-Public-Kiosk rejected', await subscribeOnce(null, '/topic/alerts', false)],
+      ['PUBLIC kiosk /topic/alerts rejected', await subscribeOnce(null, '/topic/alerts', false, { 'X-Public-Kiosk': 'true' })],
+      ['CLIENT SEND /topic/alerts blocked', await publishBlockedCheck(libToken, '/topic/alerts')],
     ];
+
+    if (publicRoom) {
+      checks.push([
+        `PUBLIC kiosk /topic/public/rooms/${publicRoom.code}/telemetry allowed`,
+        await subscribeOnce(null, `/topic/public/rooms/${publicRoom.id}/telemetry`, true, { 'X-Public-Kiosk': 'true' }),
+      ]);
+    }
+    if (privateStorageRoom) {
+      checks.push([
+        `PUBLIC kiosk /topic/public/rooms/${privateStorageRoom.code} (BOOK_STORAGE) rejected`,
+        await subscribeOnce(null, `/topic/public/rooms/${privateStorageRoom.id}/telemetry`, false, { 'X-Public-Kiosk': 'true' }),
+      ]);
+    }
+
+    if (zoneADev && zoneBDev) {
+      checks.push([
+        'ZONE_MANAGER /topic/rooms/{zoneA}/telemetry allowed',
+        await subscribeOnce(zmToken, `/topic/rooms/${zoneADev.roomId}/telemetry`, true),
+      ]);
+      checks.push([
+        'ZONE_MANAGER /topic/rooms/{zoneB}/telemetry rejected',
+        await subscribeOnce(zmToken, `/topic/rooms/${zoneBDev.roomId}/telemetry`, false),
+      ]);
+    }
+
+    const qaHwId = `QA_STOMP_DEV_${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const regDev = await api('POST', '/devices/register', adminToken, {
+      hardwareId: qaHwId,
+      name: 'QA STOMP Temp Device',
+      zoneId: 'ZONE_A',
+      roomId: zoneADev?.roomId || null,
+      deviceType: 'SENSOR_NODE',
+    });
+    if ((regDev.status === 200 || regDev.status === 201) && regDev.json?.result?.id) {
+      createdDeviceIds.push(regDev.json.result.id);
+      const authDev = await api('POST', '/devices/authenticate', null, {
+        hardwareId: qaHwId,
+        apiKey: regDev.json.result.rawApiKey,
+      });
+      const devToken = authDev.json?.result?.token;
+      if (devToken) {
+        checks.push([
+          'DEVICE token /topic/alerts rejected',
+          await subscribeOnce(devToken, '/topic/alerts', false),
+        ]);
+      }
+    }
 
     for (const [label, r] of checks) {
       results.push({ label, ...r });
       console.log(`[${r.ok ? 'PASS' : 'FAIL'}] ${label} :: ${r.detail}`);
     }
   } finally {
+    for (const id of createdDeviceIds) {
+      await api('DELETE', `/devices/${id}`, adminToken);
+    }
     for (const id of createdIds) {
       await api('DELETE', `/users/${id}`, adminToken);
     }

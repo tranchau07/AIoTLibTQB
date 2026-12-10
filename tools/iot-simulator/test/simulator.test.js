@@ -4,9 +4,10 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { roomsConfig } from '../src/config.js';
 import { assertSafeTarget } from '../src/safety.js';
 import { buildStatusPayload, generateDeviceTelemetry } from '../src/signalModel.js';
-import { SCENARIOS, getScenarioModifiers } from '../src/scenarios.js';
+import { SCENARIOS, generateBadPayloadSample, getScenarioModifiers } from '../src/scenarios.js';
 import { parseCliArgs, IoTCircuitSimulator, normalizeBrokerUrl } from '../src/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -217,8 +218,101 @@ test('buildStatusPayload defaults to v1.3.0 when online and omits firmware_versi
   assert.equal(offline.firmware_version, undefined);
 });
 
-test('parseCliArgs handles --create-only flag alongside --provision', () => {
-  const parsed = parseCliArgs(['--provision', '--create-only'], {});
+test('parseCliArgs handles --create-only and --provision-strict and rejects unknown or incomplete flags', () => {
+  const parsed = parseCliArgs(['--provision', '--create-only', '--provision-strict'], {});
   assert.equal(parsed.provision, true);
   assert.equal(parsed.createOnly, true);
+  assert.equal(parsed.provisionStrict, true);
+
+  assert.throws(() => parseCliArgs(['--scenario', 'does-not-exist'], {}), /Unknown --scenario/);
+  assert.throws(() => parseCliArgs(['--unknown-flag'], {}), /Unknown CLI argument/);
+  assert.throws(() => parseCliArgs(['--broker'], {}), /Missing value for --broker/);
+  assert.throws(() => parseCliArgs(['--interval', '0.005'], {}), /Invalid --interval/);
+});
+
+test('[SIM-01] rooms.json uses canonical TQB codes, covers floors 1..5, and matches every device zone to its room zone', () => {
+  const roomByCode = new Map(roomsConfig.rooms.map((r) => [r.code, r]));
+  assert.ok(roomByCode.has('TQB_101'));
+  assert.ok(roomByCode.has('TQB_102'));
+  assert.ok(roomByCode.has('TQB_103'));
+  assert.ok(roomByCode.has('TQB_104'));
+  assert.ok(roomByCode.has('TQB_201'));
+  assert.ok(roomByCode.has('TQB_401'));
+  assert.ok(roomByCode.has('TQB_402'));
+  assert.ok(roomByCode.has('TQB_510'));
+
+  const floors = new Set(roomsConfig.rooms.map((r) => r.floor));
+  assert.deepEqual([...floors].sort((a, b) => a - b), [1, 2, 3, 4, 5]);
+
+  const devicesByRoom = new Map();
+  for (const dev of roomsConfig.devices) {
+    const room = roomByCode.get(dev.roomCode);
+    assert.ok(room, `Missing room for device ${dev.hardwareId} (${dev.roomCode})`);
+    assert.equal(dev.zoneId, room.zoneId, `Zone mismatch for ${dev.hardwareId}`);
+    devicesByRoom.set(dev.roomCode, (devicesByRoom.get(dev.roomCode) || 0) + 1);
+  }
+  for (const room of roomsConfig.rooms) {
+    assert.ok(room.zoneId, `Room ${room.code} missing zoneId`);
+    assert.ok((devicesByRoom.get(room.code) || 0) >= 1, `Room ${room.code} has no simulator device`);
+  }
+});
+
+test('[SIM-02..08] normalizeBrokerUrl, mold-risk, bad-payload 0..7, demo 180s cycle, quiet priority & distributed burst', async () => {
+  assert.equal(normalizeBrokerUrl('tls://mosquitto:8883'), 'mqtts://mosquitto:8883');
+  assert.equal(normalizeBrokerUrl('tcps://mosquitto:8883'), 'mqtts://mosquitto:8883');
+  assert.equal(normalizeBrokerUrl('tcp://mosquitto:1883'), 'mqtt://mosquitto:1883');
+
+  const mold = getScenarioModifiers(SCENARIOS.MOLD_RISK, { hardwareId: 'D1', zoneId: 'ZONE_A' }, 1, 10);
+  assert.equal(mold.humidityOverride, 78.0);
+  assert.equal(mold.tempOverride, 22.5);
+
+  const devB = { hardwareId: 'ESP32_TQB_506_GRP', zoneId: 'ZONE_B', roomCode: 'TQB_506' };
+  const demoCalm = getScenarioModifiers(SCENARIOS.DEMO, devB, 1, 10);
+  const demoSurge = getScenarioModifiers(SCENARIOS.DEMO, devB, 10, 40);
+  const demoCrit = getScenarioModifiers(SCENARIOS.DEMO, devB, 20, 60);
+  const demoRecover = getScenarioModifiers(SCENARIOS.DEMO, devB, 40, 120);
+  assert.ok(demoSurge.noiseAvgOffset >= 24.0);
+  assert.equal(demoCrit.noisePeakOverride, 88.5);
+  assert.ok(demoCalm.noiseAvgOffset < 5.0);
+  assert.ok(demoRecover.noiseAvgOffset < 5.0);
+
+  const bad4 = generateBadPayloadSample(devB, 4);
+  const bad5 = generateBadPayloadSample(devB, 5);
+  const bad6 = generateBadPayloadSample(devB, 6);
+  const bad7 = generateBadPayloadSample(devB, 7);
+  assert.equal(bad4.hardware_id, undefined);
+  assert.equal(bad5.timestamp, 1000);
+  assert.ok(bad6.timestamp > Date.now() + 20 * 24 * 3600_000);
+  assert.equal(bad7.is_replay, true);
+  assert.equal(bad7.timestamp, undefined);
+
+  const clamped = generateDeviceTelemetry(
+    { hardwareId: 'D_CLAMP', location: 'Góc yên tĩnh sát cửa sổ Đông' },
+    'BOOK_STORAGE',
+    Date.UTC(2026, 5, 1, 7, 0, 0),
+    { tempOverride: 500, humidityOverride: 250, pm25Override: -50, co2Override: 9999 }
+  );
+  assert.equal(clamped.data.environment.temperature, 80.0);
+  assert.equal(clamped.data.environment.humidity, 100.0);
+  assert.equal(clamped.data.air_quality.pm2_5, 0.0);
+  assert.equal(clamped.data.environment.co2, 5000);
+
+  const sim = new IoTCircuitSimulator({ duration: 5 });
+  sim.devices = [
+    { hardwareId: 'DEV_1', roomCode: 'TQB_301' },
+    { hardwareId: 'DEV_2', roomCode: 'TQB_103' }
+  ];
+  const counts = new Map();
+  for (const d of sim.devices) {
+    sim.clients.set(d.hardwareId, {
+      connected: true,
+      publish(_topic, _payload, _opts, cb) {
+        counts.set(d.hardwareId, (counts.get(d.hardwareId) || 0) + 1);
+        cb && cb(null);
+      }
+    });
+  }
+  await sim.runBurstScenario();
+  assert.equal(counts.get('DEV_1'), 50);
+  assert.equal(counts.get('DEV_2'), 50);
 });
