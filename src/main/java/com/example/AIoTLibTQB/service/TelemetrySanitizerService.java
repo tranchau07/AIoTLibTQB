@@ -315,13 +315,16 @@ public class TelemetrySanitizerService {
             return incomingValue;
         }
 
-        if (incomingValue != null && trackOutOfBounds) {
-            tracker.markOutOfBounds(fieldKey);
-            log.warn("Sensor out-of-bounds rejected for device '{}', metric '{}': value={} (expected [{}, {}])",
-                    deviceId, fieldKey, incomingValue, min, max);
-        } else if (incomingValue != null) {
-            log.debug("Ignored out-of-range metric without fault flag for device '{}', metric '{}': value={} (expected [{}, {}])",
-                    deviceId, fieldKey, incomingValue, min, max);
+        if (incomingValue != null) {
+            if (trackOutOfBounds) {
+                tracker.markOutOfBounds(fieldKey);
+                log.warn("Sensor out-of-bounds rejected for device '{}', metric '{}': value={} (expected [{}, {}])",
+                        deviceId, fieldKey, incomingValue, min, max);
+            } else {
+                log.debug("Ignored out-of-range metric without fault flag for device '{}', metric '{}': value={} (expected [{}, {}])",
+                        deviceId, fieldKey, incomingValue, min, max);
+            }
+            return null;
         }
 
         if (!updateLiveCaches) {

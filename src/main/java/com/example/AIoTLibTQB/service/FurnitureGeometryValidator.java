@@ -47,11 +47,25 @@ public final class FurnitureGeometryValidator {
 
     public static boolean isFurnitureInsideRoom(FurnitureItemDoc item, List<Point2D> polygonNorm) {
         if (item == null || item.getX() == null || item.getY() == null
-                || item.getWidthM() == null || item.getDepthM() == null) {
+                || item.getWidthM() == null || item.getDepthM() == null
+                || !Double.isFinite(item.getX()) || !Double.isFinite(item.getY())
+                || !Double.isFinite(item.getWidthM()) || !Double.isFinite(item.getDepthM())
+                || (item.getRotationDeg() != null && !Double.isFinite(item.getRotationDeg()))) {
             return false;
         }
+        double[][] corners = getObbCornersMeters(item);
         if (polygonNorm == null || polygonNorm.size() < 3) {
-            return item.getX() >= 0.0 && item.getX() <= 1.0 && item.getY() >= 0.0 && item.getY() <= 1.0;
+            if (item.getX() < 0.0 || item.getX() > 1.0 || item.getY() < 0.0 || item.getY() > 1.0) {
+                return false;
+            }
+            for (int i = 0; i < 4; i++) {
+                double[] c = corners[i];
+                if (c[0] < -EPS || c[0] > TQB_BUILDING_WIDTH_M + EPS
+                        || c[1] < -EPS || c[1] > TQB_BUILDING_DEPTH_M + EPS) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         double[][] polyMeters = new double[polygonNorm.size()][2];
@@ -64,7 +78,6 @@ public final class FurnitureGeometryValidator {
             polyMeters[i][1] = p.getY() * TQB_BUILDING_DEPTH_M;
         }
 
-        double[][] corners = getObbCornersMeters(item);
         double cx = item.getX() * TQB_BUILDING_WIDTH_M;
         double cy = item.getY() * TQB_BUILDING_DEPTH_M;
 
@@ -143,7 +156,22 @@ public final class FurnitureGeometryValidator {
         if (a == null || b == null) {
             return false;
         }
-        if (!blocksWalkway(a.getTypeId()) || !blocksWalkway(b.getTypeId())) {
+        boolean aIsSensor = a.getTypeId() != null && "IOT_NODE".equalsIgnoreCase(a.getTypeId().trim());
+        boolean bIsSensor = b.getTypeId() != null && "IOT_NODE".equalsIgnoreCase(b.getTypeId().trim());
+        boolean bothDoors = a.getTypeId() != null && b.getTypeId() != null
+                && "DOOR".equalsIgnoreCase(a.getTypeId().trim())
+                && "DOOR".equalsIgnoreCase(b.getTypeId().trim());
+        if (aIsSensor || bIsSensor || bothDoors) {
+            return false;
+        }
+        if (a.getX() == null || a.getY() == null || a.getWidthM() == null || a.getDepthM() == null
+                || b.getX() == null || b.getY() == null || b.getWidthM() == null || b.getDepthM() == null
+                || !Double.isFinite(a.getX()) || !Double.isFinite(a.getY())
+                || !Double.isFinite(a.getWidthM()) || !Double.isFinite(a.getDepthM())
+                || !Double.isFinite(b.getX()) || !Double.isFinite(b.getY())
+                || !Double.isFinite(b.getWidthM()) || !Double.isFinite(b.getDepthM())
+                || (a.getRotationDeg() != null && !Double.isFinite(a.getRotationDeg()))
+                || (b.getRotationDeg() != null && !Double.isFinite(b.getRotationDeg()))) {
             return false;
         }
 
@@ -265,6 +293,10 @@ public final class FurnitureGeometryValidator {
         for (int i = 0; i < n; i++) {
             Point2D a1 = polygon.get(i);
             Point2D a2 = polygon.get((i + 1) % n);
+            Point2D a3 = polygon.get((i + 2) % n);
+            if (pointOnNormSegment(a3, a1, a2) || pointOnNormSegment(a1, a2, a3)) {
+                return false;
+            }
             for (int j = i + 2; j < n; j++) {
                 if (i == 0 && j == n - 1) {
                     continue;

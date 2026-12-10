@@ -41,10 +41,14 @@ public final class TqbPresetColumnsRegistry {
 
     private static final Map<String, List<Point2D>> COLUMNS_BY_CODE = Map.ofEntries(
             Map.entry("TQB_101", TQB_101_COLUMNS),
+            Map.entry("ROOM_001", TQB_101_COLUMNS),
             Map.entry("TQB_102", TQB_102_COLUMNS),
             Map.entry("TQB_103", WEST_HALL_COLUMNS),
+            Map.entry("ROOM_101", WEST_HALL_COLUMNS),
             Map.entry("TQB_104", EAST_HALL_COLUMNS),
+            Map.entry("ROOM_102", EAST_HALL_COLUMNS),
             Map.entry("TQB_201", NORTH_HALL_COLUMNS),
+            Map.entry("ROOM_201", NORTH_HALL_COLUMNS),
             Map.entry("TQB_202", WEST_HALL_COLUMNS),
             Map.entry("TQB_203", EAST_HALL_COLUMNS),
             Map.entry("TQB_301", NORTH_HALL_COLUMNS),
@@ -63,6 +67,12 @@ public final class TqbPresetColumnsRegistry {
         if (roomCode == null || roomCode.isBlank()) {
             return List.of();
         }
-        return COLUMNS_BY_CODE.getOrDefault(roomCode.trim().toUpperCase(), List.of());
+        List<Point2D> cols = COLUMNS_BY_CODE.get(roomCode.trim().toUpperCase());
+        if (cols == null || cols.isEmpty()) {
+            return List.of();
+        }
+        return cols.stream()
+                .map(p -> new Point2D(p.getX(), p.getY()))
+                .toList();
     }
 }

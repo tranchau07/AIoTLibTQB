@@ -31,7 +31,12 @@ import java.util.Set;
 public class RoomController {
 
     private static final Set<String> OPERATOR_AUTHORITIES = Set.of(
-            "VIEW_ALL_ZONES", "VIEW_DEVICE_STATUS", "EDIT_FURNITURE", "MANAGE_ZONES", "ACKNOWLEDGE_ALERT", "MANAGE_ALERT_CONFIG"
+            "ADMIN", "ROLE_ADMIN", "VIEW_ALL_ZONES", "VIEW_DEVICE_STATUS", "MANAGE_DEVICES",
+            "EDIT_FURNITURE", "MANAGE_ZONES", "ACKNOWLEDGE_ALERT", "MANAGE_ALERT_CONFIG"
+    );
+
+    private static final Set<String> SENSITIVE_FURNITURE_AUTHORITIES = Set.of(
+            "ADMIN", "ROLE_ADMIN", "VIEW_DEVICE_STATUS", "MANAGE_DEVICES"
     );
 
     RoomService roomService;
@@ -89,8 +94,9 @@ public class RoomController {
             @PathVariable String id,
             @RequestBody @Valid RoomFurnitureUpdateRequest request) {
         String username = extractUsername();
+        boolean canEditSensitive = hasSensitiveFurnitureAuthority();
         return ApiResponse.<RoomFurnitureResponse>builder()
-                .result(roomService.updateFurnitureLayout(id, request, username))
+                .result(roomService.updateFurnitureLayout(id, request, username, canEditSensitive))
                 .build();
     }
 
@@ -129,6 +135,16 @@ public class RoomController {
         return authentication.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
                 .anyMatch(OPERATOR_AUTHORITIES::contains);
+    }
+
+    private boolean hasSensitiveFurnitureAuthority() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || authentication.getAuthorities() == null) {
+            return false;
+        }
+        return authentication.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .anyMatch(SENSITIVE_FURNITURE_AUTHORITIES::contains);
     }
 
     private String extractUsername() {

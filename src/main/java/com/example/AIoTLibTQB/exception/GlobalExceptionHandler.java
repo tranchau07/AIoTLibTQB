@@ -2,6 +2,7 @@ package com.example.AIoTLibTQB.exception;
 
 import com.example.AIoTLibTQB.dto.response.ApiResponse;
 import com.example.AIoTLibTQB.enums.ErrorCode;
+import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -107,6 +108,17 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(value = MissingServletRequestParameterException.class)
     ResponseEntity<ApiResponse<?>> handleMissingServletRequestParameterException(MissingServletRequestParameterException e) {
         log.warn("Missing servlet request parameter: {}", e.getParameterName());
+        ErrorCode errorCode = ErrorCode.INVALID_PARAMETER;
+        ApiResponse<?> api = ApiResponse.builder()
+                .code(errorCode.getCode())
+                .message(errorCode.getMessage())
+                .build();
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(api);
+    }
+
+    @ExceptionHandler(value = ConstraintViolationException.class)
+    ResponseEntity<ApiResponse<?>> handleConstraintViolationException(ConstraintViolationException e) {
+        log.warn("Constraint violation: {}", e.getMessage());
         ErrorCode errorCode = ErrorCode.INVALID_PARAMETER;
         ApiResponse<?> api = ApiResponse.builder()
                 .code(errorCode.getCode())

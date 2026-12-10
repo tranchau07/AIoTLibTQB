@@ -29,6 +29,8 @@ public class RoomUpdateRequest {
     @Min(value = 0, message = "INVALID_PARAMETER")
     Integer capacity;
 
+    Boolean clearCapacity;
+
     String description;
 
     @DecimalMin(value = "0.0", message = "INVALID_PARAMETER")

@@ -238,11 +238,8 @@ public class AlertServiceImpl implements AlertService {
                 .toList();
 
         int pageSize = pageable.getPageSize() > 0 ? pageable.getPageSize() : 10;
-        int totalPages = (int) Math.ceil((double) totalElements / pageSize);
-        if (totalPages == 0) {
-            totalPages = 1;
-        }
-        boolean last = pageable.getPageNumber() >= totalPages - 1;
+        int totalPages = totalElements == 0 ? 0 : (int) Math.ceil((double) totalElements / pageSize);
+        boolean last = totalPages == 0 || pageable.getPageNumber() >= totalPages - 1;
 
         return PageResponse.<AlertResponse>builder()
                 .content(content)
@@ -257,6 +254,19 @@ public class AlertServiceImpl implements AlertService {
     @Override
     public long getUnreadCount() {
         Query query = Query.query(Criteria.where("status").is(AlertStatus.FIRING));
+        applyZoneCriteria(query, resolveZoneAccessScope());
+        return mongoTemplate.count(query, Alert.class);
+    }
+
+    @Override
+    public long getUnassignedCount() {
+        Query query = Query.query(new Criteria().andOperator(
+                Criteria.where("status").ne(AlertStatus.RESOLVED),
+                new Criteria().orOperator(
+                        Criteria.where("assignedTo").is(null),
+                        Criteria.where("assignedTo").is("")
+                )
+        ));
         applyZoneCriteria(query, resolveZoneAccessScope());
         return mongoTemplate.count(query, Alert.class);
     }
@@ -403,7 +413,7 @@ public class AlertServiceImpl implements AlertService {
             if (current.getStatus() == AlertStatus.RESOLVED
                     || current.getWorkflowStatus() == AlertWorkflowStatus.RESOLVED) {
                 if (requestedWf != null && requestedWf != AlertWorkflowStatus.RESOLVED) {
-                    return AlertRuleEngine.toAlertResponse(current);
+                    throw new AppException(ErrorCode.RESOURCE_CONFLICT);
                 }
                 boolean logChanged = false;
                 if (safeRequest.getResolutionTag() != null) {
@@ -446,9 +456,10 @@ public class AlertServiceImpl implements AlertService {
                     : (current.getStatus() == AlertStatus.ACKNOWLEDGED
                             ? AlertWorkflowStatus.ACKNOWLEDGED
                             : AlertWorkflowStatus.NEW);
-            AlertWorkflowStatus targetWf = requestedWf != null
-                    ? (workflowOrder(requestedWf) >= workflowOrder(currentWf) ? requestedWf : currentWf)
-                    : currentWf;
+            if (requestedWf != null && workflowOrder(requestedWf) < workflowOrder(currentWf)) {
+                throw new AppException(ErrorCode.RESOURCE_CONFLICT);
+            }
+            AlertWorkflowStatus targetWf = requestedWf != null ? requestedWf : currentWf;
 
             if (safeRequest.getAssignedTo() != null) {
                 String trimmedAssignee = safeRequest.getAssignedTo().trim();
@@ -492,7 +503,7 @@ public class AlertServiceImpl implements AlertService {
                 if (current.getInProgressAt() == null) {
                     current.setInProgressAt(now);
                 }
-                becameInProgress = true;
+                becameInProgress = currentWf != AlertWorkflowStatus.IN_PROGRESS;
             } else if (targetWf == AlertWorkflowStatus.RESOLVED) {
                 current.setStatus(AlertStatus.RESOLVED);
                 current.setResolvedAt(now);

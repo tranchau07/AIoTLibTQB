@@ -12,7 +12,9 @@ import java.util.Set;
 @AllArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class RoleRequest {
-    @NotBlank(message = "ROLE_NAME_REQUIRED")
+    public interface Create {}
+
+    @NotBlank(groups = Create.class, message = "ROLE_NAME_REQUIRED")
     String name;
     String description;
     Set<String> permissions;

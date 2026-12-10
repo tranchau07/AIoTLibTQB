@@ -12,11 +12,11 @@ import lombok.experimental.FieldDefaults;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class PasswordChangeRequest {
 
-    @NotBlank(message = "PASSWORD_REQUIRED")
-    @Size(max = 72, message = "PASSWORD_INVALID")
+    @NotBlank(message = "OLD_PASSWORD_REQUIRED")
+    @Size(max = 72, message = "PASSWORD_TOO_LONG")
     String oldPassword;
 
-    @NotBlank(message = "PASSWORD_REQUIRED")
-    @Size(min = 8, max = 72, message = "PASSWORD_INVALID")
+    @NotBlank(message = "NEW_PASSWORD_REQUIRED")
+    @Size(min = 8, message = "PASSWORD_INVALID")
     String newPassword;
 }

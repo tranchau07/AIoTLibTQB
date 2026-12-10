@@ -77,11 +77,14 @@ public class TelemetryService {
     }
 
     private static final Duration MAX_HISTORY_WINDOW = Duration.ofHours(24);
-    private static final int MAX_HISTORY_RECORDS = 2000;
+    public static final int MAX_HISTORY_RECORDS = 2000;
+    private static final Duration RAW_RETENTION_WINDOW = Duration.ofDays(90);
     private static final Duration AGGREGATION_MAX_TIME = Duration.ofSeconds(10);
     private static final Duration HOURLY_ROLLUP_ROUTING_THRESHOLD = Duration.ofDays(7);
     private static final Duration HOURLY_LIVE_TAIL_WINDOW = Duration.ofHours(2);
     private static final Duration DAILY_LIVE_TAIL_WINDOW = Duration.ofDays(2);
+
+    public record HistorySlice(List<TelemetryResponse> records, boolean truncated) {}
 
     @PreAuthorize("hasAuthority('READ_SENSOR_DATA')")
     public TelemetryResponse getLatestByDeviceId(String deviceId) {
@@ -151,6 +154,11 @@ public class TelemetryService {
 
     @PreAuthorize("hasAuthority('READ_SENSOR_DETAIL')")
     public List<TelemetryResponse> getHistoryByDeviceId(String deviceId, Instant start, Instant end) {
+        return getHistoryByDeviceIdWithMeta(deviceId, start, end).records();
+    }
+
+    @PreAuthorize("hasAuthority('READ_SENSOR_DETAIL')")
+    public HistorySlice getHistoryByDeviceIdWithMeta(String deviceId, Instant start, Instant end) {
         Device device = deviceRepository != null ? deviceRepository.findById(deviceId).orElse(null) : null;
         resolveZoneAccess().assertDevice(device);
         if (start != null && end != null && start.isAfter(end)) {
@@ -162,15 +170,23 @@ public class TelemetryService {
             throw new AppException(ErrorCode.INVALID_TIME_RANGE);
         }
 
-        return telemetryRepository.findByMetadataDeviceIdAndTimestampBetweenOrderByTimestampDesc(
-                        deviceId, actualStart, actualEnd, PageRequest.of(0, MAX_HISTORY_RECORDS))
+        List<TelemetryRecord> fetched = telemetryRepository.findByMetadataDeviceIdAndTimestampBetweenOrderByTimestampDesc(
+                deviceId, actualStart, actualEnd, PageRequest.of(0, MAX_HISTORY_RECORDS + 1));
+        boolean truncated = fetched.size() > MAX_HISTORY_RECORDS;
+        List<TelemetryResponse> records = (truncated ? fetched.subList(0, MAX_HISTORY_RECORDS) : fetched)
                 .stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
+        return new HistorySlice(records, truncated);
     }
 
     @PreAuthorize("hasAuthority('READ_SENSOR_DETAIL')")
     public List<TelemetryResponse> getHistoryByRoomId(String roomId, Instant start, Instant end) {
+        return getHistoryByRoomIdWithMeta(roomId, start, end).records();
+    }
+
+    @PreAuthorize("hasAuthority('READ_SENSOR_DETAIL')")
+    public HistorySlice getHistoryByRoomIdWithMeta(String roomId, Instant start, Instant end) {
         resolveZoneAccess().assertRoom(roomId);
         if (start != null && end != null && start.isAfter(end)) {
             throw new AppException(ErrorCode.INVALID_TIME_RANGE);
@@ -181,11 +197,14 @@ public class TelemetryService {
             throw new AppException(ErrorCode.INVALID_TIME_RANGE);
         }
 
-        return telemetryRepository.findByMetadataRoomIdAndTimestampBetweenOrderByTimestampDesc(
-                        roomId, actualStart, actualEnd, PageRequest.of(0, MAX_HISTORY_RECORDS))
+        List<TelemetryRecord> fetched = telemetryRepository.findByMetadataRoomIdAndTimestampBetweenOrderByTimestampDesc(
+                roomId, actualStart, actualEnd, PageRequest.of(0, MAX_HISTORY_RECORDS + 1));
+        boolean truncated = fetched.size() > MAX_HISTORY_RECORDS;
+        List<TelemetryResponse> records = (truncated ? fetched.subList(0, MAX_HISTORY_RECORDS) : fetched)
                 .stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
+        return new HistorySlice(records, truncated);
     }
 
     public record IntervalConfig(String unit, int binSize, long intervalSeconds) {}
@@ -218,9 +237,13 @@ public class TelemetryService {
 
         IntervalConfig config = resolveIntervalConfig(interval);
 
-        long durationSeconds = Duration.between(start, end).toSeconds();
-        long bucketCount = (durationSeconds + config.intervalSeconds() - 1) / config.intervalSeconds();
-        if (bucketCount > 1000) {
+        long startBucketIndex = Math.floorDiv(start.getEpochSecond(), config.intervalSeconds());
+        long endBucketIndex = Math.floorDiv(end.getEpochSecond(), config.intervalSeconds());
+        boolean alignedEndBoundary = end.getEpochSecond() % config.intervalSeconds() == 0 && end.getNano() == 0;
+        long alignedBucketCount = alignedEndBoundary
+                ? Math.max(1L, endBucketIndex - startBucketIndex)
+                : (endBucketIndex - startBucketIndex) + 1L;
+        if (alignedBucketCount > 1000) {
             throw new AppException(ErrorCode.TOO_MANY_BUCKETS);
         }
 
@@ -242,28 +265,56 @@ public class TelemetryService {
             Instant end) {
         Instant now = Instant.now();
 
+        Instant rawRetentionCutoff = now.minus(RAW_RETENTION_WINDOW);
+
         if ("1d".equals(normalizedInterval)) {
-            List<BucketDataPoint> rollupPoints = queryDailyRollup(roomId, start, end);
+            Instant alignedStart = start.truncatedTo(ChronoUnit.DAYS);
+            List<BucketDataPoint> rollupPoints = queryDailyRollup(roomId, alignedStart, end);
             if (!rollupPoints.isEmpty()) {
-                Instant tailBoundary = now.minus(DAILY_LIVE_TAIL_WINDOW).truncatedTo(ChronoUnit.DAYS);
-                if (end.isAfter(tailBoundary)) {
-                    Instant tailStart = start.isAfter(tailBoundary) ? start : tailBoundary;
-                    List<BucketDataPoint> tailPoints = queryRawBuckets(roomId, config, tailStart, end);
-                    return mergeBucketPoints(rollupPoints, tailPoints);
+                List<BucketDataPoint> combined = rollupPoints;
+                Instant earliestRollup = rollupPoints.get(0).getBucketTime();
+                if (earliestRollup != null && earliestRollup.isAfter(alignedStart)
+                        && alignedStart.isAfter(rawRetentionCutoff)) {
+                    List<BucketDataPoint> leadingRaw = queryRawBuckets(roomId, config, start, earliestRollup.minusMillis(1));
+                    combined = mergeBucketPoints(leadingRaw, combined);
                 }
-                return rollupPoints;
+                Instant latestRollup = rollupPoints.get(rollupPoints.size() - 1).getBucketTime();
+                Instant tailBoundary = now.minus(DAILY_LIVE_TAIL_WINDOW).truncatedTo(ChronoUnit.DAYS);
+                Instant effectiveTailStart = (latestRollup != null && latestRollup.plus(1, ChronoUnit.DAYS).isBefore(tailBoundary)
+                        && latestRollup.isAfter(rawRetentionCutoff))
+                        ? latestRollup.plus(1, ChronoUnit.DAYS)
+                        : tailBoundary;
+                if (end.isAfter(effectiveTailStart)) {
+                    Instant tailStart = start.isAfter(effectiveTailStart) ? start : effectiveTailStart;
+                    List<BucketDataPoint> tailPoints = queryRawBuckets(roomId, config, tailStart, end);
+                    return mergeBucketPoints(combined, tailPoints);
+                }
+                return combined;
             }
         } else if ("1h".equals(normalizedInterval)
                 && start.isBefore(now.minus(HOURLY_ROLLUP_ROUTING_THRESHOLD))) {
-            List<BucketDataPoint> rollupPoints = queryHourlyRollup(roomId, start, end);
+            Instant alignedStart = start.truncatedTo(ChronoUnit.HOURS);
+            List<BucketDataPoint> rollupPoints = queryHourlyRollup(roomId, alignedStart, end);
             if (!rollupPoints.isEmpty()) {
-                Instant tailBoundary = now.minus(HOURLY_LIVE_TAIL_WINDOW).truncatedTo(ChronoUnit.HOURS);
-                if (end.isAfter(tailBoundary)) {
-                    Instant tailStart = start.isAfter(tailBoundary) ? start : tailBoundary;
-                    List<BucketDataPoint> tailPoints = queryRawBuckets(roomId, config, tailStart, end);
-                    return mergeBucketPoints(rollupPoints, tailPoints);
+                List<BucketDataPoint> combined = rollupPoints;
+                Instant earliestRollup = rollupPoints.get(0).getBucketTime();
+                if (earliestRollup != null && earliestRollup.isAfter(alignedStart)
+                        && alignedStart.isAfter(rawRetentionCutoff)) {
+                    List<BucketDataPoint> leadingRaw = queryRawBuckets(roomId, config, start, earliestRollup.minusMillis(1));
+                    combined = mergeBucketPoints(leadingRaw, combined);
                 }
-                return rollupPoints;
+                Instant latestRollup = rollupPoints.get(rollupPoints.size() - 1).getBucketTime();
+                Instant tailBoundary = now.minus(HOURLY_LIVE_TAIL_WINDOW).truncatedTo(ChronoUnit.HOURS);
+                Instant effectiveTailStart = (latestRollup != null && latestRollup.plus(1, ChronoUnit.HOURS).isBefore(tailBoundary)
+                        && latestRollup.isAfter(rawRetentionCutoff))
+                        ? latestRollup.plus(1, ChronoUnit.HOURS)
+                        : tailBoundary;
+                if (end.isAfter(effectiveTailStart)) {
+                    Instant tailStart = start.isAfter(effectiveTailStart) ? start : effectiveTailStart;
+                    List<BucketDataPoint> tailPoints = queryRawBuckets(roomId, config, tailStart, end);
+                    return mergeBucketPoints(combined, tailPoints);
+                }
+                return combined;
             }
         }
 

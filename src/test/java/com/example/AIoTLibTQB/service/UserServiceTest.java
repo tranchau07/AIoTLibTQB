@@ -319,10 +319,24 @@ class UserServiceTest {
     class DeleteTests {
 
         @Test
-        @DisplayName("Xóa user → gọi repository.deleteById đúng 1 lần")
+        @DisplayName("Xóa user → kiểm tra tồn tại rồi gọi repository.deleteById đúng 1 lần")
         void deleteById_callsRepository() {
+            User target = buildUser("id-001", "bob", true);
+            when(userRepository.findById("id-001")).thenReturn(Optional.of(target));
             userService.deleteById("id-001");
             verify(userRepository, times(1)).deleteById("id-001");
+        }
+
+        @Test
+        @DisplayName("Xóa user không tồn tại → ném USER_DID_NOT_EXIST")
+        void deleteById_notFound_throwsUserDidNotExist() {
+            when(userRepository.findById("missing-id")).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> userService.deleteById("missing-id"))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.USER_DID_NOT_EXIST);
+            verify(userRepository, never()).deleteById(anyString());
         }
     }
 

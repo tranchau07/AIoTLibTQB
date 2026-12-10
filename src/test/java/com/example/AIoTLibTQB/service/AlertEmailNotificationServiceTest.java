@@ -107,8 +107,9 @@ class AlertEmailNotificationServiceTest {
         );
 
         Permission viewAllZones = Permission.builder().name("VIEW_ALL_ZONES").build();
-        Role adminRole = Role.builder().name("ADMIN").permissions(Set.of(viewAllZones)).build();
-        Role libRole = Role.builder().name("LIBRARIAN").build();
+        Permission viewAlerts = Permission.builder().name("VIEW_ALERTS").build();
+        Role adminRole = Role.builder().name("ADMIN").permissions(Set.of(viewAllZones, viewAlerts)).build();
+        Role libRole = Role.builder().name("LIBRARIAN").permissions(Set.of(viewAlerts)).build();
         Role deviceRole = Role.builder().name("DEVICE").build();
 
         adminUser = User.builder()

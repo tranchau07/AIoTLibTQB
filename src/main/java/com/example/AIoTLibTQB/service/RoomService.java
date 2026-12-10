@@ -37,6 +37,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -316,6 +317,14 @@ public class RoomService {
                 .collect(Collectors.toList());
     }
 
+    @Autowired(required = false)
+    @lombok.experimental.NonFinal
+    DeviceMetadataCache deviceMetadataCache;
+
+    public void setDeviceMetadataCache(DeviceMetadataCache deviceMetadataCache) {
+        this.deviceMetadataCache = deviceMetadataCache;
+    }
+
     @PreAuthorize("hasAuthority('MANAGE_ZONES')")
     public RoomResponse update(String id, RoomUpdateRequest request) {
         if (request == null) {
@@ -330,6 +339,7 @@ public class RoomService {
 
         Room room = findRoomById(id);
         assertRoomAccess(room);
+        String previousZoneId = room.getZoneId();
 
         if (request.getZoneId() != null && !request.getZoneId().isBlank()) {
             String normalizedZone = request.getZoneId().trim();
@@ -341,6 +351,8 @@ public class RoomService {
         }
         if (request.getPublicVisible() != null) {
             room.setPublicVisible(request.getPublicVisible());
+        } else if (request.getType() == RoomType.BOOK_STORAGE) {
+            room.setPublicVisible(false);
         }
         if (request.getStructuralColumns() != null) {
             room.setStructuralColumns(request.getStructuralColumns());
@@ -352,11 +364,14 @@ public class RoomService {
         if (request.getFloor() != null) {
             room.setFloor(request.getFloor());
         }
-        if (request.getCapacity() != null) {
+        if (Boolean.TRUE.equals(request.getClearCapacity())) {
+            room.setCapacity(null);
+        } else if (request.getCapacity() != null) {
             room.setCapacity(request.getCapacity());
         }
         if (request.getDescription() != null) {
-            room.setDescription(request.getDescription());
+            String trimmedDesc = request.getDescription().trim();
+            room.setDescription(trimmedDesc.isEmpty() ? null : trimmedDesc);
         }
         if (request.getTargetComfortScore() != null) {
             room.setTargetComfortScore(request.getTargetComfortScore());
@@ -369,6 +384,20 @@ public class RoomService {
         }
 
         Room updated = roomRepository.save(room);
+        if (updated.getZoneId() != null && !Objects.equals(previousZoneId, updated.getZoneId()) && deviceRepository != null) {
+            List<com.example.AIoTLibTQB.document.Device> roomDevices = deviceRepository.findByRoomId(id);
+            if (roomDevices != null) {
+                for (com.example.AIoTLibTQB.document.Device dev : roomDevices) {
+                    if (dev != null && !updated.getZoneId().equals(dev.getZoneId())) {
+                        dev.setZoneId(updated.getZoneId());
+                        deviceRepository.save(dev);
+                        if (deviceMetadataCache != null && dev.getHardwareId() != null) {
+                            deviceMetadataCache.invalidate(dev.getHardwareId());
+                        }
+                    }
+                }
+            }
+        }
         if (comfortScoreService != null) {
             comfortScoreService.invalidateRoomTypeCache(id);
         }
@@ -483,7 +512,10 @@ public class RoomService {
         if (merged.getTempMin() != null && merged.getTempMax() != null && merged.getTempMin() >= merged.getTempMax()) {
             throw new AppException(ErrorCode.INVALID_PARAMETER);
         }
-        if (merged.getHumidityMin() != null && merged.getHumidityMax() != null && merged.getHumidityMin() >= merged.getHumidityMax()) {
+        Double effectiveHumMin = merged.getHumidityMin() != null ? merged.getHumidityMin() : base.getHumidityMin();
+        Double effectiveHumMax = merged.getHumidityMax() != null ? merged.getHumidityMax() : base.getHumidityMax();
+        if ((merged.getHumidityMin() != null || merged.getHumidityMax() != null)
+                && effectiveHumMin != null && effectiveHumMax != null && effectiveHumMin >= effectiveHumMax) {
             throw new AppException(ErrorCode.INVALID_PARAMETER);
         }
         if (merged.getNoiseAvgMax() != null && merged.getNoisePeakMax() != null && merged.getNoiseAvgMax() >= merged.getNoisePeakMax()) {
@@ -556,6 +588,15 @@ public class RoomService {
             String roomId,
             RoomFurnitureUpdateRequest request,
             String operatorUsername) {
+        return updateFurnitureLayout(roomId, request, operatorUsername, true);
+    }
+
+    @PreAuthorize("hasAnyAuthority('EDIT_FURNITURE', 'MANAGE_ZONES')")
+    public RoomFurnitureResponse updateFurnitureLayout(
+            String roomId,
+            RoomFurnitureUpdateRequest request,
+            String operatorUsername,
+            boolean includeSensitive) {
         if (request == null || request.getItems() == null) {
             throw new AppException(ErrorCode.INVALID_REQUEST_PAYLOAD);
         }
@@ -566,6 +607,19 @@ public class RoomService {
         RoomFurnitureLayout existing = roomFurnitureLayoutRepository != null
                 ? roomFurnitureLayoutRepository.findByRoomId(roomId).orElse(null)
                 : null;
+
+        if (!includeSensitive && existing != null && existing.getItems() != null) {
+            Set<String> incomingIds = sanitizedItems.stream()
+                    .map(FurnitureItemDoc::getId)
+                    .collect(Collectors.toSet());
+            for (FurnitureItemDoc prev : existing.getItems()) {
+                if (prev != null && "IOT_NODE".equalsIgnoreCase(prev.getTypeId())
+                        && prev.getId() != null && !incomingIds.contains(prev.getId())) {
+                    sanitizedItems.add(prev);
+                    incomingIds.add(prev.getId());
+                }
+            }
+        }
 
         Long requestedExpectedVersion = request.getExpectedVersion();
         Long previousVersionObj = existing != null ? existing.getVersion() : null;
@@ -584,7 +638,7 @@ public class RoomService {
                 ? operatorUsername.trim()
                 : "system";
         Long nextAuditVersion = isUpdate
-                ? ((previousVersionObj != null ? previousVersionObj : 0L) + 1L)
+                ? (previousVersionObj != null ? previousVersionObj + 1L : 0L)
                 : 0L;
 
         String summary = (request.getChangeNote() != null && !request.getChangeNote().isBlank())
@@ -618,7 +672,7 @@ public class RoomService {
         target.setAuditHistory(history);
 
         if (roomFurnitureLayoutRepository == null) {
-            return toFurnitureResponse(target, nextAuditVersion, true);
+            return toFurnitureResponse(target, nextAuditVersion, includeSensitive);
         }
 
         try {
@@ -638,7 +692,7 @@ public class RoomService {
             }
             log.info("Furniture layout updated for room '{}' ({}): version={}, items={}, by={}",
                     room.getCode(), roomId, resolvedVersion, sanitizedItems.size(), actor);
-            return toFurnitureResponse(effective, resolvedVersion, true);
+            return toFurnitureResponse(effective, resolvedVersion, includeSensitive);
         } catch (OptimisticLockingFailureException | DuplicateKeyException ex) {
             throw new AppException(ErrorCode.FURNITURE_VERSION_CONFLICT);
         }
@@ -649,6 +703,7 @@ public class RoomService {
                 ? room.getStructuralColumns()
                 : TqbPresetColumnsRegistry.getColumnsForRoomCode(room.getCode());
         List<FurnitureItemDoc> normalized = new ArrayList<>(rawItems.size());
+        Set<String> seenIds = new HashSet<>();
         for (FurnitureItemDoc raw : rawItems) {
             if (raw == null || raw.getId() == null || raw.getId().isBlank()
                     || raw.getTypeId() == null || raw.getTypeId().isBlank()
@@ -656,14 +711,20 @@ public class RoomService {
                     || raw.getWidthM() == null || raw.getDepthM() == null
                     || !Double.isFinite(raw.getX()) || !Double.isFinite(raw.getY())
                     || !Double.isFinite(raw.getWidthM()) || !Double.isFinite(raw.getDepthM())
-                    || raw.getWidthM() < 0.1 || raw.getDepthM() < 0.1) {
+                    || raw.getX() < 0.0 || raw.getX() > 1.0
+                    || raw.getY() < 0.0 || raw.getY() > 1.0
+                    || raw.getWidthM() < 0.1 || raw.getWidthM() > 25.0
+                    || raw.getDepthM() < 0.1 || raw.getDepthM() > 25.0
+                    || (raw.getRotationDeg() != null && !Double.isFinite(raw.getRotationDeg()))) {
                 throw new AppException(ErrorCode.INVALID_REQUEST_PAYLOAD);
             }
-            double rot = (raw.getRotationDeg() != null && Double.isFinite(raw.getRotationDeg()))
-                    ? raw.getRotationDeg()
-                    : 0.0;
+            String trimmedId = raw.getId().trim();
+            if (!seenIds.add(trimmedId)) {
+                throw new AppException(ErrorCode.INVALID_REQUEST_PAYLOAD);
+            }
+            double rot = raw.getRotationDeg() != null ? raw.getRotationDeg() : 0.0;
             FurnitureItemDoc item = FurnitureItemDoc.builder()
-                    .id(raw.getId().trim())
+                    .id(trimmedId)
                     .typeId(raw.getTypeId().trim().toUpperCase())
                     .label(raw.getLabel() != null ? raw.getLabel().trim() : "")
                     .x(raw.getX())
@@ -711,10 +772,10 @@ public class RoomService {
 
         return RoomFurnitureResponse.builder()
                 .roomId(layout.getRoomId())
-                .version(resolvedVersion)
+                .version(includeSensitive ? resolvedVersion : null)
                 .items(visibleItems)
                 .updatedBy(includeSensitive ? layout.getUpdatedBy() : null)
-                .updatedAt(layout.getUpdatedAt())
+                .updatedAt(includeSensitive ? layout.getUpdatedAt() : null)
                 .auditHistory(history)
                 .build();
     }

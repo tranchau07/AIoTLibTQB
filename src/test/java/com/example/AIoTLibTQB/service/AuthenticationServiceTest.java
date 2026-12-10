@@ -124,7 +124,7 @@ class AuthenticationServiceTest {
         }
 
         @Test
-        @DisplayName("User không tồn tại → USER_DID_NOT_EXIST")
+        @DisplayName("User không tồn tại → UNAUTHENTICATED chống dò tài khoản")
         void login_userNotFound_throwsException() {
             when(userRepository.findByUsername("ghost")).thenReturn(Optional.empty());
             AuthenticationRequest request = new AuthenticationRequest("ghost", "pass");
@@ -132,7 +132,7 @@ class AuthenticationServiceTest {
             assertThatThrownBy(() -> authenticationService.authenticate(request))
                     .isInstanceOf(AppException.class)
                     .extracting(e -> ((AppException) e).getErrorCode())
-                    .isEqualTo(ErrorCode.USER_DID_NOT_EXIST);
+                    .isEqualTo(ErrorCode.UNAUTHENTICATED);
         }
 
         @Test

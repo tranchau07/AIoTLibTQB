@@ -26,10 +26,12 @@ public class PublicRoomStatusResponse {
     Integer capacity;
     RoomType type;
     List<Point2D> boundaryPolygon;
+    List<Point2D> structuralColumns;
 
     Instant timestamp;
     AcousticMetrics acoustics;
     AirQualityMetrics airQuality;
     EnvironmentMetrics environment;
     ComfortScoreRecord comfortScore;
+    Boolean stale;
 }

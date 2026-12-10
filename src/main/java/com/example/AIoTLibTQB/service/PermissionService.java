@@ -14,6 +14,7 @@ import lombok.experimental.FieldDefaults;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -25,10 +26,15 @@ public class PermissionService {
     PermissionMapper permissionMapper;
 
     public PermissionResponse create(PermissionRequest request) {
-        if (permissionRepository.existsById(request.getName())) {
+        String normalizedName = request.getName() != null ? request.getName().trim().toUpperCase(Locale.ROOT) : "";
+        if (normalizedName.isEmpty()) {
+            throw new AppException(ErrorCode.PERMISSION_NAME_REQUIRED);
+        }
+        if (permissionRepository.existsById(normalizedName)) {
             throw new AppException(ErrorCode.PERMISSION_EXISTED);
         }
         Permission permission = permissionMapper.toPermission(request);
+        permission.setName(normalizedName);
         return permissionMapper.toPermissionResponse(permissionRepository.save(permission));
     }
 
@@ -37,12 +43,13 @@ public class PermissionService {
     }
 
     public void delete(String name) {
-        if (!permissionRepository.existsById(name)) {
+        String normalizedName = name != null ? name.trim().toUpperCase(Locale.ROOT) : "";
+        if (!permissionRepository.existsById(normalizedName)) {
             throw new AppException(ErrorCode.PERMISSION_NOT_EXISTED);
         }
-        if (roleRepository.existsByPermissionsName(name)) {
+        if (roleRepository.existsByPermissionsName(normalizedName)) {
             throw new AppException(ErrorCode.PERMISSION_IN_USE);
         }
-        permissionRepository.deleteById(name);
+        permissionRepository.deleteById(normalizedName);
     }
 }

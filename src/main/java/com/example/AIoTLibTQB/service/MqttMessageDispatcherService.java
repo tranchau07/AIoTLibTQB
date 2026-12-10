@@ -20,23 +20,35 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
-import org.springframework.integration.StaticMessageHeaderAccessor;
+import org.springframework.integration.IntegrationMessageHeaderAccessor;
 import org.springframework.integration.acks.AcknowledgmentCallback;
+import org.springframework.integration.acks.SimpleAcknowledgment;
 import org.springframework.integration.annotation.ServiceActivator;
+import org.springframework.integration.mqtt.inbound.MqttPahoMessageDrivenChannelAdapter;
 import org.springframework.integration.mqtt.support.MqttHeaders;
 import org.springframework.messaging.Message;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HexFormat;
+import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -71,14 +83,42 @@ public class MqttMessageDispatcherService {
         this.latestTelemetryCache = latestTelemetryCache;
     }
 
+    @Autowired(required = false)
+    @lombok.experimental.NonFinal
+    ObjectProvider<MqttPahoMessageDrivenChannelAdapter> mqttInboundAdapterProvider;
+
+    public void setMqttInboundAdapterProvider(ObjectProvider<MqttPahoMessageDrivenChannelAdapter> mqttInboundAdapterProvider) {
+        this.mqttInboundAdapterProvider = mqttInboundAdapterProvider;
+    }
+
     private static final Duration LAST_SEEN_THROTTLE_WINDOW = Duration.ofSeconds(30);
     private static final Duration STALE_ALERT_EVALUATION_THRESHOLD = Duration.ofSeconds(60);
     private static final Duration TELEMETRY_DEDUP_WINDOW = Duration.ofSeconds(60);
+    private static final Duration LWT_RECENT_ACTIVITY_GUARD = Duration.ofSeconds(5);
+    private static final Duration RECONNECT_COOLDOWN = Duration.ofSeconds(15);
+    private static final int UNACKED_RECONNECT_THRESHOLD = 10;
     private static final int MONGO_WRITE_PERMITS = 30;
     private static final long MONGO_ACQUIRE_TIMEOUT_MS = 3000;
     private static final int MAX_LOG_PAYLOAD_LENGTH = 256;
     private static final long MQTT_DEVICE_BURST_CAPACITY = 60;
     private static final long MQTT_DEVICE_REFILL_PER_SEC = 10;
+
+    @lombok.experimental.PackagePrivate
+    final AtomicInteger unackedInflightCount = new AtomicInteger(0);
+
+    @lombok.experimental.PackagePrivate
+    final AtomicBoolean reconnectInProgress = new AtomicBoolean(false);
+
+    @lombok.experimental.PackagePrivate
+    final AtomicReference<Instant> lastReconnectAttemptAt = new AtomicReference<>(null);
+
+    public int getUnackedInflightCount() {
+        return unackedInflightCount.get();
+    }
+
+    public void resetUnackedInflightCount() {
+        unackedInflightCount.set(0);
+    }
 
     @lombok.experimental.PackagePrivate
     Cache<String, Instant> lastSeenThrottleCache = Caffeine.newBuilder()
@@ -101,57 +141,104 @@ public class MqttMessageDispatcherService {
     @lombok.experimental.PackagePrivate
     final Semaphore mongoWriteSemaphore = new Semaphore(MONGO_WRITE_PERMITS, true);
 
-    private static final Pattern STATUS_TOPIC_PATTERN = Pattern.compile("^devices/([^/]+)/status$");
-    private static final Pattern TELEMETRY_TOPIC_PATTERN = Pattern.compile("^devices/([^/]+)/telemetry$");
+    private static final Pattern STATUS_TOPIC_PATTERN = Pattern.compile("^devices/([A-Za-z0-9_.-]{3,64})/status$");
+    private static final Pattern TELEMETRY_TOPIC_PATTERN = Pattern.compile("^devices/([A-Za-z0-9_.-]{3,64})/telemetry$");
 
     @ServiceActivator(inputChannel = "mqttInboundChannel")
     public void dispatch(Message<?> message) {
-        AcknowledgmentCallback ack = StaticMessageHeaderAccessor.getAcknowledgmentCallback(message);
-        String topic = (String) message.getHeaders().get(MqttHeaders.RECEIVED_TOPIC);
-        Object rawPayload = message.getPayload();
-
-        if (topic == null || rawPayload == null) {
-            log.warn("Received MQTT message without topic or payload: {}", message);
-            acknowledgeIfPresent(ack);
-            return;
-        }
-
-        String payloadStr = (rawPayload instanceof byte[])
-                ? new String((byte[]) rawPayload, StandardCharsets.UTF_8)
-                : rawPayload.toString();
-
+        String traceId = "mqtt-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        MDC.put("traceId", traceId);
+        Object ack = null;
         boolean shouldAck = true;
         try {
-            Matcher statusMatcher = STATUS_TOPIC_PATTERN.matcher(topic);
-            if (statusMatcher.matches()) {
-                String topicHardwareId = statusMatcher.group(1);
-                shouldAck = handleStatusMessage(topicHardwareId, payloadStr);
+            ack = message.getHeaders().get(IntegrationMessageHeaderAccessor.ACKNOWLEDGMENT_CALLBACK);
+            String topic = (String) message.getHeaders().get(MqttHeaders.RECEIVED_TOPIC);
+            Object rawPayload = message.getPayload();
+
+            if (topic == null || rawPayload == null) {
+                log.warn("Received MQTT message without topic or payload: {}", message);
                 return;
             }
 
-            Matcher telemetryMatcher = TELEMETRY_TOPIC_PATTERN.matcher(topic);
-            if (telemetryMatcher.matches()) {
-                String topicHardwareId = telemetryMatcher.group(1);
-                shouldAck = handleTelemetryMessage(topicHardwareId, payloadStr);
-                return;
+            String payloadStr = (rawPayload instanceof byte[])
+                    ? new String((byte[]) rawPayload, StandardCharsets.UTF_8)
+                    : rawPayload.toString();
+
+            try {
+                Matcher statusMatcher = STATUS_TOPIC_PATTERN.matcher(topic);
+                if (statusMatcher.matches()) {
+                    String topicHardwareId = statusMatcher.group(1);
+                    shouldAck = handleStatusMessage(topicHardwareId, payloadStr);
+                    return;
+                }
+
+                Matcher telemetryMatcher = TELEMETRY_TOPIC_PATTERN.matcher(topic);
+                if (telemetryMatcher.matches()) {
+                    String topicHardwareId = telemetryMatcher.group(1);
+                    shouldAck = handleTelemetryMessage(topicHardwareId, payloadStr);
+                    return;
+                }
+
+                log.debug("Ignored unrecognized MQTT topic: {}", topic);
+
+            } catch (Exception e) {
+                shouldAck = false;
+                log.error("Failed to parse/process MQTT message from topic '{}': payload='{}', error: {}",
+                        topic, truncateForLog(payloadStr), e.getMessage(), e);
             }
-
-            log.debug("Ignored unrecognized MQTT topic: {}", topic);
-
-        } catch (Exception e) {
-            shouldAck = false;
-            log.error("Failed to parse/process MQTT message from topic '{}': payload='{}', error: {}",
-                    topic, truncateForLog(payloadStr), e.getMessage(), e);
         } finally {
             if (shouldAck) {
                 acknowledgeIfPresent(ack);
+            } else if (isAcknowledgmentHeader(ack)) {
+                int unacked = unackedInflightCount.incrementAndGet();
+                if (unacked >= UNACKED_RECONNECT_THRESHOLD) {
+                    triggerAdapterReconnectAsync(unacked);
+                }
             }
+            MDC.remove("traceId");
         }
     }
 
-    private void acknowledgeIfPresent(AcknowledgmentCallback ack) {
-        if (ack != null) {
-            ack.acknowledge();
+    private void triggerAdapterReconnectAsync(int unackedCount) {
+        if (mqttInboundAdapterProvider == null) {
+            return;
+        }
+        Instant now = Instant.now();
+        Instant lastAttempt = lastReconnectAttemptAt.get();
+        if (lastAttempt != null && Duration.between(lastAttempt, now).compareTo(RECONNECT_COOLDOWN) < 0) {
+            return;
+        }
+        if (!reconnectInProgress.compareAndSet(false, true)) {
+            return;
+        }
+        lastReconnectAttemptAt.set(now);
+        Thread.startVirtualThread(() -> {
+            try {
+                MqttPahoMessageDrivenChannelAdapter adapter = mqttInboundAdapterProvider.getIfAvailable();
+                if (adapter != null) {
+                    log.warn("Unacked MQTT inflight count reached {} (threshold={}); recycling MQTT inbound adapter to redeliver QoS 1 messages",
+                            unackedCount, UNACKED_RECONNECT_THRESHOLD);
+                    adapter.stop();
+                    adapter.start();
+                    unackedInflightCount.set(0);
+                }
+            } catch (Exception e) {
+                log.error("Failed to recycle MQTT inbound adapter after unacked inflight buildup: {}", e.getMessage(), e);
+            } finally {
+                reconnectInProgress.set(false);
+            }
+        });
+    }
+
+    private boolean isAcknowledgmentHeader(Object ack) {
+        return ack instanceof SimpleAcknowledgment || ack instanceof AcknowledgmentCallback;
+    }
+
+    private void acknowledgeIfPresent(Object ack) {
+        if (ack instanceof SimpleAcknowledgment simpleAck) {
+            simpleAck.acknowledge();
+        } else if (ack instanceof AcknowledgmentCallback ackCallback) {
+            ackCallback.acknowledge();
         }
     }
 
@@ -213,7 +300,9 @@ public class MqttMessageDispatcherService {
             if (metadata == null) {
                 log.info("Status received from unregistered device: hardwareId={}, status={}",
                         hardwareId, rawStatus);
-                discoveredDeviceService.recordDiscovered(hardwareId, null);
+                if (!isOffline) {
+                    discoveredDeviceService.recordDiscovered(hardwareId, null);
+                }
                 return true;
             }
 
@@ -223,17 +312,24 @@ public class MqttMessageDispatcherService {
                 return true;
             }
 
+            Instant now = Instant.now();
+            if (isOffline && isStaleOfflineStatus(hardwareId, statusPayload, now)) {
+                log.info("Ignored stale/out-of-order offline status for hardwareId={}, reason={}, ts={}",
+                        hardwareId, statusPayload.getReason(), statusPayload.getTimestamp());
+                return true;
+            }
+
             Query query = Query.query(Criteria.where("hardwareId").is(hardwareId));
             Update update = new Update();
 
             if (isOffline) {
                 update.set("connectionState", "OFFLINE");
-                update.set("lastOfflineAt", Instant.now());
+                update.set("lastOfflineAt", now);
                 lastSeenThrottleCache.invalidate(hardwareId);
             } else {
                 update.set("connectionState", "ONLINE");
-                update.set("lastSeenAt", Instant.now());
-                lastSeenThrottleCache.put(hardwareId, Instant.now());
+                update.set("lastSeenAt", now);
+                lastSeenThrottleCache.put(hardwareId, now);
             }
 
             if (statusPayload.getFirmwareVersion() != null && !statusPayload.getFirmwareVersion().isBlank()) {
@@ -246,23 +342,30 @@ public class MqttMessageDispatcherService {
                 log.info("Device status updated: hardwareId={}, status={}, reason={}",
                         hardwareId, rawStatus, statusPayload.getReason());
 
-                if (alertService != null) {
-                    if (isOffline) {
+                if (isOffline) {
+                    if (latestTelemetryCache != null && metadata.getRoomId() != null) {
+                        latestTelemetryCache.removeDeviceTelemetry(metadata.getRoomId(), metadata.getId());
+                    }
+                    if (deviceWatchdogService != null) {
+                        deviceWatchdogService.recordOfflineDevice(hardwareId);
+                    }
+                    if (alertService != null) {
                         alertService.triggerDeviceOfflineAlert(metadata.getId(), metadata.getHardwareId(), metadata.getRoomId(), metadata.getZoneId());
-                        if (deviceWatchdogService != null) {
-                            deviceWatchdogService.recordOfflineDevice(hardwareId);
-                        }
-                    } else {
-                        if (deviceWatchdogService != null) {
-                            deviceWatchdogService.removeOfflineDevice(hardwareId);
-                        }
+                    }
+                } else {
+                    if (deviceWatchdogService != null) {
+                        deviceWatchdogService.removeOfflineDevice(hardwareId);
+                    }
+                    if (alertService != null) {
                         alertService.resolveDeviceOfflineAlert(hardwareId);
                     }
                 }
             } else {
                 log.info("Status received from unregistered device: hardwareId={}, status={}",
                         hardwareId, rawStatus);
-                discoveredDeviceService.recordDiscovered(hardwareId, null);
+                if (!isOffline) {
+                    discoveredDeviceService.recordDiscovered(hardwareId, null);
+                }
             }
             return true;
 
@@ -318,7 +421,7 @@ public class MqttMessageDispatcherService {
                     || Duration.between(timestamp, now).compareTo(STALE_ALERT_EVALUATION_THRESHOLD) > 0;
 
             if (rawTimestamp != null && rawTimestamp > 0) {
-                dedupKey = hardwareId + ":" + timestamp.toEpochMilli();
+                dedupKey = hardwareId + ":" + timestamp.toEpochMilli() + ":" + computeShortPayloadHash(payloadStr);
                 if (telemetryDedupCache.asMap().putIfAbsent(dedupKey, Boolean.TRUE) != null) {
                     log.debug("Duplicate QoS 1 telemetry ignored: hardwareId={}, ts={}", hardwareId, timestamp);
                     dedupKey = null;
@@ -477,6 +580,37 @@ public class MqttMessageDispatcherService {
     private void invalidateDedup(String dedupKey) {
         if (dedupKey != null) {
             telemetryDedupCache.invalidate(dedupKey);
+        }
+    }
+
+    private boolean isStaleOfflineStatus(String hardwareId, StatusPayload statusPayload, Instant now) {
+        Instant recentSeen = lastSeenThrottleCache.getIfPresent(hardwareId);
+        if (recentSeen == null) {
+            return false;
+        }
+        Long rawTs = statusPayload.getTimestamp();
+        if (rawTs != null && rawTs > 0) {
+            Instant statusTs = rawTs >= 100_000_000_000L
+                    ? Instant.ofEpochMilli(rawTs)
+                    : Instant.ofEpochSecond(rawTs);
+            if (statusTs.isBefore(recentSeen)) {
+                return true;
+            }
+        }
+        String reason = statusPayload.getReason();
+        if (reason != null && reason.toLowerCase(Locale.ROOT).contains("lwt")) {
+            return Duration.between(recentSeen, now).compareTo(LWT_RECENT_ACTIVITY_GUARD) < 0;
+        }
+        return false;
+    }
+
+    private String computeShortPayloadHash(String payloadStr) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(payloadStr.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash, 0, 8);
+        } catch (NoSuchAlgorithmException e) {
+            return Integer.toHexString(payloadStr.hashCode());
         }
     }
 

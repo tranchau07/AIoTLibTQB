@@ -16,6 +16,6 @@ public class AuthenticationRequest {
     String username;
 
     @NotBlank(message = "PASSWORD_REQUIRED")
-    @Size(max = 72, message = "PASSWORD_INVALID")
+    @Size(max = 72, message = "PASSWORD_TOO_LONG")
     String password;
 }

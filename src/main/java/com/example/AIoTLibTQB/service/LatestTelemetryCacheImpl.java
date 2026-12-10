@@ -80,7 +80,9 @@ public class LatestTelemetryCacheImpl implements LatestTelemetryCache {
                 Map<String, String> activeDeviceToRoom = new HashMap<>();
                 if (allDevices != null) {
                     for (Device device : allDevices) {
-                        if (device != null && device.isActive() && device.getId() != null
+                        if (device != null && device.isActive()
+                                && !"OFFLINE".equalsIgnoreCase(device.getConnectionState())
+                                && device.getId() != null
                                 && device.getRoomId() != null && !device.getRoomId().isBlank()) {
                             activeDeviceToRoom.put(device.getId(), device.getRoomId());
                         }
@@ -137,7 +139,9 @@ public class LatestTelemetryCacheImpl implements LatestTelemetryCache {
                     List<Device> devices = deviceRepository.findByRoomId(room.getId());
                     if (devices != null) {
                         for (Device device : devices) {
-                            if (device != null && device.isActive() && device.getId() != null) {
+                            if (device != null && device.isActive()
+                                    && !"OFFLINE".equalsIgnoreCase(device.getConnectionState())
+                                    && device.getId() != null) {
                                 Optional<TelemetryRecord> recOpt = telemetryRepository
                                         .findTopByMetadataDeviceIdOrderByTimestampDesc(device.getId());
                                 if (recOpt != null && recOpt.isPresent()) {
@@ -384,7 +388,6 @@ public class LatestTelemetryCacheImpl implements LatestTelemetryCache {
             } finally {
                 lock.unlock();
             }
-            roomLocks.remove(roomId, lock);
             log.trace("Removed latest telemetry for roomId={}", roomId);
         }
     }
@@ -395,7 +398,6 @@ public class LatestTelemetryCacheImpl implements LatestTelemetryCache {
             return;
         }
         ReentrantLock lock = roomLocks.computeIfAbsent(roomId, k -> new ReentrantLock());
-        boolean becameEmpty = false;
         lock.lock();
         try {
             Map<String, TelemetryResponse> perDevice = roomDeviceCache.get(roomId);
@@ -405,7 +407,6 @@ public class LatestTelemetryCacheImpl implements LatestTelemetryCache {
             if (perDevice.isEmpty()) {
                 roomDeviceCache.remove(roomId);
                 cache.remove(roomId);
-                becameEmpty = true;
                 return;
             }
             List<TelemetryResponse> remaining = new ArrayList<>(perDevice.values());
@@ -416,9 +417,6 @@ public class LatestTelemetryCacheImpl implements LatestTelemetryCache {
             }
         } finally {
             lock.unlock();
-        }
-        if (becameEmpty) {
-            roomLocks.remove(roomId, lock);
         }
     }
 

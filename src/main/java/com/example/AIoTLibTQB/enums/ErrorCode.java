@@ -25,6 +25,11 @@ public enum ErrorCode {
     CANNOT_DEACTIVATE_SELF(1013, "Cannot deactivate your own account", HttpStatus.BAD_REQUEST),
     CANNOT_DELETE_SELF(1014, "Cannot delete your own account", HttpStatus.BAD_REQUEST),
     TOKEN_REQUIRED(1015, "Token is required", HttpStatus.BAD_REQUEST),
+    PASSWORD_TOO_LONG(1016, "Password must not exceed 72 bytes", HttpStatus.BAD_REQUEST),
+    INVALID_EMAIL(1017, "Invalid email address format", HttpStatus.BAD_REQUEST),
+    OLD_PASSWORD_REQUIRED(1018, "Current password is required", HttpStatus.BAD_REQUEST),
+    NEW_PASSWORD_REQUIRED(1019, "New password is required", HttpStatus.BAD_REQUEST),
+    LAST_ACTIVE_ADMIN(1020, "Cannot deactivate, delete, or demote the last active ADMIN account", HttpStatus.CONFLICT),
 
     UNAUTHENTICATED(1006, "Unauthenticated", HttpStatus.UNAUTHORIZED),
     UNAUTHORIZED(1007, "You do not have permission", HttpStatus.FORBIDDEN),

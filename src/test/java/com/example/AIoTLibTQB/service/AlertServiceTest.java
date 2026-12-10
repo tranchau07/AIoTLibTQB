@@ -2204,8 +2204,9 @@ class AlertServiceTest {
             );
 
             Permission viewAllZones = Permission.builder().name("VIEW_ALL_ZONES").build();
-            Role adminRole = Role.builder().name("ADMIN").permissions(Set.of(viewAllZones)).build();
-            Role libRole = Role.builder().name("LIBRARIAN").build();
+            Permission viewAlerts = Permission.builder().name("VIEW_ALERTS").build();
+            Role adminRole = Role.builder().name("ADMIN").permissions(Set.of(viewAllZones, viewAlerts)).build();
+            Role libRole = Role.builder().name("LIBRARIAN").permissions(Set.of(viewAlerts)).build();
 
             User admin = User.builder()
                     .id("u-admin")
@@ -2751,7 +2752,7 @@ class AlertServiceTest {
         }
 
         @Test
-        @DisplayName("TC-G6-03: Bất biến M4 — Cảnh báo đã RESOLVED không bị ghi đè ngược về IN_PROGRESS")
+        @DisplayName("TC-G6-03: Bất biến M4 — Cảnh báo đã RESOLVED ném RESOURCE_CONFLICT khi cố chuyển ngược về IN_PROGRESS")
         void updateAlertWorkflow_alreadyResolved_blocksBackwardMutationM4() {
             Alert resolved = Alert.builder()
                     .id("wf-resolved-1")
@@ -2766,7 +2767,7 @@ class AlertServiceTest {
                     .build();
             when(alertRepository.findById("wf-resolved-1")).thenReturn(Optional.of(resolved));
 
-            AlertResponse result = alertService.updateAlertWorkflow(
+            assertThatThrownBy(() -> alertService.updateAlertWorkflow(
                     "wf-resolved-1",
                     AlertWorkflowUpdateRequest.builder()
                             .workflowStatus(AlertWorkflowStatus.IN_PROGRESS)
@@ -2774,11 +2775,11 @@ class AlertServiceTest {
                             .handlingNote("Thử ghi đè ngược")
                             .build(),
                     "manager.lan"
-            );
+            ))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.RESOURCE_CONFLICT);
 
-            assertThat(result.getStatus()).isEqualTo(AlertStatus.RESOLVED);
-            assertThat(result.getWorkflowStatus()).isEqualTo(AlertWorkflowStatus.RESOLVED);
-            assertThat(result.getAssignedTo()).isEqualTo("ktv.nam");
             verify(alertRepository, never()).save(any());
             verify(realtimePublisher, never()).publishAlert(any());
         }

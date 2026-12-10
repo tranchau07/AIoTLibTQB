@@ -15,4 +15,6 @@ public class ComfortScoreRecord {
     Double airScore;
     Double thermalScore;
     Double lightScore;
+    Integer metricCoverageCount;
+    Double metricCoverageRatio;
 }

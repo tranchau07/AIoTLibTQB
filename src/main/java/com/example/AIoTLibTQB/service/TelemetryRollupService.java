@@ -5,6 +5,8 @@ import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.aggregation.AggregationOperation;
@@ -44,6 +46,15 @@ public class TelemetryRollupService {
         this(mongoTemplate, Clock.systemUTC());
     }
 
+    @EventListener(ApplicationReadyEvent.class)
+    public void catchUpOnStartup() {
+        Thread.startVirtualThread(() -> {
+            Instant now = clock.instant();
+            executeRollup(now.minus(24, ChronoUnit.HOURS).truncatedTo(ChronoUnit.HOURS), now, "hour", HOURLY_COLLECTION);
+            executeRollup(now.minus(7, ChronoUnit.DAYS).truncatedTo(ChronoUnit.DAYS), now, "day", DAILY_COLLECTION);
+        });
+    }
+
     @Scheduled(cron = "0 5 * * * *")
     public void rollupHourly() {
         Instant now = clock.instant();
@@ -62,13 +73,18 @@ public class TelemetryRollupService {
         if (mongoTemplate == null || start == null || end == null || !start.isBefore(end)) {
             return;
         }
-        try {
-            Aggregation aggregation = buildRollupAggregation(start, end, unit, targetCollection);
-            mongoTemplate.aggregate(aggregation, RAW_COLLECTION, Document.class);
-            log.info("Completed telemetry {} rollup into {} for window [{} .. {}]",
-                    unit, targetCollection, start, end);
-        } catch (Exception e) {
-            log.warn("Failed telemetry {} rollup into {}: {}", unit, targetCollection, e.getMessage());
+        int maxAttempts = 2;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                Aggregation aggregation = buildRollupAggregation(start, end, unit, targetCollection);
+                mongoTemplate.aggregate(aggregation, RAW_COLLECTION, Document.class);
+                log.info("Completed telemetry {} rollup into {} for window [{} .. {}]",
+                        unit, targetCollection, start, end);
+                return;
+            } catch (Exception e) {
+                log.warn("Failed telemetry {} rollup into {} (attempt {}/{}): {}",
+                        unit, targetCollection, attempt, maxAttempts, e.getMessage());
+            }
         }
     }
 

@@ -15,35 +15,35 @@ import lombok.experimental.FieldDefaults;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class FurnitureItemDoc {
 
-    @NotBlank
-    @Size(max = 80)
+    @NotBlank(message = "INVALID_REQUEST_PAYLOAD")
+    @Size(max = 80, message = "INVALID_REQUEST_PAYLOAD")
     String id;
 
-    @NotBlank
-    @Size(max = 60)
+    @NotBlank(message = "INVALID_REQUEST_PAYLOAD")
+    @Size(max = 60, message = "INVALID_REQUEST_PAYLOAD")
     String typeId;
 
-    @Size(max = 120)
+    @Size(max = 120, message = "INVALID_REQUEST_PAYLOAD")
     String label;
 
-    @NotNull
-    @DecimalMin("0.0")
-    @DecimalMax("1.0")
+    @NotNull(message = "INVALID_REQUEST_PAYLOAD")
+    @DecimalMin(value = "0.0", message = "INVALID_REQUEST_PAYLOAD")
+    @DecimalMax(value = "1.0", message = "INVALID_REQUEST_PAYLOAD")
     Double x;
 
-    @NotNull
-    @DecimalMin("0.0")
-    @DecimalMax("1.0")
+    @NotNull(message = "INVALID_REQUEST_PAYLOAD")
+    @DecimalMin(value = "0.0", message = "INVALID_REQUEST_PAYLOAD")
+    @DecimalMax(value = "1.0", message = "INVALID_REQUEST_PAYLOAD")
     Double y;
 
-    @NotNull
-    @DecimalMin("0.1")
-    @DecimalMax("25.0")
+    @NotNull(message = "INVALID_REQUEST_PAYLOAD")
+    @DecimalMin(value = "0.1", message = "INVALID_REQUEST_PAYLOAD")
+    @DecimalMax(value = "25.0", message = "INVALID_REQUEST_PAYLOAD")
     Double widthM;
 
-    @NotNull
-    @DecimalMin("0.1")
-    @DecimalMax("25.0")
+    @NotNull(message = "INVALID_REQUEST_PAYLOAD")
+    @DecimalMin(value = "0.1", message = "INVALID_REQUEST_PAYLOAD")
+    @DecimalMax(value = "25.0", message = "INVALID_REQUEST_PAYLOAD")
     Double depthM;
 
     @Builder.Default
