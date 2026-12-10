@@ -22,6 +22,8 @@ import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Date;
 
 @Slf4j
@@ -96,9 +98,11 @@ public class IntrospectService {
                 if (device == null || !device.isActive()) {
                     throw new RuntimeException("Device is missing or inactive");
                 }
-                if (device.getCredentialsUpdatedAt() != null && issueTime != null
-                        && issueTime.toInstant().isBefore(device.getCredentialsUpdatedAt())) {
-                    throw new RuntimeException("Device token revoked");
+                if (device.getCredentialsUpdatedAt() != null) {
+                    Instant updatedAtSeconds = device.getCredentialsUpdatedAt().truncatedTo(ChronoUnit.SECONDS);
+                    if (issueTime == null || issueTime.toInstant().isBefore(updatedAtSeconds)) {
+                        throw new RuntimeException("Device token revoked");
+                    }
                 }
             }
         } else if (userRepository != null) {
@@ -110,9 +114,11 @@ public class IntrospectService {
             if (user == null || !user.isActive()) {
                 throw new RuntimeException("User is missing or inactive");
             }
-            if (user.getCredentialsUpdatedAt() != null && issueTime != null
-                    && issueTime.toInstant().isBefore(user.getCredentialsUpdatedAt())) {
-                throw new RuntimeException("Token revoked due to credentials update");
+            if (user.getCredentialsUpdatedAt() != null) {
+                Instant updatedAtSeconds = user.getCredentialsUpdatedAt().truncatedTo(ChronoUnit.SECONDS);
+                if (issueTime == null || issueTime.toInstant().isBefore(updatedAtSeconds)) {
+                    throw new RuntimeException("Token revoked due to credentials update");
+                }
             }
         }
 

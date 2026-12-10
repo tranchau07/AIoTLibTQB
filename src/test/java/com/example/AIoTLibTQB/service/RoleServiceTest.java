@@ -216,6 +216,7 @@ class RoleServiceTest {
         @Test
         @DisplayName("Xóa role gọi updateMulti $pull thu hồi role khỏi users và deleteById")
         void delete_delegatesToRepository() {
+            when(roleRepository.existsById("TEMP")).thenReturn(true);
             when(mongoTemplate.updateMulti(any(Query.class), any(Update.class), eq(User.class)))
                     .thenReturn(UpdateResult.acknowledged(5, 5L, null));
             doNothing().when(roleRepository).deleteById("TEMP");
@@ -235,6 +236,18 @@ class RoleServiceTest {
             assertThat(capturedUpdate.getUpdateObject().toString()).contains("roles");
 
             verify(roleRepository).deleteById("TEMP");
+        }
+
+        @Test
+        @DisplayName("Xóa role không tồn tại -> ném ROLE_NOT_EXISTED")
+        void delete_missingRole_throwsRoleNotExisted() {
+            when(roleRepository.existsById("GHOST_ROLE")).thenReturn(false);
+
+            assertThatThrownBy(() -> roleService.delete("ghost_role"))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.ROLE_NOT_EXISTED);
+            verify(roleRepository, never()).deleteById(anyString());
         }
 
         @Test

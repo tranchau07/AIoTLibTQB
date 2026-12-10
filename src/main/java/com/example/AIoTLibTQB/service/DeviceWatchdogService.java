@@ -33,6 +33,14 @@ public class DeviceWatchdogService {
     AlertService alertService;
     DeviceMetadataCache deviceMetadataCache;
 
+    @Autowired(required = false)
+    @lombok.experimental.NonFinal
+    LatestTelemetryCache latestTelemetryCache;
+
+    public void setLatestTelemetryCache(LatestTelemetryCache latestTelemetryCache) {
+        this.latestTelemetryCache = latestTelemetryCache;
+    }
+
     @lombok.experimental.NonFinal
     Clock clock;
 
@@ -136,6 +144,10 @@ public class DeviceWatchdogService {
                 mongoTemplate.updateFirst(query, update, Device.class);
 
                 alertService.triggerDeviceOfflineAlert(deviceId, hardwareId, roomId, zoneId);
+
+                if (latestTelemetryCache != null && roomId != null) {
+                    latestTelemetryCache.removeDeviceTelemetry(roomId, deviceId);
+                }
 
                 deviceMetadataCache.invalidate(hardwareId);
 

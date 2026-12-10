@@ -362,6 +362,38 @@ export function FurnitureLayerEditor({
     ? normalizedToMetersPoint({ x: singleItem.x, y: singleItem.y })
     : null;
 
+  const [numericDrafts, setNumericDrafts] = useState<
+    Partial<Record<'xm' | 'ym' | 'width' | 'depth' | 'rotation', string>>
+  >({});
+  const singleItemId = singleItem?.id ?? null;
+
+  useEffect(() => {
+    setNumericDrafts({});
+  }, [singleItemId]);
+
+  const isIntermediateNumericInput = (raw: string): boolean => {
+    const trimmed = raw.trim();
+    return (
+      trimmed === '' ||
+      trimmed === '-' ||
+      trimmed === '.' ||
+      trimmed === '-.' ||
+      trimmed.endsWith('.') ||
+      trimmed.endsWith(',')
+    );
+  };
+
+  const clearNumericDraft = (
+    field: 'xm' | 'ym' | 'width' | 'depth' | 'rotation'
+  ) => {
+    setNumericDrafts((prev) => {
+      if (!(field in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[field];
+      return copy;
+    });
+  };
+
   return (
     <div
       data-testid="furniture-layer-editor"
@@ -777,10 +809,23 @@ export function FurnitureLayerEditor({
                 step={snapEnabled ? gridStepM : 0.1}
                 disabled={singleItem.locked}
                 data-testid="furniture-input-xm"
-                value={Number(singleMeters.x.toFixed(2))}
+                value={
+                  numericDrafts.xm !== undefined
+                    ? numericDrafts.xm
+                    : String(Number(singleMeters.x.toFixed(2)))
+                }
                 onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (!Number.isFinite(val)) return;
+                  const raw = e.target.value;
+                  if (isIntermediateNumericInput(raw)) {
+                    setNumericDrafts((prev) => ({ ...prev, xm: raw }));
+                    return;
+                  }
+                  const val = Number(raw);
+                  if (!Number.isFinite(val)) {
+                    setNumericDrafts((prev) => ({ ...prev, xm: raw }));
+                    return;
+                  }
+                  clearNumericDraft('xm');
                   const nextM = snapEnabled
                     ? snapToGridMeters(val, gridStepM)
                     : val;
@@ -793,6 +838,7 @@ export function FurnitureLayerEditor({
                     x: Number(norm.x.toFixed(4)),
                   }));
                 }}
+                onBlur={() => clearNumericDraft('xm')}
                 className="mt-1 h-8 w-full rounded-control border border-border-strong bg-surface px-2.5 font-mono text-caption text-ink disabled:bg-page"
               />
             </label>
@@ -806,10 +852,23 @@ export function FurnitureLayerEditor({
                 step={snapEnabled ? gridStepM : 0.1}
                 disabled={singleItem.locked}
                 data-testid="furniture-input-ym"
-                value={Number(singleMeters.y.toFixed(2))}
+                value={
+                  numericDrafts.ym !== undefined
+                    ? numericDrafts.ym
+                    : String(Number(singleMeters.y.toFixed(2)))
+                }
                 onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (!Number.isFinite(val)) return;
+                  const raw = e.target.value;
+                  if (isIntermediateNumericInput(raw)) {
+                    setNumericDrafts((prev) => ({ ...prev, ym: raw }));
+                    return;
+                  }
+                  const val = Number(raw);
+                  if (!Number.isFinite(val)) {
+                    setNumericDrafts((prev) => ({ ...prev, ym: raw }));
+                    return;
+                  }
+                  clearNumericDraft('ym');
                   const nextM = snapEnabled
                     ? snapToGridMeters(val, gridStepM)
                     : val;
@@ -822,6 +881,7 @@ export function FurnitureLayerEditor({
                     y: Number(norm.y.toFixed(4)),
                   }));
                 }}
+                onBlur={() => clearNumericDraft('ym')}
                 className="mt-1 h-8 w-full rounded-control border border-border-strong bg-surface px-2.5 font-mono text-caption text-ink disabled:bg-page"
               />
             </label>
@@ -835,10 +895,23 @@ export function FurnitureLayerEditor({
                 step={0.1}
                 disabled={singleItem.locked}
                 data-testid="furniture-input-width"
-                value={singleItem.widthM}
+                value={
+                  numericDrafts.width !== undefined
+                    ? numericDrafts.width
+                    : String(singleItem.widthM)
+                }
                 onChange={(e) => {
-                  const rawW = Number(e.target.value);
-                  if (!Number.isFinite(rawW)) return;
+                  const raw = e.target.value;
+                  if (isIntermediateNumericInput(raw) || raw.trim() === '0') {
+                    setNumericDrafts((prev) => ({ ...prev, width: raw }));
+                    return;
+                  }
+                  const rawW = Number(raw);
+                  if (!Number.isFinite(rawW)) {
+                    setNumericDrafts((prev) => ({ ...prev, width: raw }));
+                    return;
+                  }
+                  clearNumericDraft('width');
                   const clamped = clampFurnitureDimensions(
                     rawW,
                     singleItem.depthM,
@@ -850,6 +923,7 @@ export function FurnitureLayerEditor({
                     widthM: clamped.widthM,
                   }));
                 }}
+                onBlur={() => clearNumericDraft('width')}
                 className="mt-1 h-8 w-full rounded-control border border-border-strong bg-surface px-2.5 font-mono text-caption text-ink disabled:bg-page"
               />
             </label>
@@ -863,10 +937,23 @@ export function FurnitureLayerEditor({
                 step={0.1}
                 disabled={singleItem.locked}
                 data-testid="furniture-input-depth"
-                value={singleItem.depthM}
+                value={
+                  numericDrafts.depth !== undefined
+                    ? numericDrafts.depth
+                    : String(singleItem.depthM)
+                }
                 onChange={(e) => {
-                  const rawD = Number(e.target.value);
-                  if (!Number.isFinite(rawD)) return;
+                  const raw = e.target.value;
+                  if (isIntermediateNumericInput(raw) || raw.trim() === '0') {
+                    setNumericDrafts((prev) => ({ ...prev, depth: raw }));
+                    return;
+                  }
+                  const rawD = Number(raw);
+                  if (!Number.isFinite(rawD)) {
+                    setNumericDrafts((prev) => ({ ...prev, depth: raw }));
+                    return;
+                  }
+                  clearNumericDraft('depth');
                   const clamped = clampFurnitureDimensions(
                     singleItem.widthM,
                     rawD,
@@ -878,6 +965,7 @@ export function FurnitureLayerEditor({
                     depthM: clamped.depthM,
                   }));
                 }}
+                onBlur={() => clearNumericDraft('depth')}
                 className="mt-1 h-8 w-full rounded-control border border-border-strong bg-surface px-2.5 font-mono text-caption text-ink disabled:bg-page"
               />
             </label>
@@ -892,16 +980,30 @@ export function FurnitureLayerEditor({
                   step={15}
                   disabled={singleItem.locked}
                   data-testid="furniture-input-rotation"
-                  value={singleItem.rotationDeg}
+                  value={
+                    numericDrafts.rotation !== undefined
+                      ? numericDrafts.rotation
+                      : String(singleItem.rotationDeg)
+                  }
                   onChange={(e) => {
-                    const rawDeg = Number(e.target.value);
-                    if (!Number.isFinite(rawDeg)) return;
+                    const raw = e.target.value;
+                    if (isIntermediateNumericInput(raw)) {
+                      setNumericDrafts((prev) => ({ ...prev, rotation: raw }));
+                      return;
+                    }
+                    const rawDeg = Number(raw);
+                    if (!Number.isFinite(rawDeg)) {
+                      setNumericDrafts((prev) => ({ ...prev, rotation: raw }));
+                      return;
+                    }
+                    clearNumericDraft('rotation');
                     const normalizedDeg = ((rawDeg % 360) + 360) % 360;
                     updateSingleItem(singleItem.id, (prev) => ({
                       ...prev,
                       rotationDeg: normalizedDeg,
                     }));
                   }}
+                  onBlur={() => clearNumericDraft('rotation')}
                   className="mt-1 h-8 w-full rounded-control border border-border-strong bg-surface px-2.5 font-mono text-caption text-ink disabled:bg-page"
                 />
               </label>
@@ -986,7 +1088,7 @@ export function FurnitureLayerEditor({
         <button
           type="button"
           data-testid="furniture-save-btn"
-          disabled={!validation.valid || isSaving || isReadOnlyPreset}
+          disabled={!validation.valid || isSaving || isReadOnlyPreset || hasConflict}
           onClick={() => onSave(changeNote.trim() || undefined)}
           className="flex h-9 w-full items-center justify-center gap-1.5 rounded-control bg-primary px-3 text-caption font-medium text-surface transition-colors hover:bg-primary/90 disabled:opacity-45"
         >

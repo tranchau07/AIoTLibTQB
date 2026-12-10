@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { fetchAllPages } from '@/lib/http/pagination';
 import { devicesApi, type DeviceListParams } from './api';
 import type {
   DeviceRegistrationRequest,
@@ -20,6 +21,23 @@ export function useDevicesQuery(
   return useQuery({
     queryKey: deviceKeys.list(params),
     queryFn: () => devicesApi.list(params),
+    enabled,
+    refetchInterval,
+  });
+}
+
+export function useAllDevicesQuery(
+  params: Omit<DeviceListParams, 'page' | 'size'> = {},
+  enabled = true,
+  refetchInterval: number | false = false
+) {
+  return useQuery({
+    queryKey: deviceKeys.list({ ...params, page: 0, size: 100 }),
+    queryFn: () =>
+      fetchAllPages(
+        (page, size) => devicesApi.list({ ...params, page, size }),
+        100
+      ),
     enabled,
     refetchInterval,
   });

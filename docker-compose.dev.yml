@@ -1,0 +1,62 @@
+name: aiot_dev
+
+services:
+  mongodb:
+    container_name: aiot_dev_mongodb
+    environment:
+      MONGO_INITDB_DATABASE: ${MONGO_DATABASE:-aiot_identity_dev}
+    ports: !override
+      - "127.0.0.1:27018:27017"
+
+  mongo-express:
+    container_name: aiot_dev_mongo_express
+    ports: !override
+      - "127.0.0.1:8082:8081"
+
+  mosquitto:
+    container_name: aiot_dev_mosquitto
+    environment:
+      SEED_DEMO_MQTT_DEVICES: ${SEED_DEMO_MQTT_DEVICES:-true}
+    ports: !override
+      - "${MQTT_BIND_HOST:-127.0.0.1}:1884:1883"
+
+  backend:
+    image: aiot-backend:dev
+    container_name: aiot_dev_backend
+    environment:
+      - SPRING_PROFILES_ACTIVE=${SPRING_PROFILES_ACTIVE:-dev}
+      - MONGO_URI=mongodb://${MONGO_ROOT_USERNAME:-root}:${MONGO_ROOT_PASSWORD:-CHANGE_ME_LOCAL_DEV_MONGO}@mongodb:27017/${MONGO_DATABASE:-aiot_identity_dev}?authSource=admin&serverSelectionTimeoutMS=5000&connectTimeoutMS=5000&socketTimeoutMS=15000
+      - MQTT_CLIENT_ID=${MQTT_CLIENT_ID:-aiot_dev_backend_consumer}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:3001,http://127.0.0.1:3001}
+    ports: !override
+      - "8088:8080"
+
+  frontend:
+    image: aiot-frontend:dev
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        - NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8088/api/v1}
+        - NEXT_PUBLIC_WS_URL=${NEXT_PUBLIC_WS_URL:-ws://localhost:8088/ws-aiot}
+    container_name: aiot_dev_frontend
+    ports: !override
+      - "3001:3000"
+
+  simulator:
+    image: aiot-simulator:dev
+    container_name: aiot_dev_simulator
+
+volumes:
+  mongo_data:
+    name: aiot_dev_mongo_data
+  mosquitto_data:
+    name: aiot_dev_mosquitto_data
+
+networks:
+  aiot_db_net:
+    name: aiot_dev_db_net
+    driver: bridge
+  aiot_app_net:
+    name: aiot_dev_app_net
+    driver: bridge

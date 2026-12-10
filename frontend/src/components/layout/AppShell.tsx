@@ -35,7 +35,7 @@ import { authKeys, useMyInfoQuery } from '@/features/auth/queries';
 import { defaultRefreshCoordinator } from '@/lib/http/refresh-queue';
 import { AlertBellPopover } from '@/features/alerts/components/AlertBellPopover';
 import { useUnreadAlertsCountQuery } from '@/features/alerts/queries';
-import { useDevicesQuery } from '@/features/devices/queries';
+import { useAllDevicesQuery } from '@/features/devices/queries';
 import { useI18n } from '@/i18n';
 import { decodeJwtScope } from '@/lib/rbac/scope-parser';
 import { upsertRealtimeAlertList } from '@/lib/realtime/stomp-client';
@@ -61,6 +61,27 @@ interface NavGroup {
 }
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'tqb_desktop_sidebar_collapsed';
+
+function buildLoginRedirectUrl(
+  pathname: string | null,
+  reason?: 'session_expired'
+): string {
+  const params = new URLSearchParams();
+  const search = typeof window !== 'undefined' ? window.location.search : '';
+  const currentPath = `${pathname ?? ''}${search}`;
+  if (
+    currentPath &&
+    currentPath !== '/' &&
+    !currentPath.startsWith('/login')
+  ) {
+    params.set('next', currentPath);
+  }
+  if (reason === 'session_expired') {
+    params.set('reason', 'session_expired');
+  }
+  const qs = params.toString();
+  return qs ? `/login?${qs}` : '/login';
+}
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -122,7 +143,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const storedRefresh = hydrateFromStorage(false);
     const state = useAuthStore.getState();
     if (!state.accessToken && !storedRefresh) {
-      router.replace('/login');
+      router.replace(buildLoginRedirectUrl(pathname));
       return;
     }
     if (!state.accessToken && storedRefresh) {
@@ -135,15 +156,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         })
         .catch(() => {
           if (!cancelled) {
-            useAuthStore.getState().clearSession();
-            router.replace('/login');
+            useAuthStore.getState().clearSession('expired');
+            router.replace(buildLoginRedirectUrl(pathname, 'session_expired'));
           }
         });
     }
     return () => {
       cancelled = true;
     };
-  }, [hydrateFromStorage, router]);
+  }, [hydrateFromStorage, pathname, router]);
 
   const jwtSubject = useMemo(() => {
     const sub = accessToken ? decodeJwtScope(accessToken).username : null;
@@ -179,8 +200,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       evictedScopeCacheForTokenRef.current = null;
       chimedAlertIdsRef.current.clear();
       setRealtimeAlerts([]);
-      queryClient.removeQueries({ queryKey: ['alerts'] });
-      queryClient.removeQueries({ queryKey: ['devices'] });
+      if (lastNonNullSessionRef.current.token !== null) {
+        lastNonNullSessionRef.current = { token: null, subject: null };
+        queryClient.clear();
+      } else {
+        queryClient.removeQueries({ queryKey: ['alerts'] });
+        queryClient.removeQueries({ queryKey: ['devices'] });
+      }
       return;
     }
 
@@ -217,20 +243,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         evictedScopeCacheForTokenRef.current !== accessToken
       ) {
         evictedScopeCacheForTokenRef.current = accessToken;
-        queryClient.removeQueries({ queryKey: ['alerts'], type: 'inactive' });
-        void queryClient.resetQueries({
-          queryKey: ['alerts'],
-          type: 'active',
-          predicate: (q) =>
-            sessionSwitchedInPlace || q.state.fetchStatus !== 'fetching',
-        });
-        queryClient.removeQueries({ queryKey: ['devices'], type: 'inactive' });
-        void queryClient.resetQueries({
-          queryKey: ['devices'],
-          type: 'active',
-          predicate: (q) =>
-            sessionSwitchedInPlace || q.state.fetchStatus !== 'fetching',
-        });
+        if (sessionSwitchedInPlace) {
+          queryClient.removeQueries({ type: 'inactive' });
+          void queryClient.resetQueries({
+            type: 'active',
+            predicate: (q) => q.queryKey[0] !== 'auth',
+          });
+        } else {
+          queryClient.removeQueries({ queryKey: ['alerts'], type: 'inactive' });
+          void queryClient.resetQueries({
+            queryKey: ['alerts'],
+            type: 'active',
+            predicate: (q) => q.state.fetchStatus !== 'fetching',
+          });
+          queryClient.removeQueries({ queryKey: ['devices'], type: 'inactive' });
+          void queryClient.resetQueries({
+            queryKey: ['devices'],
+            type: 'active',
+            predicate: (q) => q.state.fetchStatus !== 'fetching',
+          });
+        }
       }
     }
   }, [
@@ -262,9 +294,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (hydrated && !accessToken && !refreshToken) {
-      router.replace('/login');
+      const clearReason = useAuthStore.getState().lastClearReason;
+      router.replace(
+        buildLoginRedirectUrl(
+          pathname,
+          clearReason === 'expired' ? 'session_expired' : undefined
+        )
+      );
     }
-  }, [hydrated, accessToken, refreshToken, router]);
+  }, [hydrated, accessToken, refreshToken, pathname, router]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -326,10 +364,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       assignedZones.length > 0 &&
       capabilities.canViewDevices
   );
-  const scopeDevicesQuery = useDevicesQuery(
-    { page: 0, size: 100 },
-    shouldLoadScopeDevices
-  );
+  const scopeDevicesQuery = useAllDevicesQuery({}, shouldLoadScopeDevices);
 
   const { allowedRoomIds, allowedDeviceIds } = useMemo(() => {
     const rooms = new Set<string>();

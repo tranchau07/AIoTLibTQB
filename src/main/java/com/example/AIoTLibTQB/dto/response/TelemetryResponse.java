@@ -21,4 +21,5 @@ public class TelemetryResponse {
     EnvironmentMetrics environment;
     ComfortScoreRecord comfortScore;
     Integer wifiRssi;
+    Boolean stale;
 }

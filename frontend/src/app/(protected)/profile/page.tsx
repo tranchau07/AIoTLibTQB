@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { LogOut } from 'lucide-react';
 import {
   Button,
@@ -44,6 +45,7 @@ const ADMIN_PERMS = new Set(['MANAGE_USERS', 'MANAGE_ROLES']);
 
 export default function ProfilePage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { t } = useI18n();
   const { pushToast } = useToast();
 
@@ -63,6 +65,8 @@ export default function ProfilePage() {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [contactError, setContactError] = useState<string | null>(null);
+  const hydratedProfileIdRef = useRef<string | null>(null);
+  const contactDirtyRef = useRef(false);
 
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -70,10 +74,14 @@ export default function ProfilePage() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (profile) {
-      setPhone(profile.phone ?? '');
-      setEmail(profile.email ?? '');
+    if (!profile) return;
+    if (hydratedProfileIdRef.current === profile.id && contactDirtyRef.current) {
+      return;
     }
+    hydratedProfileIdRef.current = profile.id;
+    contactDirtyRef.current = false;
+    setPhone(profile.phone ?? '');
+    setEmail(profile.email ?? '');
   }, [profile]);
 
   const uniquePermissions = useMemo(
@@ -121,12 +129,13 @@ export default function ProfilePage() {
       {
         id: profile.id,
         body: {
-          phone: phone.trim() || undefined,
-          email: email.trim() || undefined,
+          phone: phone.trim(),
+          email: email.trim(),
         },
       },
       {
         onSuccess: (updated) => {
+          contactDirtyRef.current = false;
           setUser(updated);
           void myInfoQuery.refetch();
           pushToast({
@@ -183,7 +192,8 @@ export default function ProfilePage() {
             },
             {
               onSettled: () => {
-                clearSession();
+                queryClient.clear();
+                clearSession('logout');
                 router.replace('/login');
               },
             }
@@ -206,7 +216,8 @@ export default function ProfilePage() {
       },
       {
         onSettled: () => {
-          clearSession();
+          queryClient.clear();
+          clearSession('logout');
           router.replace('/login');
         },
       }
@@ -379,7 +390,10 @@ export default function ProfilePage() {
               id="profile-email"
               type="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                contactDirtyRef.current = true;
+                setEmail(e.target.value);
+              }}
               placeholder="user@library.edu.vn"
             />
           </FormField>
@@ -389,7 +403,10 @@ export default function ProfilePage() {
               id="profile-phone"
               type="tel"
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              onChange={(e) => {
+                contactDirtyRef.current = true;
+                setPhone(e.target.value);
+              }}
               placeholder="0912345678"
             />
           </FormField>

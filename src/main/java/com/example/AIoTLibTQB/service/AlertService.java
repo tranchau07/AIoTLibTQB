@@ -14,6 +14,10 @@ public interface AlertService {
 
     long getUnreadCount();
 
+    default long getUnassignedCount() {
+        return 0L;
+    }
+
     AlertResponse acknowledgeAlert(String id, String username);
 
     AlertResponse resolveAlert(String id, String username);

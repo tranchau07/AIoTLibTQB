@@ -36,9 +36,15 @@ public class ComfortScoreService {
         if (roomId == null || roomId.isBlank()) {
             return RoomType.STUDY_ROOM;
         }
-        return roomTypeCache.get(roomId, id -> roomRepository.findById(id)
+        RoomType cached = roomTypeCache.getIfPresent(roomId);
+        if (cached != null) {
+            return cached;
+        }
+        RoomType resolved = roomRepository.findById(roomId)
                 .map(r -> r.getType() != null ? r.getType() : RoomType.STUDY_ROOM)
-                .orElse(RoomType.STUDY_ROOM));
+                .orElse(RoomType.STUDY_ROOM);
+        roomTypeCache.put(roomId, resolved);
+        return resolved;
     }
 
     public void invalidateRoomTypeCache(String roomId) {
@@ -76,22 +82,27 @@ public class ComfortScoreService {
 
         double totalAvailableWeight = 0.0;
         double minScore = Double.MAX_VALUE;
+        int metricCoverageCount = 0;
 
         if (sAcoustic != null) {
             totalAvailableWeight += weights.acoustic();
             minScore = Math.min(minScore, sAcoustic);
+            metricCoverageCount++;
         }
         if (sAir != null) {
             totalAvailableWeight += weights.air();
             minScore = Math.min(minScore, sAir);
+            metricCoverageCount++;
         }
         if (sThermal != null) {
             totalAvailableWeight += weights.thermal();
             minScore = Math.min(minScore, sThermal);
+            metricCoverageCount++;
         }
         if (sLight != null) {
             totalAvailableWeight += weights.light();
             minScore = Math.min(minScore, sLight);
+            metricCoverageCount++;
         }
 
         if (totalAvailableWeight <= 0.0) {
@@ -127,16 +138,20 @@ public class ComfortScoreService {
                 .airScore(round(sAir))
                 .thermalScore(round(sThermal))
                 .lightScore(round(sLight))
+                .metricCoverageCount(metricCoverageCount)
+                .metricCoverageRatio(round(metricCoverageCount / 4.0))
                 .build();
     }
 
     @lombok.experimental.PackagePrivate
     Double calculateAcousticScore(AcousticMetrics acoustics, RoomType roomType) {
-        if (acoustics == null || acoustics.getNoiseAvg() == null) {
+        if (acoustics == null || acoustics.getNoiseAvg() == null || !Double.isFinite(acoustics.getNoiseAvg())) {
             return null;
         }
         double lAvg = acoustics.getNoiseAvg();
-        Double lPeak = acoustics.getNoisePeak();
+        Double lPeak = (acoustics.getNoisePeak() != null && Double.isFinite(acoustics.getNoisePeak()))
+                ? acoustics.getNoisePeak()
+                : null;
 
         return switch (roomType) {
             case STUDY_ROOM -> {
@@ -191,7 +206,7 @@ public class ComfortScoreService {
 
     @lombok.experimental.PackagePrivate
     Double calculateAirScore(AirQualityMetrics airQuality, RoomType roomType) {
-        if (airQuality == null || airQuality.getPm2_5() == null) {
+        if (airQuality == null || airQuality.getPm2_5() == null || !Double.isFinite(airQuality.getPm2_5())) {
             return null;
         }
         double pm25 = airQuality.getPm2_5();
@@ -232,11 +247,18 @@ public class ComfortScoreService {
 
     @lombok.experimental.PackagePrivate
     Double calculateThermalScore(EnvironmentMetrics env, RoomType roomType) {
-        if (env == null || (env.getTemperature() == null && env.getHumidity() == null)) {
+        if (env == null) {
             return null;
         }
-        Double temp = env.getTemperature();
-        Double rh = env.getHumidity();
+        Double temp = (env.getTemperature() != null && Double.isFinite(env.getTemperature()))
+                ? env.getTemperature()
+                : null;
+        Double rh = (env.getHumidity() != null && Double.isFinite(env.getHumidity()))
+                ? env.getHumidity()
+                : null;
+        if (temp == null && rh == null) {
+            return null;
+        }
 
         return switch (roomType) {
             case STUDY_ROOM -> {
@@ -331,7 +353,7 @@ public class ComfortScoreService {
 
     @lombok.experimental.PackagePrivate
     Double calculateLightScore(EnvironmentMetrics env, RoomType roomType) {
-        if (env == null || env.getLux() == null) {
+        if (env == null || env.getLux() == null || !Double.isFinite(env.getLux())) {
             return null;
         }
         double lux = env.getLux();
@@ -405,7 +427,7 @@ public class ComfortScoreService {
     }
 
     private Double round(Double value) {
-        if (value == null) {
+        if (value == null || !Double.isFinite(value)) {
             return null;
         }
         return BigDecimal.valueOf(value).setScale(1, RoundingMode.HALF_UP).doubleValue();

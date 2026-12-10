@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { fetchAllPages } from '@/lib/http/pagination';
 import { roomsApi } from './api';
 import type {
   RoomCreationRequest,
@@ -23,6 +24,21 @@ export function useRoomsQuery(
   return useQuery({
     queryKey: roomKeys.list(params),
     queryFn: () => roomsApi.list(params),
+    enabled,
+  });
+}
+
+export function useAllRoomsQuery(
+  params: { floor?: number } = {},
+  enabled = true
+) {
+  return useQuery({
+    queryKey: roomKeys.list({ ...params, page: 0, size: 100 }),
+    queryFn: () =>
+      fetchAllPages(
+        (page, size) => roomsApi.list({ ...params, page, size }),
+        100
+      ),
     enabled,
   });
 }

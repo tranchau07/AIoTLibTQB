@@ -6,6 +6,23 @@ import type {
   TelemetrySummaryResponse,
 } from '@/types/api';
 
+export interface RawHistoryTruncationMeta {
+  readonly truncated: boolean;
+  readonly limit: number;
+}
+
+const rawHistoryMetaMap = new WeakMap<
+  TelemetryResponse[],
+  RawHistoryTruncationMeta
+>();
+
+export function getRawHistoryTruncationMeta(
+  rows: TelemetryResponse[] | null | undefined
+): RawHistoryTruncationMeta | undefined {
+  if (!rows) return undefined;
+  return rawHistoryMetaMap.get(rows);
+}
+
 export const telemetryApi = {
   getOverviewSummary: () =>
     httpClient.get<TelemetrySummaryResponse>('/telemetry/overview/summary'),
@@ -78,17 +95,30 @@ export const telemetryApi = {
     );
   },
 
-  getRoomRawHistory: (params: { roomId: string; start: string; end: string }) => {
+  getRoomRawHistory: async (params: {
+    roomId: string;
+    start: string;
+    end: string;
+  }) => {
     const search = new URLSearchParams({
       start: params.start,
       end: params.end,
     });
-    return httpClient.get<TelemetryResponse[]>(
+    const { data, headers } = await httpClient.getWithMeta<TelemetryResponse[]>(
       `/telemetry/room/${encodeURIComponent(params.roomId)}?${search.toString()}`
     );
+    const truncatedHeader = headers.get('X-Data-Truncated');
+    const limitHeader = Number.parseInt(headers.get('X-Data-Limit') ?? '', 10);
+    if (Array.isArray(data) && truncatedHeader !== null) {
+      rawHistoryMetaMap.set(data, {
+        truncated: truncatedHeader.toLowerCase() === 'true',
+        limit: Number.isFinite(limitHeader) && limitHeader > 0 ? limitHeader : 2000,
+      });
+    }
+    return data;
   },
 
-  getDeviceRawHistory: (params: {
+  getDeviceRawHistory: async (params: {
     deviceId: string;
     start: string;
     end: string;
@@ -97,8 +127,17 @@ export const telemetryApi = {
       start: params.start,
       end: params.end,
     });
-    return httpClient.get<TelemetryResponse[]>(
+    const { data, headers } = await httpClient.getWithMeta<TelemetryResponse[]>(
       `/telemetry/device/${encodeURIComponent(params.deviceId)}?${search.toString()}`
     );
+    const truncatedHeader = headers.get('X-Data-Truncated');
+    const limitHeader = Number.parseInt(headers.get('X-Data-Limit') ?? '', 10);
+    if (Array.isArray(data) && truncatedHeader !== null) {
+      rawHistoryMetaMap.set(data, {
+        truncated: truncatedHeader.toLowerCase() === 'true',
+        limit: Number.isFinite(limitHeader) && limitHeader > 0 ? limitHeader : 2000,
+      });
+    }
+    return data;
   },
 };

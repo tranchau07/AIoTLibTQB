@@ -15,6 +15,15 @@ const KIOSK_REFRESH_KEY = 'aiot_kiosk_refresh_token';
 const AUTH_CHANNEL_NAME = 'aiot_auth_channel';
 const AUTH_SENDER_ID = `tab-${Math.random().toString(36).slice(2)}-${Date.now()}`;
 
+export function hasStoredKioskRefreshToken(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(window.localStorage.getItem(KIOSK_REFRESH_KEY));
+  } catch {
+    return false;
+  }
+}
+
 export interface AuthState {
   accessToken: string | null;
   refreshToken: string | null;
@@ -22,13 +31,14 @@ export interface AuthState {
   capabilities: CapabilityMatrix;
   hydrated: boolean;
   isKioskSession: boolean;
+  lastClearReason: 'logout' | 'expired' | null;
   setTokens: (
     accessToken: string,
     refreshToken: string,
     kioskMode?: boolean
   ) => void;
   setUser: (user: UserResponse | null) => void;
-  clearSession: () => void;
+  clearSession: (reason?: 'logout' | 'expired') => void;
   hydrateFromStorage: (kioskMode?: boolean) => string | null;
 }
 
@@ -42,24 +52,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   capabilities: emptyCapabilities,
   hydrated: false,
   isKioskSession: false,
+  lastClearReason: null,
 
   setTokens: (accessToken, refreshToken, kioskMode) => {
     const parsed = decodeJwtScope(accessToken);
     const capabilities = buildCapabilities(parsed);
-    const effectiveKiosk =
-      kioskMode ??
-      (get().isKioskSession ||
-        (typeof window !== 'undefined' &&
-          Boolean(window.localStorage.getItem(KIOSK_REFRESH_KEY))));
+    const effectiveKiosk = kioskMode ?? get().isKioskSession;
 
     if (typeof window !== 'undefined') {
       try {
         if (effectiveKiosk) {
           window.localStorage.setItem(KIOSK_REFRESH_KEY, refreshToken);
-          window.sessionStorage.removeItem(SESSION_REFRESH_KEY);
         } else {
           window.sessionStorage.setItem(SESSION_REFRESH_KEY, refreshToken);
-          window.localStorage.removeItem(KIOSK_REFRESH_KEY);
         }
         if ('BroadcastChannel' in window) {
           const bc = new BroadcastChannel(AUTH_CHANNEL_NAME);
@@ -83,6 +88,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       capabilities,
       hydrated: true,
       isKioskSession: effectiveKiosk,
+      lastClearReason: null,
     });
     stompManager.activate();
   },
@@ -92,16 +98,21 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     stompManager.refreshAlertSubscriptions();
   },
 
-  clearSession: () => {
+  clearSession: (reason = 'logout') => {
+    const wasKiosk = get().isKioskSession;
     if (typeof window !== 'undefined') {
       try {
-        window.sessionStorage.removeItem(SESSION_REFRESH_KEY);
-        window.localStorage.removeItem(KIOSK_REFRESH_KEY);
+        if (wasKiosk) {
+          window.localStorage.removeItem(KIOSK_REFRESH_KEY);
+        } else {
+          window.sessionStorage.removeItem(SESSION_REFRESH_KEY);
+        }
         if ('BroadcastChannel' in window) {
           const bc = new BroadcastChannel(AUTH_CHANNEL_NAME);
           bc.postMessage({
             type: 'SESSION_CLEARED',
             senderId: AUTH_SENDER_ID,
+            isKioskSession: wasKiosk,
           });
           bc.close();
         }
@@ -117,6 +128,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       capabilities: emptyCapabilities,
       hydrated: true,
       isKioskSession: false,
+      lastClearReason: reason,
     });
   },
 
@@ -133,6 +145,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           const data = event.data;
           if (!data || typeof data !== 'object') return;
           if (data.senderId === AUTH_SENDER_ID) return;
+          if (Boolean(data.isKioskSession) !== get().isKioskSession) return;
           if (
             data.type === 'TOKENS_UPDATED' &&
             typeof data.accessToken === 'string' &&
@@ -146,6 +159,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
               capabilities,
               hydrated: true,
               isKioskSession: Boolean(data.isKioskSession),
+              lastClearReason: null,
             });
             stompManager.activate();
           } else if (data.type === 'SESSION_CLEARED') {
@@ -157,6 +171,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
               capabilities: emptyCapabilities,
               hydrated: true,
               isKioskSession: false,
+              lastClearReason: 'logout',
             });
           }
         };
@@ -188,7 +203,7 @@ registerAuthTokenAccessor({
   getRefreshToken: () => useAuthStore.getState().refreshToken,
   setTokens: (access, refresh) =>
     useAuthStore.getState().setTokens(access, refresh),
-  clearSession: () => useAuthStore.getState().clearSession(),
+  clearSession: (reason) => useAuthStore.getState().clearSession(reason),
 });
 
 stompManager.configure(
@@ -201,7 +216,7 @@ stompManager.configure(
   async () => {
     const currentRefresh = useAuthStore.getState().refreshToken;
     if (!currentRefresh) {
-      useAuthStore.getState().clearSession();
+      useAuthStore.getState().clearSession('expired');
       return false;
     }
     try {
@@ -217,7 +232,7 @@ stompManager.configure(
         );
       return true;
     } catch {
-      useAuthStore.getState().clearSession();
+      useAuthStore.getState().clearSession('expired');
       return false;
     }
   }

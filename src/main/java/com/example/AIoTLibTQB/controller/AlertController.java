@@ -61,6 +61,14 @@ public class AlertController {
                 .build();
     }
 
+    @GetMapping("/unassigned-count")
+    @PreAuthorize("hasAuthority('VIEW_ALERTS')")
+    public ApiResponse<Long> getUnassignedCount() {
+        return ApiResponse.<Long>builder()
+                .result(alertService.getUnassignedCount())
+                .build();
+    }
+
     @RequestMapping(value = "/{id}/acknowledge", method = {RequestMethod.POST, RequestMethod.PATCH})
     @PreAuthorize("hasAuthority('ACKNOWLEDGE_ALERT')")
     public ApiResponse<AlertResponse> acknowledgeAlert(@PathVariable String id) {

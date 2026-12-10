@@ -32,7 +32,10 @@ const nextConfig: NextConfig = {
         value: 'off',
       },
     ];
-    if (process.env.NODE_ENV === 'production') {
+    if (
+      process.env.NODE_ENV === 'production' &&
+      process.env.ENABLE_HSTS === 'true'
+    ) {
       securityHeaders.push({
         key: 'Strict-Transport-Security',
         value: 'max-age=31536000; includeSubDomains',

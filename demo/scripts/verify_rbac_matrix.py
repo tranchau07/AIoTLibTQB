@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.request
 
 BASE_API = os.environ.get("BASE_API", "http://localhost:8080/api/v1")
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 DEMO_PASSWORD = secrets.token_urlsafe(16) + "!A1a"
 
 
@@ -21,8 +22,17 @@ def assert_local_target(api_url):
         )
 
 
+def _strip_quotes(raw):
+    val = raw.strip()
+    if len(val) >= 2 and ((val[0] == '"' and val[-1] == '"') or (val[0] == "'" and val[-1] == "'")):
+        return val[1:-1]
+    return val
+
+
 def read_env_map():
-    env_path = pathlib.Path(".env")
+    env_path = REPO_ROOT / ".env"
+    if not env_path.exists():
+        env_path = pathlib.Path(".env")
     result = {}
     if not env_path.exists():
         return result
@@ -31,7 +41,7 @@ def read_env_map():
         if not line or line.startswith("#") or "=" not in line:
             continue
         k, v = line.split("=", 1)
-        result[k.strip()] = v.strip()
+        result[k.strip()] = _strip_quotes(v)
     return result
 
 
@@ -85,6 +95,7 @@ def main():
     results = []
     temp_user_ids = []
     temp_room_ids = []
+    temp_device_ids = []
 
     try:
         st, zones_res = api_call("GET", "/zones", admin_token)
@@ -131,10 +142,56 @@ def main():
         devices = devs_res.get("result", {}).get("content", []) if st_devs == 200 else []
         zone_a_dev = next((d for d in devices if d.get("zoneId") == "ZONE_A" and d.get("roomId")), None)
         zone_b_dev = next((d for d in devices if d.get("zoneId") == "ZONE_B" and d.get("roomId")), None)
-        if not zone_a_dev or not zone_b_dev:
-            raise RuntimeError(f"Expected seeded devices in ZONE_A and ZONE_B, got {len(devices)}")
+
+        def ensure_zone_fixture(zone_id, floor_num):
+            code = f"QA_FIX_{zone_id}_{secrets.token_hex(2).upper()}"
+            st_r, res_r = api_call(
+                "POST",
+                "/rooms",
+                admin_token,
+                {
+                    "code": code,
+                    "name": f"QA Fixture {zone_id}",
+                    "floor": floor_num,
+                    "capacity": 30,
+                    "type": "STUDY_ROOM",
+                    "zoneId": zone_id,
+                    "publicVisible": True,
+                },
+            )
+            if st_r not in (200, 201) or not res_r.get("result", {}).get("id"):
+                raise RuntimeError(f"Failed creating fixture room for {zone_id}: status={st_r} body={res_r}")
+            rid = res_r["result"]["id"]
+            temp_room_ids.append(rid)
+            hw = f"QA_FIX_DEV_{zone_id}_{secrets.token_hex(2).upper()}"
+            st_d, res_d = api_call(
+                "POST",
+                "/devices/register",
+                admin_token,
+                {
+                    "name": f"QA Fixture Device {zone_id}",
+                    "hardwareId": hw,
+                    "zoneId": zone_id,
+                    "roomId": rid,
+                    "deviceType": "SENSOR_NODE",
+                },
+            )
+            if st_d not in (200, 201) or not res_d.get("result", {}).get("id"):
+                raise RuntimeError(f"Failed creating fixture device for {zone_id}: status={st_d} body={res_d}")
+            did = res_d["result"]["id"]
+            temp_device_ids.append(did)
+            return {"id": did, "roomId": rid, "zoneId": zone_id, "hardwareId": hw}
+
+        if not zone_a_dev:
+            zone_a_dev = ensure_zone_fixture("ZONE_A", 4)
+        if not zone_b_dev:
+            zone_b_dev = ensure_zone_fixture("ZONE_B", 5)
         room_a_id = zone_a_dev["roomId"]
         room_b_id = zone_b_dev["roomId"]
+
+        st_old_tmp, old_tmp_res = api_call("GET", "/rooms/code/QA_TMP_ROOM", admin_token)
+        if st_old_tmp == 200 and old_tmp_res.get("result", {}).get("id"):
+            api_call("DELETE", f"/rooms/{old_tmp_res['result']['id']}", admin_token)
 
         st_rooms, rooms_res = api_call("GET", "/rooms?page=0&size=10", admin_token)
         check(results, "ADMIN GET /rooms -> 200", st_rooms == 200, f"status={st_rooms}")
@@ -186,7 +243,7 @@ def main():
         )
 
         lib_token = login("qa_lib_noz", DEMO_PASSWORD)
-        st_la, res_la = api_call("GET", "/alerts?page=0&size=10", lib_token)
+        st_la, _ = api_call("GET", "/alerts?page=0&size=10", lib_token)
         check(results, "LIBRARIAN (empty assignedZones) GET /alerts -> 200", st_la == 200, f"status={st_la}")
         st_ld, _ = api_call("GET", "/devices/zone/ZONE_B", lib_token)
         check(results, "LIBRARIAN (empty assignedZones) GET /devices/zone/ZONE_B -> 200", st_ld == 200, f"status={st_ld}")
@@ -198,6 +255,7 @@ def main():
                 "code": "QA_TMP_ROOM",
                 "name": "QA Temp Room",
                 "floor": 1,
+                "zoneId": "ZONE_A",
                 "capacity": 20,
                 "type": "STUDY_ROOM",
             },
@@ -250,13 +308,20 @@ def main():
             st_zd_b == 403 and res_zd_b.get("code") == 4031,
             f"status={st_zd_b} code={res_zd_b.get('code')}",
         )
+        st_zwr_b, _ = api_call("PUT", f"/rooms/{room_b_id}", zm_token, {"name": "Blocked Cross Zone Edit"})
+        check(
+            results,
+            "ZONE_MANAGER PUT /rooms/{zoneB} -> 403",
+            st_zwr_b == 403,
+            f"status={st_zwr_b}",
+        )
 
         maint_token = login("qa_maint_a", DEMO_PASSWORD)
         st_mh, _ = api_call("GET", f"/telemetry/room/{room_a_id}", maint_token)
         st_ml, _ = api_call("GET", f"/telemetry/room/{room_a_id}/latest", maint_token)
         st_md_a, _ = api_call("GET", "/devices/zone/ZONE_A", maint_token)
         st_md_b, res_md_b = api_call("GET", "/devices/zone/ZONE_B", maint_token)
-        st_mf, res_mf = api_call("GET", f"/rooms/{room_a_id}/furniture", maint_token)
+        st_mf, _ = api_call("GET", f"/rooms/{room_a_id}/furniture", maint_token)
         check(results, "MAINTENANCE raw telemetry -> 403 (QA-05)", st_mh == 403, f"status={st_mh}")
         check(results, "MAINTENANCE latest telemetry -> 200", st_ml == 200, f"status={st_ml}")
         check(results, "MAINTENANCE GET /devices/zone/ZONE_A -> 200", st_md_a == 200, f"status={st_md_a}")
@@ -273,6 +338,12 @@ def main():
         st_vh, _ = api_call("GET", f"/telemetry/room/{room_a_id}", viewer_token)
         st_vd, _ = api_call("GET", "/devices?page=0&size=10", viewer_token)
         st_vf, res_vf = api_call("GET", f"/rooms/{room_a_id}/furniture", viewer_token)
+        st_vr_w, _ = api_call(
+            "POST",
+            "/rooms",
+            viewer_token,
+            {"code": "QA_VIEWER_DENIED", "name": "Denied", "floor": 1, "zoneId": "ZONE_A", "type": "STUDY_ROOM"},
+        )
         viewer_has_iot = any(
             i.get("typeId") == "IOT_NODE"
             for i in (res_vf.get("result", {}).get("items", []) if st_vf == 200 else [])
@@ -280,22 +351,59 @@ def main():
         check(results, "VIEWER latest telemetry -> 200", st_vl == 200, f"status={st_vl}")
         check(results, "VIEWER raw telemetry -> 403 (QA-05)", st_vh == 403, f"status={st_vh}")
         check(results, "VIEWER GET /devices -> 403", st_vd == 403, f"status={st_vd}")
+        check(results, "VIEWER POST /rooms -> 403", st_vr_w == 403, f"status={st_vr_w}")
         check(results, "VIEWER furniture strips IOT_NODE", st_vf == 200 and not viewer_has_iot, f"status={st_vf}")
 
         user_token = login("qa_user_1", DEMO_PASSWORD)
         st_ur, _ = api_call("GET", "/rooms?page=0&size=10", user_token)
         st_us, _ = api_call("GET", "/telemetry/overview/summary", user_token)
-        st_ul, _ = api_call("GET", f"/telemetry/room/{room_a_id}/latest", user_token)
+        st_ul, res_ul = api_call("GET", f"/telemetry/room/{room_a_id}/latest", user_token)
         st_uh, _ = api_call("GET", f"/telemetry/room/{room_a_id}", user_token)
         st_ua, _ = api_call("GET", "/alerts?page=0&size=10", user_token)
         st_ud, _ = api_call("GET", "/devices?page=0&size=10", user_token)
         check(results, "USER GET /rooms -> 200", st_ur == 200, f"status={st_ur}")
         check(results, "USER GET /telemetry/overview/summary -> 200", st_us == 200, f"status={st_us}")
-        check(results, "USER GET /telemetry/room/{id}/latest -> 200", st_ul == 200, f"status={st_ul}")
+        check(
+            results,
+            "USER (empty assignedZones) GET /telemetry/room/{id}/latest -> 403 / 4031",
+            st_ul == 403 and res_ul.get("code") == 4031,
+            f"status={st_ul} code={res_ul.get('code')}",
+        )
         check(results, "USER raw telemetry -> 403 (QA-05)", st_uh == 403, f"status={st_uh}")
         check(results, "USER GET /alerts -> 403", st_ua == 403, f"status={st_ua}")
         check(results, "USER GET /devices -> 403", st_ud == 403, f"status={st_ud}")
+
+        qa_hw_id = f"QA_RBAC_DEV_{secrets.token_hex(4).upper()}"
+        st_reg, res_reg = api_call(
+            "POST",
+            "/devices/register",
+            admin_token,
+            {
+                "hardwareId": qa_hw_id,
+                "name": "QA Temp Device",
+                "zoneId": "ZONE_A",
+                "roomId": room_a_id,
+                "deviceType": "SENSOR_NODE",
+            },
+        )
+        if st_reg in (200, 201) and res_reg.get("result", {}).get("id"):
+            temp_device_ids.append(res_reg["result"]["id"])
+            raw_key = res_reg["result"].get("rawApiKey")
+            st_dauth, res_dauth = api_call(
+                "POST",
+                "/devices/authenticate",
+                body={"hardwareId": qa_hw_id, "apiKey": raw_key},
+            )
+            dev_token = res_dauth.get("result", {}).get("token") if st_dauth == 200 else None
+            check(results, "DEVICE POST /devices/authenticate -> 200", bool(dev_token), f"status={st_dauth}")
+            if dev_token:
+                st_du, _ = api_call("GET", "/users?page=0&size=5", dev_token)
+                st_da, _ = api_call("GET", "/alerts?page=0&size=5", dev_token)
+                check(results, "DEVICE token GET /users -> 403", st_du == 403, f"status={st_du}")
+                check(results, "DEVICE token GET /alerts -> 403", st_da == 403, f"status={st_da}")
     finally:
+        for did in temp_device_ids:
+            api_call("DELETE", f"/devices/{did}", admin_token)
         for rid in temp_room_ids:
             api_call("DELETE", f"/rooms/{rid}", admin_token)
         for uid in temp_user_ids:

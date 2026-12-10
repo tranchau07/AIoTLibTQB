@@ -8,12 +8,15 @@ import React, {
   useState,
 } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Maximize2,
   Minimize2,
   Minus,
   Plus,
   RotateCcw,
   Scan,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   TQB_BUILDING_ASPECT_RATIO,
@@ -107,10 +110,6 @@ import type {
 import { formatMetrics } from '@/lib/format/metrics';
 import { formatRelativeTime, isTelemetryStale } from '@/lib/format/datetime';
 import { useFloorplanI18n } from '@/i18n';
-import {
-  FloorplanMinimap,
-  type MinimapRoomShape,
-} from '@/features/floorplan/components/FloorplanMinimap';
 import type {
   AlertSeverity,
   DeviceResponse,
@@ -281,6 +280,8 @@ export interface FloorplanCanvasProps {
   playbackRoomStateMap?: Record<string, PlaybackRoomState>;
 
   showHoverPopover?: boolean;
+
+  nowMs?: number;
 }
 
 const EMPTY_FURNITURE_ITEMS: readonly FurnitureItem[] = [];
@@ -333,6 +334,7 @@ function FloorplanCanvasInner({
   furnitureCatalog = FURNITURE_CATALOG,
   snapFurnitureGrid = true,
   snapStepM = 0.25,
+  nowMs,
   onSelectFurnitureIds,
   onUpdateFurnitureItems,
   onCommitFurnitureItems,
@@ -392,6 +394,7 @@ function FloorplanCanvasInner({
     () => initialViewport ?? { scale: 1, tx: 0, ty: 0 }
   );
   const [internalFullscreen, setInternalFullscreen] = useState<boolean>(false);
+  const [toolbarExpanded, setToolbarExpanded] = useState<boolean>(true);
   const [roomBadgeAnchors, setRoomBadgeAnchors] = useState<
     Array<{
       roomId: string;
@@ -1169,7 +1172,7 @@ function FloorplanCanvasInner({
     ctx.translate(zoomViewport.tx, zoomViewport.ty);
     ctx.scale(zoomViewport.scale, zoomViewport.scale);
 
-    if (activeFloor >= 2) {
+    if (activeFloor >= 2 && activeFloor <= 5) {
       const atriumX = 0.312 * width;
       const atriumY = 0.405 * height;
       const atriumW = 0.376 * width;
@@ -1415,9 +1418,14 @@ function FloorplanCanvasInner({
         const isSyntheticRoom =
           room.id.startsWith('PRESET_') || Boolean(roomLatest?.isSynthetic);
         const roomIsStale = Boolean(
-          roomReliability
-            ? roomReliability.isStale || roomReliability.state === 'STALE'
-            : isTelemetryStale(roomLatest?.timestamp, Date.now(), isSyntheticRoom)
+          roomLatest?.stale === true ||
+            (roomReliability
+              ? roomReliability.isStale || roomReliability.state === 'STALE'
+              : isTelemetryStale(
+                  roomLatest?.timestamp,
+                  nowMs ?? Date.now(),
+                  isSyntheticRoom
+                ))
         );
         const roomIsOffline =
           roomReliability?.subKind === 'BLINDSPOT_OFFLINE' ||
@@ -2225,6 +2233,7 @@ function FloorplanCanvasInner({
     enrichedRooms,
     devices,
     deviceClusters,
+    nowMs,
     visibleAnonymousBays,
     floorLandmarks,
     roomTelemetryMap,
@@ -2588,20 +2597,6 @@ function FloorplanCanvasInner({
     ? roomById.get(selectedRoomId) ?? null
     : null;
 
-  const minimapRooms: MinimapRoomShape[] = useMemo(
-    () =>
-      enrichedRooms.map((er) => ({
-        id: er.room.id,
-        code: er.preset?.code ?? er.room.code,
-        polygon: er.polygon,
-        hasAlert:
-          (roomAlertCounts?.[er.room.id] ?? 0) > 0 ||
-          firingRoomSet.has(er.room.id),
-        isSelected: er.room.id === selectedRoomId,
-      })),
-    [enrichedRooms, roomAlertCounts, firingRoomSet, selectedRoomId]
-  );
-
   const alertingScreenOutlines = useMemo(() => {
     return enrichedRooms
       .filter(
@@ -2790,9 +2785,14 @@ function FloorplanCanvasInner({
         );
       })();
     const isStale = Boolean(
-      reliability
-        ? reliability.isStale || reliability.state === 'STALE'
-        : isTelemetryStale(tel?.timestamp, Date.now(), isSyntheticRoom)
+      tel?.stale === true ||
+        (reliability
+          ? reliability.isStale || reliability.state === 'STALE'
+          : isTelemetryStale(
+              tel?.timestamp,
+              nowMs ?? Date.now(),
+              isSyntheticRoom
+            ))
     );
     const pos = computePopoverPlacement(
       hoverCursorPx,
@@ -2832,6 +2832,7 @@ function FloorplanCanvasInner({
     roomAlertCounts,
     firingRoomSet,
     canvasSize,
+    nowMs,
   ]);
 
   return (
@@ -2859,143 +2860,207 @@ function FloorplanCanvasInner({
         style={{ width: canvasSize.width, height: canvasSize.height }}
       >
 
-        <div className="pointer-events-auto absolute left-3 top-3 z-20 flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setShowCadUnderlay((v) => !v)}
-            aria-pressed={showCadUnderlay}
-            className={`h-8 rounded-[4px] border px-2.5 text-caption font-medium transition-colors ${
-              showCadUnderlay
-                ? 'border-primary bg-primary-soft text-primary'
-                : 'border-[#C9D0D6] bg-[#FFFFFF] text-ink-muted hover:bg-page hover:text-ink'
-            }`}
-            title={fp.controls.cadToggleTitle}
+        {toolbarExpanded ? (
+          <div
+            data-testid="canvas-toolbar"
+            data-compact-toolbar={canvasSize.width < 780 ? 'true' : 'false'}
+            className="pointer-events-none absolute inset-x-2.5 top-2.5 z-20 flex flex-nowrap items-center justify-between gap-1.5"
           >
-            {fp.controls.cadToggle}
-          </button>
-
-          {zoomViewport.isZoomed ? (
-            <button
-              type="button"
-              onClick={handleResetView}
-              className="h-8 rounded-[4px] border border-[#C9D0D6] bg-[#FFFFFF] px-2.5 text-caption font-medium text-ink transition-colors hover:bg-page"
-            >
-              {fp.controls.fitFloor}
-            </button>
-          ) : (
-            selectedRoomObj && (
+            <div className="pointer-events-auto flex shrink-0 flex-nowrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={handleFitRoomOrFloor}
-                className="h-8 rounded-[4px] border border-primary bg-primary-soft px-2.5 text-caption font-medium text-primary transition-colors hover:bg-primary/15"
+                onClick={() => setShowCadUnderlay((v) => !v)}
+                aria-pressed={showCadUnderlay}
+                className={`h-8 shrink-0 whitespace-nowrap rounded-[4px] border px-2.5 text-caption font-medium transition-colors ${
+                  showCadUnderlay
+                    ? 'border-primary bg-primary-soft text-primary'
+                    : 'border-[#C9D0D6] bg-[#FFFFFF] text-ink-muted hover:bg-page hover:text-ink'
+                }`}
+                title={fp.controls.cadToggleTitle}
               >
-                {fp.controls.fitRoom} {selectedRoomObj.code}
+                {fp.controls.cadToggle}
               </button>
-            )
-          )}
-        </div>
 
-        <div className="pointer-events-auto absolute right-3 top-3 z-20 flex items-center gap-1.5">
-          <div className="hidden h-8 items-center gap-1.5 rounded-[4px] border border-[#C9D0D6] bg-[#FFFFFF] px-2.5 font-mono text-caption text-ink-muted sm:flex">
-            <span className="font-medium text-ink">{fp.controls.northLabel}</span>
-            <span>·</span>
-            <span>{fp.controls.scaleLabel}</span>
-            <span>·</span>
-            <span data-testid="zoom-scale-label" className="text-primary tabular-nums">
-              {zoomViewport.scale.toFixed(2)}x
-            </span>
+              {zoomViewport.isZoomed ? (
+                <button
+                  type="button"
+                  onClick={handleResetView}
+                  className="h-8 shrink-0 whitespace-nowrap rounded-[4px] border border-[#C9D0D6] bg-[#FFFFFF] px-2.5 text-caption font-medium text-ink transition-colors hover:bg-page"
+                >
+                  {fp.controls.fitFloor}
+                </button>
+              ) : (
+                selectedRoomObj && (
+                  <button
+                    type="button"
+                    onClick={handleFitRoomOrFloor}
+                    title={`${fp.controls.fitRoom} ${selectedRoomObj.code}`}
+                    className="h-8 max-w-[165px] shrink-0 truncate whitespace-nowrap rounded-[4px] border border-primary bg-primary-soft px-2.5 text-caption font-medium text-primary transition-colors hover:bg-primary/15"
+                  >
+                    {canvasSize.width < 780
+                      ? selectedRoomObj.code
+                      : `${fp.controls.fitRoom} ${selectedRoomObj.code}`}
+                  </button>
+                )
+              )}
+            </div>
+
+            <div className="pointer-events-auto ml-auto flex shrink-0 flex-nowrap items-center gap-1.5">
+              <div
+                title={`${fp.controls.northLabel} · ${fp.controls.scaleLabel} · ${zoomViewport.scale.toFixed(2)}x`}
+                className="hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[#C9D0D6] bg-[#FFFFFF] px-2 font-mono text-caption text-ink-muted sm:flex"
+              >
+                {canvasSize.width >= 780 && (
+                  <>
+                    <span className="font-medium text-ink">{fp.controls.northLabel}</span>
+                    <span>·</span>
+                    <span>{fp.controls.scaleLabel}</span>
+                    <span>·</span>
+                  </>
+                )}
+                <span data-testid="zoom-scale-label" className="text-primary tabular-nums">
+                  {zoomViewport.scale.toFixed(2)}x
+                </span>
+              </div>
+
+              <div
+                role="group"
+                aria-label={fp.controls.zoomToolbarAriaLabel}
+                className="flex shrink-0 flex-nowrap items-center overflow-hidden rounded-[4px] border border-[#C9D0D6] bg-[#FFFFFF] shadow-overlay"
+              >
+                <button
+                  type="button"
+                  data-testid="zoom-out-btn"
+                  onClick={() => handleZoomByStep(-ZOOM_CONFIG.buttonStep)}
+                  disabled={zoomViewport.scale <= ZOOM_CONFIG.minScale + 0.001}
+                  aria-label={fp.controls.zoomOut}
+                  title={fp.controls.zoomOut}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center border-r border-border-base text-ink transition-colors hover:bg-page disabled:opacity-40"
+                >
+                  <Minus className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="zoom-in-btn"
+                  onClick={() => handleZoomByStep(ZOOM_CONFIG.buttonStep)}
+                  disabled={zoomViewport.scale >= ZOOM_CONFIG.maxScale - 0.001}
+                  aria-label={fp.controls.zoomIn}
+                  title={fp.controls.zoomIn}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center border-r border-border-base text-ink transition-colors hover:bg-page disabled:opacity-40"
+                >
+                  <Plus className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="zoom-fit-btn"
+                  onClick={handleFitRoomOrFloor}
+                  aria-label={
+                    selectedRoomObj
+                      ? fp.controls.fitRoom
+                      : fp.controls.fitFloor
+                  }
+                  title={
+                    selectedRoomObj
+                      ? `${fp.controls.fitRoom} ${selectedRoomObj.code}`
+                      : fp.controls.fitFloor
+                  }
+                  className="flex h-8 w-8 shrink-0 items-center justify-center border-r border-border-base text-ink transition-colors hover:bg-page"
+                >
+                  <Scan className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="zoom-reset-btn"
+                  onClick={handleResetView}
+                  aria-label={fp.controls.resetView}
+                  title={fp.controls.resetView}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center border-r border-border-base text-ink transition-colors hover:bg-page"
+                >
+                  <RotateCcw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                  <span className="sr-only">Reset</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="fullscreen-toggle-btn"
+                  onClick={() => void handleFullscreenToggle()}
+                  aria-label={
+                    isFullscreen
+                      ? fp.controls.fullscreenExit
+                      : fp.controls.fullscreenEnter
+                  }
+                  title={
+                    isFullscreen
+                      ? fp.controls.fullscreenExit
+                      : fp.controls.fullscreenEnter
+                  }
+                  className={`flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border-r border-border-base text-caption font-medium text-primary transition-colors hover:bg-page ${
+                    canvasSize.width >= 780 ? 'px-2.5' : 'w-8'
+                  }`}
+                >
+                  {isFullscreen ? (
+                    <>
+                      <Minimize2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                      {canvasSize.width >= 780 && (
+                        <span>{fp.controls.fullscreenExit}</span>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                      {canvasSize.width >= 780 && (
+                        <span>{fp.controls.fullscreenEnter}</span>
+                      )}
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  data-testid="canvas-toolbar-toggle"
+                  aria-expanded={true}
+                  aria-label={fp.controls.toolbarCollapse}
+                  title={fp.controls.toolbarCollapse}
+                  onClick={() => setToolbarExpanded(false)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center text-ink-muted transition-colors hover:bg-page hover:text-ink"
+                >
+                  <ChevronUp className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
           </div>
-
+        ) : (
           <div
-            role="group"
-            aria-label={fp.controls.zoomToolbarAriaLabel}
-            className="flex items-center overflow-hidden rounded-[4px] border border-[#C9D0D6] bg-[#FFFFFF] shadow-overlay"
+            data-testid="canvas-toolbar"
+            className="pointer-events-auto absolute right-3 top-3 z-20"
           >
             <button
               type="button"
-              data-testid="zoom-out-btn"
-              onClick={() => handleZoomByStep(-ZOOM_CONFIG.buttonStep)}
-              disabled={zoomViewport.scale <= ZOOM_CONFIG.minScale + 0.001}
-              aria-label={fp.controls.zoomOut}
-              title={fp.controls.zoomOut}
-              className="flex h-8 w-8 items-center justify-center border-r border-border-base text-ink transition-colors hover:bg-page disabled:opacity-40"
+              data-testid="canvas-toolbar-toggle"
+              aria-expanded={false}
+              aria-label={fp.controls.toolbarExpand}
+              title={fp.controls.toolbarExpand}
+              onClick={() => setToolbarExpanded(true)}
+              className="flex h-8 items-center gap-1.5 rounded-[4px] border border-[#C9D0D6] bg-[#FFFFFF]/95 px-2.5 text-caption font-medium text-ink shadow-overlay backdrop-blur-sm transition-colors hover:bg-page"
             >
-              <Minus className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              data-testid="zoom-in-btn"
-              onClick={() => handleZoomByStep(ZOOM_CONFIG.buttonStep)}
-              disabled={zoomViewport.scale >= ZOOM_CONFIG.maxScale - 0.001}
-              aria-label={fp.controls.zoomIn}
-              title={fp.controls.zoomIn}
-              className="flex h-8 w-8 items-center justify-center border-r border-border-base text-ink transition-colors hover:bg-page disabled:opacity-40"
-            >
-              <Plus className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              data-testid="zoom-fit-btn"
-              onClick={handleFitRoomOrFloor}
-              aria-label={
-                selectedRoomObj
-                  ? fp.controls.fitRoom
-                  : fp.controls.fitFloor
-              }
-              title={
-                selectedRoomObj
-                  ? `${fp.controls.fitRoom} ${selectedRoomObj.code}`
-                  : fp.controls.fitFloor
-              }
-              className="flex h-8 w-8 items-center justify-center border-r border-border-base text-ink transition-colors hover:bg-page"
-            >
-              <Scan className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              data-testid="zoom-reset-btn"
-              onClick={handleResetView}
-              aria-label={fp.controls.resetView}
-              title={fp.controls.resetView}
-              className="flex h-8 w-8 items-center justify-center border-r border-border-base text-ink transition-colors hover:bg-page"
-            >
-              <RotateCcw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-              <span className="sr-only">Reset</span>
-            </button>
-            <button
-              type="button"
-              data-testid="fullscreen-toggle-btn"
-              onClick={() => void handleFullscreenToggle()}
-              aria-label={
-                isFullscreen
-                  ? fp.controls.fullscreenExit
-                  : fp.controls.fullscreenEnter
-              }
-              title={
-                isFullscreen
-                  ? fp.controls.fullscreenExit
-                  : fp.controls.fullscreenEnter
-              }
-              className="flex h-8 items-center gap-1.5 px-2.5 text-caption font-medium text-primary transition-colors hover:bg-page"
-            >
-              {isFullscreen ? (
-                <>
-                  <Minimize2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-                  <span className="hidden md:inline">
-                    {fp.controls.fullscreenExit}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Maximize2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-                  <span className="hidden md:inline">
-                    {fp.controls.fullscreenEnter}
-                  </span>
-                </>
-              )}
+              <SlidersHorizontal
+                className="h-3.5 w-3.5 text-primary"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <span>{fp.controls.toolbarLabel}</span>
+              <span
+                data-testid="zoom-scale-label"
+                className="font-mono text-primary tabular-nums"
+              >
+                {zoomViewport.scale.toFixed(2)}x
+              </span>
+              <ChevronDown
+                className="h-3.5 w-3.5 text-ink-muted"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
             </button>
           </div>
-        </div>
+        )}
 
         <canvas
           ref={staticCanvasRef}
@@ -3763,6 +3828,11 @@ function FloorplanCanvasInner({
             data-testid="furniture-edit-overlay"
             className="pointer-events-auto absolute inset-0 z-[18] touch-none cursor-grab active:cursor-grabbing"
             onPointerDown={(ev) => {
+              try {
+                ev.currentTarget.setPointerCapture?.(ev.pointerId);
+              } catch {
+
+              }
               setInlineRenameId(null);
               const rect = ev.currentTarget.getBoundingClientRect();
               if (ev.shiftKey) {
@@ -3873,7 +3943,14 @@ function FloorplanCanvasInner({
                 }
               }
             }}
-            onPointerUp={() => {
+            onPointerUp={(ev) => {
+              try {
+                if (ev.currentTarget.hasPointerCapture?.(ev.pointerId)) {
+                  ev.currentTarget.releasePointerCapture?.(ev.pointerId);
+                }
+              } catch {
+
+              }
               const drag = furnitureDragRef.current;
               if (drag) {
                 if (drag.moved) {
@@ -3915,7 +3992,14 @@ function FloorplanCanvasInner({
                 editPanRef.current = null;
               }
             }}
-            onPointerCancel={() => {
+            onPointerCancel={(ev) => {
+              try {
+                if (ev.currentTarget.hasPointerCapture?.(ev.pointerId)) {
+                  ev.currentTarget.releasePointerCapture?.(ev.pointerId);
+                }
+              } catch {
+
+              }
               furnitureDragRef.current = null;
               editPanRef.current = null;
               setMarqueeBoxPx(null);
@@ -4088,6 +4172,11 @@ function FloorplanCanvasInner({
                         onSelectFurnitureIds?.([item.id]);
                       }
                       if (item.locked) return;
+                      try {
+                        editOverlayRef.current?.setPointerCapture?.(ev.pointerId);
+                      } catch {
+
+                      }
                       furnitureDragRef.current = {
                         itemId: item.id,
                         startClientX: ev.clientX,
@@ -4497,7 +4586,7 @@ function FloorplanCanvasInner({
                     {hoveredRoomTooltipData.relativeTimeText ??
                       formatRelativeTime(
                         hoveredRoomTooltipData.timestamp,
-                        Date.now(),
+                        nowMs ?? Date.now(),
                         locale
                       )}
                   </span>
@@ -4506,16 +4595,6 @@ function FloorplanCanvasInner({
             )}
           </div>
         )}
-
-        <FloorplanMinimap
-          viewport={zoomViewport}
-          canvasWidth={canvasSize.width}
-          canvasHeight={canvasSize.height}
-          rooms={minimapRooms}
-          activeFloor={activeFloor}
-          onNavigate={(nextVp) => commitViewport(nextVp)}
-          positionCorner="bottom-right"
-        />
       </div>
     </div>
   );

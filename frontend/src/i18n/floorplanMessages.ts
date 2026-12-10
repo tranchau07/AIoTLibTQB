@@ -60,6 +60,9 @@ export interface FloorplanUiMessages {
     viewRoomDetail: string;
     editRoomPolygon: string;
     compare1hDelta: string;
+    toolbarCollapse: string;
+    toolbarExpand: string;
+    toolbarLabel: string;
   };
   legend: {
     titlePrefix: string;
@@ -74,6 +77,9 @@ export interface FloorplanUiMessages {
     statusAttention: string;
     statusCritical: string;
     ariaLabel: string;
+    collapse: string;
+    expand: string;
+    collapsedLabel: string;
   };
   tree: {
     ariaLabel: string;
@@ -349,32 +355,32 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
     },
     metricNormalRanges: {
       comfortScore: '≥ 75 điểm',
-      noiseAvg: '< 55 dBA',
-      temperature: '20 – 26 °C',
-      humidity: '40 – 60 %RH',
-      lux: '300 – 500 lux',
+      noiseAvg: '< 50 dBA',
+      temperature: '18 – 25,9 °C',
+      humidity: '35 – 65 %RH',
+      lux: '220 – 650 lx',
       co2: '< 800 ppm',
       pm2_5: '< 25 µg/m³',
       wifiRssi: '≥ -67 dBm',
     },
     metricAttentionRanges: {
       comfortScore: '60 – 74 điểm',
-      noiseAvg: '55 – 65 dBA',
-      temperature: '26 – 29 °C',
-      humidity: '60 – 70 %RH',
-      lux: '150 – 299 lux',
+      noiseAvg: '50 – 64,9 dBA',
+      temperature: '26 – 31,9 °C',
+      humidity: '65 – 70 %RH',
+      lux: '120 – 219 / > 650 lx',
       co2: '800 – 1199 ppm',
-      pm2_5: '25 – 50 µg/m³',
-      wifiRssi: '-75 – -67 dBm',
+      pm2_5: '25 – 49,9 µg/m³',
+      wifiRssi: '-75 – -68 dBm',
     },
     metricCriticalRanges: {
       comfortScore: '< 60 điểm',
-      noiseAvg: '> 65 dBA',
-      temperature: '> 29 °C',
+      noiseAvg: '≥ 65 dBA',
+      temperature: '≥ 32 °C / < 17 °C',
       humidity: '> 70 %RH',
-      lux: '< 150 lux',
+      lux: '< 120 / ≥ 850 lx',
       co2: '≥ 1200 ppm',
-      pm2_5: '> 50 µg/m³',
+      pm2_5: '≥ 50 µg/m³',
       wifiRssi: '< -75 dBm',
     },
     summary: {
@@ -425,6 +431,9 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       viewRoomDetail: 'Chi tiết phòng',
       editRoomPolygon: 'Sửa ranh giới',
       compare1hDelta: 'Biến động 1h trước',
+      toolbarCollapse: 'Thu gọn thanh công cụ bản đồ',
+      toolbarExpand: 'Mở thanh công cụ bản đồ',
+      toolbarLabel: 'Công cụ',
     },
     legend: {
       titlePrefix: 'Chú giải thang màu',
@@ -439,6 +448,9 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       statusAttention: 'Lưu ý',
       statusCritical: 'Vượt ngưỡng',
       ariaLabel: 'Chú giải màu và ngưỡng',
+      collapse: 'Thu gọn chú giải',
+      expand: 'Mở chú giải',
+      collapsedLabel: 'Chú giải',
     },
     tree: {
       ariaLabel: 'Danh sách tầng và phòng',
@@ -515,7 +527,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       flyTo: 'Tới phòng',
       acknowledge: 'Xác nhận',
       acknowledgeAllRoom: 'Xác nhận cả phòng',
-      assignLabel: 'Phụ trách',
+      assignLabel: 'Giao việc · Phụ trách',
       assignPlaceholder: 'Tên hoặc mã nhân sự...',
       noteLabel: 'Ghi chú xử lý',
       notePlaceholder: 'Ghi chú xử lý...',
@@ -745,32 +757,32 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
     },
     metricNormalRanges: {
       comfortScore: '≥ 75 pts',
-      noiseAvg: '< 55 dBA',
-      temperature: '20 – 26 °C',
-      humidity: '40 – 60 %RH',
-      lux: '300 – 500 lux',
+      noiseAvg: '< 50 dBA',
+      temperature: '18 – 25.9 °C',
+      humidity: '35 – 65 %RH',
+      lux: '220 – 650 lx',
       co2: '< 800 ppm',
       pm2_5: '< 25 µg/m³',
       wifiRssi: '≥ -67 dBm',
     },
     metricAttentionRanges: {
       comfortScore: '60 – 74 pts',
-      noiseAvg: '55 – 65 dBA',
-      temperature: '26 – 29 °C',
-      humidity: '60 – 70 %RH',
-      lux: '150 – 299 lux',
+      noiseAvg: '50 – 64.9 dBA',
+      temperature: '26 – 31.9 °C',
+      humidity: '65 – 70 %RH',
+      lux: '120 – 219 / > 650 lx',
       co2: '800–1199 ppm',
-      pm2_5: '25 – 50 µg/m³',
-      wifiRssi: '-75 – -67 dBm',
+      pm2_5: '25 – 49.9 µg/m³',
+      wifiRssi: '-75 – -68 dBm',
     },
     metricCriticalRanges: {
       comfortScore: '< 60 pts',
-      noiseAvg: '> 65 dBA',
-      temperature: '> 29 °C',
+      noiseAvg: '≥ 65 dBA',
+      temperature: '≥ 32 °C / < 17 °C',
       humidity: '> 70 %RH',
-      lux: '< 150 lux',
+      lux: '< 120 / ≥ 850 lx',
       co2: '≥ 1200 ppm',
-      pm2_5: '> 50 µg/m³',
+      pm2_5: '≥ 50 µg/m³',
       wifiRssi: '< -75 dBm',
     },
     summary: {
@@ -821,6 +833,9 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       viewRoomDetail: 'Room detail',
       editRoomPolygon: 'Edit boundary',
       compare1hDelta: '1h delta',
+      toolbarCollapse: 'Collapse map toolbar',
+      toolbarExpand: 'Expand map toolbar',
+      toolbarLabel: 'Tools',
     },
     legend: {
       titlePrefix: 'Scale',
@@ -835,6 +850,9 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       statusAttention: 'Caution',
       statusCritical: 'Exceeding',
       ariaLabel: 'Color legend and thresholds',
+      collapse: 'Collapse legend',
+      expand: 'Expand legend',
+      collapsedLabel: 'Legend',
     },
     tree: {
       ariaLabel: 'Floors and rooms navigation tree',
@@ -911,7 +929,7 @@ export const FLOORPLAN_UI_MESSAGES: Record<Locale, FloorplanUiMessages> = {
       flyTo: 'Locate',
       acknowledge: 'Acknowledge',
       acknowledgeAllRoom: 'Acknowledge room',
-      assignLabel: 'Assignee',
+      assignLabel: 'Assign · Owner',
       assignPlaceholder: 'Staff name or ID...',
       noteLabel: 'Note',
       notePlaceholder: 'Action note...',

@@ -326,7 +326,7 @@ export function isMetricExceedingAlertThreshold(
   const th = resolveRoomThresholds(roomType, overrides);
   switch (metric) {
     case 'temperature':
-      return value > th.tempMax || value < th.tempMin;
+      return value >= th.tempMax || value < th.tempMin;
     case 'noiseAvg':
       return value >= th.noiseAvgMax;
     case 'pm2_5':

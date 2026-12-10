@@ -34,8 +34,8 @@ import {
   useAlertsQuery,
   useUpdateAlertWorkflowMutation,
 } from '@/features/alerts/queries';
-import { useDevicesQuery } from '@/features/devices/queries';
-import { useRoomsQuery } from '@/features/rooms/queries';
+import { useAllDevicesQuery } from '@/features/devices/queries';
+import { useAllRoomsQuery } from '@/features/rooms/queries';
 import { useI18n } from '@/i18n';
 import {
   formatDateTime,
@@ -99,14 +99,8 @@ export function AlertBellPopover({
     },
     open && canViewAlerts
   );
-  const roomsQuery = useRoomsQuery(
-    { page: 0, size: 100 },
-    open && canViewAlerts
-  );
-  const devicesQuery = useDevicesQuery(
-    { page: 0, size: 100 },
-    open && canViewDevices
-  );
+  const roomsQuery = useAllRoomsQuery({}, open && canViewAlerts);
+  const devicesQuery = useAllDevicesQuery({}, open && canViewDevices);
 
   const updateWorkflowMutation = useUpdateAlertWorkflowMutation();
 

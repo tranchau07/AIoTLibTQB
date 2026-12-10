@@ -17,6 +17,11 @@ if ! id "$CRON_USER" >/dev/null 2>&1; then
   exit 1
 fi
 
+if ! id -nG "$CRON_USER" | tr ' ' '\n' | grep -qx 'docker'; then
+  echo "Tai khoan ${CRON_USER} chua thuoc nhom docker. Chay truoc: sudo usermod -aG docker ${CRON_USER}" >&2
+  exit 1
+fi
+
 sudo touch "$LOG_FILE"
 sudo chown "${CRON_USER}:${CRON_USER}" "$LOG_FILE"
 sudo chmod 0640 "$LOG_FILE"
@@ -24,7 +29,7 @@ sudo chmod 0640 "$LOG_FILE"
 cat <<EOF | sudo tee "$CRON_FILE" >/dev/null
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-0 2 * * * ${CRON_USER} cd ${DEPLOY_DIR} && ./deploy/backup-mongo.sh >> ${LOG_FILE} 2>&1
+0 2 * * * ${CRON_USER} cd "${DEPLOY_DIR}" && ./deploy/backup-mongo.sh >> "${LOG_FILE}" 2>&1
 EOF
 
 sudo chmod 0644 "$CRON_FILE"

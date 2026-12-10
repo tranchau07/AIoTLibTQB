@@ -8,6 +8,12 @@ import type {
   RoomType,
   TelemetryResponse,
 } from '@/types/api';
+import {
+  TQB_FLOOR_1_EXTRA_PRESETS,
+  TQB_FLOOR_2_EXTRA_PRESETS,
+  TQB_FLOOR_4_EXTRA_PRESETS,
+  TQB_UPPER_FLOOR_PRESETS,
+} from './tqb-floorplan-presets-upper';
 
 const pt = (x: number, y: number): Point2D => ({ x, y });
 
@@ -161,7 +167,7 @@ export const TQB_LANDMARKS: readonly TqbLandmark[] = [
     labelVi: 'Khu Vệ sinh Tây Bắc',
     shortLabel: 'WC.Tây',
     position: pt(0.196, 0.135),
-    floors: [1, 2, 3, 4, 5],
+    floors: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
   },
   {
     id: 'WC_NE',
@@ -169,7 +175,7 @@ export const TQB_LANDMARKS: readonly TqbLandmark[] = [
     labelVi: 'Khu Vệ sinh Đông Bắc',
     shortLabel: 'WC.Đông',
     position: pt(0.804, 0.135),
-    floors: [1, 2, 3, 4, 5],
+    floors: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
   },
   {
     id: 'GATE_MAIN',
@@ -575,11 +581,11 @@ export const TQB_ROOM_PRESETS: readonly TqbRoomPreset[] = [
   },
   {
     code: 'TQB_107',
-    name: 'Phòng Gửi Mũ Áo & Dịch Vụ Bạn Đọc',
+    name: 'Phòng Gửi Mũ Áo Cánh Tây 107',
     floor: 1,
     roomType: 'CIRCULATION_HALL',
     capacity: 40,
-    areaM2: 112.7,
+    areaM2: 56.22,
     zoneCode: 'ZONE_HALL',
     boundaryPolygon: [
       pt(0.301, 0.778),
@@ -612,6 +618,7 @@ export const TQB_ROOM_PRESETS: readonly TqbRoomPreset[] = [
       },
     ],
   },
+  ...TQB_FLOOR_1_EXTRA_PRESETS,
 
   {
     code: 'TQB_201',
@@ -823,6 +830,8 @@ export const TQB_ROOM_PRESETS: readonly TqbRoomPreset[] = [
       },
     ],
   },
+
+  ...TQB_FLOOR_2_EXTRA_PRESETS,
 
   {
     code: 'TQB_301',
@@ -1352,8 +1361,9 @@ export const TQB_ROOM_PRESETS: readonly TqbRoomPreset[] = [
   },
 
   {
-    code: 'TQB_401',
-    name: 'Phòng Đọc Chuyên Ngành Trung Tâm 401',
+    code: 'TQB_411',
+    legacyCodes: ['TQB_401'],
+    name: 'Phòng Đọc Chuyên Ngành 411 (570.57 m²)',
     floor: 4,
     roomType: 'STUDY_ROOM',
     capacity: 200,
@@ -1370,18 +1380,18 @@ export const TQB_ROOM_PRESETS: readonly TqbRoomPreset[] = [
     structuralColumns: TQB_NORTH_HALL_COLUMNS,
     readingBays: [
       {
-        id: 'TQB_401_WINDOW',
-        nameVi: 'Dãy Bàn Kính Cửa Sổ Bắc 401',
-        shortLabel: 'Cửa sổ Bắc',
-        descriptionVi: 'Dãy bàn tự học ánh sáng tự nhiên mặt Bắc',
-        posX: 0.5,
-        posY: 0.085,
-        seatCapacity: 100,
+        id: 'TQB_411_NW',
+        nameVi: 'Dãy Bàn Kính Tây Bắc 411',
+        shortLabel: 'Tây Bắc 411',
+        descriptionVi: 'Dãy bàn tự học yên tĩnh sát vách kính Bắc-Tây Phòng 411',
+        posX: 0.35,
+        posY: 0.082,
+        seatCapacity: 50,
         tags: ['quiet', 'window'],
         microOffsets: {
-          tempDelta: 0.3,
+          tempDelta: 0.4,
           noiseDelta: -4.0,
-          luxDelta: 80,
+          luxDelta: 90,
           pm25Delta: -1.5,
           humidityDelta: -1.0,
           rssiDelta: 2,
@@ -1389,23 +1399,60 @@ export const TQB_ROOM_PRESETS: readonly TqbRoomPreset[] = [
         },
       },
       {
-        id: 'TQB_401_CENTER',
-        nameVi: 'Khu Bàn Đọc Trung Tâm 401',
-        shortLabel: 'Trung tâm 401',
-        descriptionVi:
-          'Khu bàn đọc chuyên ngành kỹ thuật dưới giàn lạnh trung tâm',
-        posX: 0.5,
-        posY: 0.22,
-        seatCapacity: 100,
-        tags: ['ac_cool'],
+        id: 'TQB_411_NE',
+        nameVi: 'Dãy Bàn Kính Đông Bắc 411',
+        shortLabel: 'Đông Bắc 411',
+        descriptionVi: 'Dãy bàn tự học và máy tra cứu sát kính Bắc-Đông Phòng 411',
+        posX: 0.65,
+        posY: 0.082,
+        seatCapacity: 50,
+        tags: ['quiet', 'window', 'multimedia'],
         microOffsets: {
-          tempDelta: -0.6,
-          noiseDelta: 1.0,
+          tempDelta: 0.5,
+          noiseDelta: -3.5,
+          luxDelta: 95,
+          pm25Delta: -1.0,
+          humidityDelta: -1.2,
+          rssiDelta: 3,
+          comfortDelta: 3,
+        },
+      },
+      {
+        id: 'TQB_411_CTR',
+        nameVi: 'Khu Bàn Đọc Trung Tâm HVAC 411',
+        shortLabel: 'Trung tâm 411',
+        descriptionVi: 'Khu bàn đọc chuyên ngành trung tâm dưới miệng gió điều hòa chính',
+        posX: 0.55,
+        posY: 0.242,
+        seatCapacity: 60,
+        tags: ['ac_cool', 'quiet'],
+        microOffsets: {
+          tempDelta: -0.7,
+          noiseDelta: -1.0,
           luxDelta: 20,
-          pm25Delta: 0.0,
+          pm25Delta: -0.5,
           humidityDelta: 0.0,
           rssiDelta: 6,
-          comfortDelta: 3,
+          comfortDelta: 5,
+        },
+      },
+      {
+        id: 'TQB_411_SOUTH',
+        nameVi: 'Khu Quầy Thủ Thư & Lối Vào Nam 411',
+        shortLabel: 'Quầy & Cửa 411',
+        descriptionVi: 'Khu quầy hỗ trợ bạn đọc, giá sách chuyên ngành và lối vào chính Phòng 411',
+        posX: 0.45,
+        posY: 0.242,
+        seatCapacity: 40,
+        tags: ['group', 'multimedia'],
+        microOffsets: {
+          tempDelta: 0.2,
+          noiseDelta: 3.5,
+          luxDelta: 15,
+          pm25Delta: 1.5,
+          humidityDelta: 0.5,
+          rssiDelta: 5,
+          comfortDelta: -2,
         },
       },
     ],
@@ -1467,6 +1514,8 @@ export const TQB_ROOM_PRESETS: readonly TqbRoomPreset[] = [
       },
     ],
   },
+
+  ...TQB_FLOOR_4_EXTRA_PRESETS,
 
   {
     code: 'TQB_501',
@@ -2060,14 +2109,12 @@ export const TQB_ROOM_PRESETS: readonly TqbRoomPreset[] = [
       },
     ],
   },
+  ...TQB_UPPER_FLOOR_PRESETS,
 ];
 
 export function getFloorCadSvgPath(floor: number): string {
-  if (floor <= 1) return '/floorplans/tqb-floor-1.svg';
-  if (floor === 2) return '/floorplans/tqb-floor-2.svg';
-  if (floor === 3) return '/floorplans/tqb-floor-3.svg';
-  if (floor === 4) return '/floorplans/tqb-floor-4.svg';
-  return '/floorplans/tqb-floor-5.svg';
+  const clamped = Math.max(1, Math.min(10, Math.round(floor)));
+  return `/floorplans/tqb-floor-${clamped}.svg`;
 }
 
 export function getFloorLandmarks(floor: number): readonly TqbLandmark[] {

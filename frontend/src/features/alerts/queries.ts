@@ -11,6 +11,7 @@ export const alertKeys = {
   all: ['alerts'] as const,
   list: (params: AlertFilterParams) => ['alerts', 'list', params] as const,
   unreadCount: ['alerts', 'unread-count'] as const,
+  unassignedCount: ['alerts', 'unassigned-count'] as const,
 };
 
 export function useAlertsQuery(
@@ -35,6 +36,19 @@ export function useUnreadAlertsCountQuery(
     queryFn: () => alertsApi.getUnreadCount(),
     enabled,
     refetchInterval,
+  });
+}
+
+export function useUnassignedAlertsCountQuery(
+  enabled = true,
+  refetchInterval: number | false = false
+) {
+  return useQuery({
+    queryKey: alertKeys.unassignedCount,
+    queryFn: () => alertsApi.getUnassignedCount(),
+    enabled,
+    refetchInterval,
+    retry: false,
   });
 }
 
@@ -75,9 +89,40 @@ export function useUpdateAlertWorkflowMutation() {
         });
         for (const [queryKey, prev] of listQueries) {
           if (!prev) continue;
+          const params = (queryKey[2] ?? {}) as AlertFilterParams;
+          const matchesRoom = !params.roomId || params.roomId === updated.roomId;
+          const matchesType = !params.type || params.type === updated.type;
+          const matchesStatus = !params.status || params.status === updated.status;
+          if (!matchesRoom || !matchesType) {
+            continue;
+          }
+          if (!matchesStatus) {
+            if (!prev.content.some((a) => a.id === updated.id)) {
+              continue;
+            }
+            const nextContent = prev.content.filter((a) => a.id !== updated.id);
+            const nextTotalElements = Math.max(0, prev.totalElements - 1);
+            const pageSize = params.size ?? (prev.size > 0 ? prev.size : 10);
+            const nextTotalPages =
+              nextTotalElements === 0
+                ? 0
+                : Math.ceil(nextTotalElements / pageSize);
+            qc.setQueryData<PageResponse<AlertResponse>>(queryKey, {
+              ...prev,
+              content: nextContent,
+              totalElements: nextTotalElements,
+              totalPages: nextTotalPages,
+              last: nextTotalPages === 0 ? true : (prev.page ?? 0) + 1 >= nextTotalPages,
+            });
+            continue;
+          }
           qc.setQueryData<PageResponse<AlertResponse>>(queryKey, {
             ...prev,
-            content: upsertRealtimeAlertList(prev.content, updated),
+            content: upsertRealtimeAlertList(prev.content, updated, {
+              sortBy: params.sortBy,
+              direction: params.direction,
+              maxSize: params.size ?? (prev.size > 0 ? prev.size : undefined),
+            }),
           });
         }
       }

@@ -42,6 +42,9 @@ import java.util.UUID;
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class AuthenticationService {
 
+    private static final String DUMMY_BCRYPT_HASH =
+            "$2a$10$7EqJtq98hPqEX7fNZaFWoOHi6B6iK4j2sP6y6b5T3u4v5w6x7y8z9";
+
     UserRepository userRepository;
     PasswordEncoder passwordEncoder;
     InvalidatedTokenRepository invalidatedTokenRepository;
@@ -64,8 +67,11 @@ public class AuthenticationService {
     String issuer;
 
     public AuthenticationResponse authenticate(AuthenticationRequest request) {
-        User user = userRepository.findByUsername(request.getUsername())
-                .orElseThrow(() -> new AppException(ErrorCode.USER_DID_NOT_EXIST));
+        User user = userRepository.findByUsername(request.getUsername()).orElse(null);
+        if (user == null) {
+            passwordEncoder.matches(request.getPassword(), DUMMY_BCRYPT_HASH);
+            throw new AppException(ErrorCode.UNAUTHENTICATED);
+        }
 
         if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
             throw new AppException(ErrorCode.UNAUTHENTICATED);
@@ -120,8 +126,9 @@ public class AuthenticationService {
         }
 
         Date issueTime = signedJWT.getJWTClaimsSet().getIssueTime();
-        if (issueTime != null && user.getCredentialsUpdatedAt() != null) {
-            if (issueTime.toInstant().isBefore(user.getCredentialsUpdatedAt())) {
+        if (user.getCredentialsUpdatedAt() != null) {
+            Instant updatedAtSeconds = user.getCredentialsUpdatedAt().truncatedTo(ChronoUnit.SECONDS);
+            if (issueTime == null || issueTime.toInstant().isBefore(updatedAtSeconds)) {
                 log.warn("Refresh token issued before credentials update for user: {}", username);
                 throw new AppException(ErrorCode.UNAUTHENTICATED);
             }

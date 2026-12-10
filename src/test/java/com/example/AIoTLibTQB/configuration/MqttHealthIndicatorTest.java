@@ -1,5 +1,6 @@
 package com.example.AIoTLibTQB.configuration;
 
+import com.example.AIoTLibTQB.service.MqttMessageDispatcherService;
 import org.eclipse.paho.client.mqttv3.IMqttAsyncClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -86,6 +88,35 @@ class MqttHealthIndicatorTest {
         Health recovered = indicator.health();
         assertEquals(Status.UP, recovered.getStatus());
         assertEquals(true, recovered.getDetails().get("connected"));
+    }
+
+    @Test
+    void health_returnsUnknownWhenConnectingBeforeFirstEvent() {
+        MqttPahoMessageDrivenChannelAdapter adapter = mock(MqttPahoMessageDrivenChannelAdapter.class);
+        when(adapter.isRunning()).thenReturn(true);
+        when(adapterProvider.getIfAvailable()).thenReturn(adapter);
+
+        Health health = indicator.health();
+
+        assertEquals(Status.UNKNOWN, health.getStatus());
+        assertEquals("connecting", health.getDetails().get("reason"));
+    }
+
+    @Test
+    void onMqttSubscribed_resetsDispatcherUnackedCounter() {
+        MqttMessageDispatcherService dispatcher = mock(MqttMessageDispatcherService.class);
+        MqttPahoMessageDrivenChannelAdapter adapter = mock(MqttPahoMessageDrivenChannelAdapter.class);
+        when(adapter.isRunning()).thenReturn(true);
+        when(adapterProvider.getIfAvailable()).thenReturn(adapter);
+        when(dispatcher.getUnackedInflightCount()).thenReturn(0);
+        indicator.setDispatcherService(dispatcher);
+
+        indicator.onMqttSubscribed(new MqttSubscribedEvent(adapter, "subscribed"));
+        Health health = indicator.health();
+
+        verify(dispatcher).resetUnackedInflightCount();
+        assertEquals(Status.UP, health.getStatus());
+        assertEquals(0, health.getDetails().get("unackedInflightCount"));
     }
 
     @Test

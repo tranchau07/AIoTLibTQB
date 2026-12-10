@@ -1,9 +1,11 @@
 package com.example.AIoTLibTQB.configuration;
 
+import com.example.AIoTLibTQB.service.MqttMessageDispatcherService;
 import lombok.AccessLevel;
 import lombok.experimental.FieldDefaults;
 import org.eclipse.paho.client.mqttv3.IMqttAsyncClient;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.actuate.health.Health;
 import org.springframework.boot.actuate.health.HealthIndicator;
 import org.springframework.context.event.EventListener;
@@ -41,6 +43,14 @@ public class MqttHealthIndicator implements HealthIndicator {
     AtomicReference<String> lastFailureReason = new AtomicReference<>(null);
     AtomicReference<Instant> lastEventAt = new AtomicReference<>(null);
 
+    @Autowired(required = false)
+    @lombok.experimental.NonFinal
+    MqttMessageDispatcherService dispatcherService;
+
+    public void setDispatcherService(MqttMessageDispatcherService dispatcherService) {
+        this.dispatcherService = dispatcherService;
+    }
+
     public MqttHealthIndicator(
             ObjectProvider<MqttPahoMessageDrivenChannelAdapter> adapterProvider,
             MqttProperties mqttProperties
@@ -54,6 +64,9 @@ public class MqttHealthIndicator implements HealthIndicator {
         lastEventConnected.set(Boolean.TRUE);
         lastFailureReason.set(null);
         lastEventAt.set(Instant.now());
+        if (dispatcherService != null) {
+            dispatcherService.resetUnackedInflightCount();
+        }
     }
 
     @EventListener
@@ -96,10 +109,22 @@ public class MqttHealthIndicator implements HealthIndicator {
             return buildDownWithReason(broker, reason != null ? reason : "connection_failed");
         }
 
+        if (liveClientConnected == null && eventConnected == null) {
+            return Health.unknown()
+                    .withDetail("broker", broker)
+                    .withDetail("running", true)
+                    .withDetail("connected", false)
+                    .withDetail("reason", "connecting")
+                    .build();
+        }
+
         Health.Builder builder = Health.up()
                 .withDetail("broker", broker)
                 .withDetail("running", true)
                 .withDetail("connected", true);
+        if (dispatcherService != null) {
+            builder.withDetail("unackedInflightCount", dispatcherService.getUnackedInflightCount());
+        }
         Instant updatedAt = lastEventAt.get();
         if (updatedAt != null) {
             builder.withDetail("lastEventAt", updatedAt.toString());

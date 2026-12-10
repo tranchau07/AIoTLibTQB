@@ -5,6 +5,7 @@ import {
   Button,
   EmptyState,
   ErrorBanner,
+  ForbiddenState,
   FormField,
   Input,
   PageHeader,
@@ -22,11 +23,12 @@ import {
   useToast,
 } from '@/components/ui/primitives';
 import { useAuthStore } from '@/features/auth/store';
-import { useDevicesQuery } from '@/features/devices/queries';
-import { useRoomsQuery } from '@/features/rooms/queries';
+import { useAllDevicesQuery } from '@/features/devices/queries';
+import { useAllRoomsQuery } from '@/features/rooms/queries';
+import { getRawHistoryTruncationMeta } from '@/features/telemetry/api';
 import { useRawTelemetryQuery } from '@/features/telemetry/queries';
 import { useI18n } from '@/i18n';
-import { formatDateTime } from '@/lib/format/datetime';
+import { formatDateTimeWithSeconds } from '@/lib/format/datetime';
 import { escapeCsvCell, formatNumber } from '@/lib/format/metrics';
 import { parseRoomDisplay } from '@/lib/format/roomDisplay';
 
@@ -67,9 +69,9 @@ export default function TelemetryExplorerPage() {
     setStartInput(toLocalDateTimeInputValue(start));
   }, []);
 
-  const roomsQuery = useRoomsQuery({ page: 0, size: 100 }, canReadRaw);
-  const devicesQuery = useDevicesQuery(
-    { page: 0, size: 100 },
+  const roomsQuery = useAllRoomsQuery({}, canReadRaw);
+  const devicesQuery = useAllDevicesQuery(
+    {},
     canReadRaw && capabilities.canViewDevices
   );
 
@@ -85,8 +87,12 @@ export default function TelemetryExplorerPage() {
   };
 
   const handleModeChange = (nextMode: 'room' | 'device') => {
+    if (nextMode === 'device' && !capabilities.canViewDevices) {
+      return;
+    }
     setMode(nextMode);
     setTargetId('');
+    setSubmitted(null);
     setValidationError(null);
   };
 
@@ -133,6 +139,10 @@ export default function TelemetryExplorerPage() {
   });
 
   const rows = useMemo(() => rawQuery.data ?? [], [rawQuery.data]);
+  const truncationMeta = useMemo(
+    () => getRawHistoryTruncationMeta(rawQuery.data),
+    [rawQuery.data]
+  );
   const totalTablePages = Math.max(
     1,
     Math.ceil(rows.length / RAW_TABLE_PAGE_SIZE)
@@ -142,7 +152,25 @@ export default function TelemetryExplorerPage() {
     const startIdx = safeTablePage * RAW_TABLE_PAGE_SIZE;
     return rows.slice(startIdx, startIdx + RAW_TABLE_PAGE_SIZE);
   }, [rows, safeTablePage]);
-  const isRowCapReached = rows.length >= BACKEND_RAW_ROW_CAP;
+  const effectiveCapLimit = truncationMeta?.limit ?? BACKEND_RAW_ROW_CAP;
+  const isRowCapReached =
+    truncationMeta !== undefined
+      ? truncationMeta.truncated
+      : rows.length >= BACKEND_RAW_ROW_CAP;
+
+  const isFiltersDirty = useMemo(() => {
+    if (!submitted) return false;
+    if (submitted.mode !== mode || submitted.targetId !== targetId) return true;
+    const sDate = new Date(startInput);
+    const eDate = new Date(endInput);
+    if (Number.isNaN(sDate.getTime()) || Number.isNaN(eDate.getTime())) {
+      return true;
+    }
+    return (
+      sDate.toISOString() !== submitted.startIso ||
+      eDate.toISOString() !== submitted.endIso
+    );
+  }, [submitted, mode, targetId, startInput, endInput]);
 
   const handleExportCsv = () => {
     if (rows.length === 0) return;
@@ -164,7 +192,7 @@ export default function TelemetryExplorerPage() {
       headers.map(escapeCsvCell).join(','),
       ...rows.map((row) =>
         [
-          formatDateTime(row.timestamp, locale),
+          formatDateTimeWithSeconds(row.timestamp, locale),
           row.metadata?.hardwareId ?? row.metadata?.deviceId ?? '',
           row.environment?.temperature ?? '',
           row.environment?.humidity ?? '',
@@ -192,7 +220,7 @@ export default function TelemetryExplorerPage() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 
     pushToast({
       title: t.telemetryExplorer.exportedToast(rows.length),
@@ -205,7 +233,7 @@ export default function TelemetryExplorerPage() {
     return (
       <div className="space-y-6">
         <PageHeader title={t.telemetry.title} />
-        <ErrorBanner message={t.errors[1007]} />
+        <ForbiddenState />
       </div>
     );
   }
@@ -244,7 +272,9 @@ export default function TelemetryExplorerPage() {
               }
             >
               <option value="room">{t.telemetry.modeRoom}</option>
-              <option value="device">{t.telemetry.modeDevice}</option>
+              <option value="device" disabled={!capabilities.canViewDevices}>
+                {t.telemetry.modeDevice}
+              </option>
             </Select>
           </FormField>
 
@@ -349,9 +379,21 @@ export default function TelemetryExplorerPage() {
           )}
         </div>
 
+        {!capabilities.canViewDevices && (
+          <p className="mt-2 text-caption text-ink-muted">
+            {t.telemetryExplorer.deviceModeNoPermission}
+          </p>
+        )}
+
         {validationError && (
           <p role="alert" className="mt-2 text-caption text-status-danger">
             {validationError}
+          </p>
+        )}
+
+        {isFiltersDirty && !validationError && (
+          <p role="status" className="mt-2 text-caption text-status-warn">
+            {t.telemetryExplorer.filtersChangedNotice}
           </p>
         )}
       </form>
@@ -375,7 +417,7 @@ export default function TelemetryExplorerPage() {
               data-testid="telemetry-row-cap-banner"
               className="rounded-surface border border-status-warn-border bg-status-warn-bg px-3 py-2 text-caption text-status-warn"
             >
-              {t.telemetryExplorer.truncatedNotice(BACKEND_RAW_ROW_CAP)}
+              {t.telemetryExplorer.truncatedNotice(effectiveCapLimit)}
             </div>
           )}
           <TableSurface>
@@ -415,7 +457,7 @@ export default function TelemetryExplorerPage() {
                   {pagedRows.map((row) => (
                     <TableRow key={row.id}>
                       <TableCell className="whitespace-nowrap text-ink tabular-nums">
-                        {formatDateTime(row.timestamp, locale)}
+                        {formatDateTimeWithSeconds(row.timestamp, locale)}
                       </TableCell>
                       <TableCell className="font-mono text-caption text-ink-muted">
                         {row.metadata?.hardwareId ?? row.metadata?.deviceId ?? '--'}

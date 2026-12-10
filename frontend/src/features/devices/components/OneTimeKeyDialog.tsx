@@ -29,6 +29,20 @@ export function OneTimeKeyDialog({
   const [copied, setCopied] = useState(false);
   const [confirmedSaved, setConfirmedSaved] = useState(false);
   const clipboardTimerRef = useRef<number | null>(null);
+  const keyPreRef = useRef<HTMLPreElement | null>(null);
+
+  const selectKeyTextFallback = () => {
+    if (typeof window === 'undefined' || !keyPreRef.current) return;
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(keyPreRef.current);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    } catch {
+
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -44,6 +58,10 @@ export function OneTimeKeyDialog({
 
   useEffect(() => {
     if (!open) {
+      if (clipboardTimerRef.current !== null) {
+        window.clearTimeout(clipboardTimerRef.current);
+        clipboardTimerRef.current = null;
+      }
       setCopied(false);
       setConfirmedSaved(false);
     }
@@ -54,6 +72,7 @@ export function OneTimeKeyDialog({
       return;
     }
     if (typeof navigator === 'undefined' || !navigator.clipboard) {
+      selectKeyTextFallback();
       pushToast({
         title: t.devices.copyKey,
         message: t.devices.apiKeyOneTimeWarning,
@@ -80,6 +99,7 @@ export function OneTimeKeyDialog({
         setCopied(false);
       }, CLIPBOARD_CLEAR_MS);
     } catch {
+      selectKeyTextFallback();
       pushToast({
         title: t.devices.copyKey,
         message: t.devices.apiKeyOneTimeWarning,
@@ -93,6 +113,7 @@ export function OneTimeKeyDialog({
   return (
     <ModalDialog
       open={open}
+      closable={canClose}
       onClose={() => {
         if (canClose) onClose();
       }}
@@ -143,6 +164,7 @@ export function OneTimeKeyDialog({
                 </Button>
               </div>
               <pre
+                ref={keyPreRef}
                 data-testid="one-time-api-key-value"
                 className="select-all overflow-x-auto rounded-control border border-border-base bg-page px-3 py-2.5 font-mono text-body text-ink"
               >

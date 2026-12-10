@@ -93,7 +93,7 @@ export function serializeFloorplanUrlState(
 
 export function parseFloorplanUrlState(
   searchOrParams: string | URLSearchParams,
-  validFloors: readonly number[] = [1, 2, 3, 4, 5],
+  validFloors: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
   defaults: Partial<FloorplanUrlState> = {}
 ): FloorplanUrlState {
   const fallback: FloorplanUrlState = {

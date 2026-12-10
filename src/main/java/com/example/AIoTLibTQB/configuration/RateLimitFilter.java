@@ -48,6 +48,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
     @NonFinal
     List<String> trustedProxies;
 
+    @NonFinal
+    volatile List<String> cachedProxySource;
+
+    @NonFinal
+    volatile List<IpAddressMatcher> cachedProxyMatchers = List.of();
+
     Cache<String, Bucket> ipBuckets = Caffeine.newBuilder()
             .expireAfterAccess(Duration.ofMinutes(10))
             .maximumSize(10_000)
@@ -114,18 +120,19 @@ public class RateLimitFilter extends OncePerRequestFilter {
         boolean isBucketsEndpoint = "GET".equalsIgnoreCase(method) &&
                 path != null && TELEMETRY_BUCKETS_PATTERN.matcher(path).matches();
         boolean isPublicEndpoint = path != null &&
-                (path.equals("/api/v1/public")
-                        || path.startsWith("/api/v1/public/")
-                        || path.equals("/ws-aiot")
-                        || path.startsWith("/ws-aiot/"));
+                (path.equals("/api/v1/public") || path.startsWith("/api/v1/public/"));
+        boolean isWsEndpoint = path != null &&
+                (path.equals("/ws-aiot") || path.startsWith("/ws-aiot/"));
 
-        if (isAuthEndpoint || isHeartbeatEndpoint || isBucketsEndpoint || isPublicEndpoint) {
+        if (isAuthEndpoint || isHeartbeatEndpoint || isBucketsEndpoint || isPublicEndpoint || isWsEndpoint) {
             String clientIp = getClientIP(request);
             String bucketKey = isPublicEndpoint
                     ? clientIp + ":PUBLIC_API"
-                    : (isBucketsEndpoint ? clientIp + ":TELEMETRY_BUCKETS" : clientIp + ":" + path);
+                    : (isWsEndpoint
+                            ? clientIp + ":WS_HANDSHAKE"
+                            : (isBucketsEndpoint ? clientIp + ":TELEMETRY_BUCKETS" : clientIp + ":" + path));
             Bucket bucket = ipBuckets.get(bucketKey, k -> {
-                if (isPublicEndpoint || isBucketsEndpoint) {
+                if (isPublicEndpoint || isWsEndpoint || isBucketsEndpoint) {
                     return createPublicApiBucket();
                 }
                 if (isHeartbeatEndpoint) {
@@ -136,7 +143,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
             ConsumptionProbe probe = bucket.tryConsumeAndReturnRemaining(1);
             if (!probe.isConsumed()) {
-                long waitForRefillSeconds = Math.max(1, probe.getNanosToWaitForRefill() / 1_000_000_000L);
+                long waitForRefillSeconds = Math.max(1L, (long) Math.ceil(probe.getNanosToWaitForRefill() / 1_000_000_000.0));
 
                 log.warn("Rate limit exceeded (HTTP 429) for IP [{}] on path [{}] - Retry after {}s",
                         clientIp, path, waitForRefillSeconds);
@@ -188,23 +195,39 @@ public class RateLimitFilter extends OncePerRequestFilter {
             return true;
         }
         if (trustedProxies != null && !trustedProxies.isEmpty()) {
-            for (String pattern : trustedProxies) {
-                if (pattern == null || pattern.isBlank()) {
-                    continue;
-                }
-                String trimmedPattern = pattern.trim();
-                if (trimmedPattern.equals(trimmedIp)) {
-                    return true;
-                }
+            List<IpAddressMatcher> matchers = resolveProxyMatchers(trustedProxies);
+            for (IpAddressMatcher matcher : matchers) {
                 try {
-                    if (new IpAddressMatcher(trimmedPattern).matches(trimmedIp)) {
+                    if (matcher.matches(trimmedIp)) {
                         return true;
                     }
                 } catch (IllegalArgumentException e) {
-                    log.debug("Ignoring invalid trusted proxy pattern '{}': {}", trimmedPattern, e.getMessage());
+                    log.debug("Ignoring invalid IP match for '{}': {}", trimmedIp, e.getMessage());
                 }
             }
         }
         return false;
+    }
+
+    private List<IpAddressMatcher> resolveProxyMatchers(List<String> currentProxies) {
+        if (cachedProxySource == currentProxies) {
+            return cachedProxyMatchers;
+        }
+        List<IpAddressMatcher> rebuilt = new ArrayList<>();
+        for (String pattern : currentProxies) {
+            if (pattern == null || pattern.isBlank()) {
+                continue;
+            }
+            String trimmedPattern = pattern.trim();
+            try {
+                rebuilt.add(new IpAddressMatcher(trimmedPattern));
+            } catch (IllegalArgumentException e) {
+                log.debug("Ignoring invalid trusted proxy pattern '{}': {}", trimmedPattern, e.getMessage());
+            }
+        }
+        List<IpAddressMatcher> immutable = List.copyOf(rebuilt);
+        cachedProxyMatchers = immutable;
+        cachedProxySource = currentProxies;
+        return immutable;
     }
 }

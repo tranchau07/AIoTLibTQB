@@ -200,8 +200,10 @@ public class TelemetryController {
             @PathVariable String deviceId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant start,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant end) {
+        TelemetryService.HistorySlice slice = telemetryService.getHistoryByDeviceIdWithMeta(deviceId, start, end);
+        applyTruncationHeaders(slice);
         return ApiResponse.<List<TelemetryResponse>>builder()
-                .result(telemetryService.getHistoryByDeviceId(deviceId, start, end))
+                .result(slice.records())
                 .build();
     }
 
@@ -211,9 +213,25 @@ public class TelemetryController {
             @PathVariable String roomId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant start,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant end) {
+        TelemetryService.HistorySlice slice = telemetryService.getHistoryByRoomIdWithMeta(roomId, start, end);
+        applyTruncationHeaders(slice);
         return ApiResponse.<List<TelemetryResponse>>builder()
-                .result(telemetryService.getHistoryByRoomId(roomId, start, end))
+                .result(slice.records())
                 .build();
+    }
+
+    private void applyTruncationHeaders(TelemetryService.HistorySlice slice) {
+        if (slice == null) {
+            return;
+        }
+        var attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        if (attrs instanceof org.springframework.web.context.request.ServletRequestAttributes servletAttrs) {
+            var response = servletAttrs.getResponse();
+            if (response != null) {
+                response.setHeader("X-Data-Truncated", String.valueOf(slice.truncated()));
+                response.setHeader("X-Data-Limit", String.valueOf(TelemetryService.MAX_HISTORY_RECORDS));
+            }
+        }
     }
 
     @PreAuthorize("hasAuthority('READ_SENSOR_DATA')")
@@ -234,33 +252,34 @@ public class TelemetryController {
         Map<String, TelemetryResponse> allLatest = (latestTelemetryCache != null)
                 ? latestTelemetryCache.getAllRoomLatest()
                 : Collections.emptyMap();
-
-        if (allLatest == null || allLatest.isEmpty()) {
-            return ApiResponse.<TelemetrySummaryResponse>builder()
-                    .result(TelemetrySummaryResponse.builder()
-                            .totalRooms(0)
-                            .optimalRoomsCount(0)
-                            .averageComfortScore(0.0)
-                            .overallGrade("N/A")
-                            .bestRoom(null)
-                            .attentionRoom(null)
-                            .worstRoom(null)
-                            .build())
-                    .build();
+        if (allLatest == null) {
+            allLatest = Collections.emptyMap();
         }
 
         ZoneAccessService.ZoneScope scope = zoneAccessService != null ? zoneAccessService.currentScope() : null;
         Map<String, Room> roomMap = new HashMap<>();
+        List<Room> allDbRooms = Collections.emptyList();
         if (roomRepository != null) {
-            Iterable<Room> fetchedRooms = roomRepository.findAllById(allLatest.keySet());
-            if (fetchedRooms != null) {
-                for (Room r : fetchedRooms) {
+            List<Room> fetchedAll = roomRepository.findAll();
+            if (fetchedAll != null && !fetchedAll.isEmpty()) {
+                allDbRooms = fetchedAll;
+                for (Room r : fetchedAll) {
                     if (r != null && r.getId() != null) {
                         roomMap.put(r.getId(), r);
                     }
                 }
+            } else if (!allLatest.isEmpty()) {
+                Iterable<Room> fetchedRooms = roomRepository.findAllById(allLatest.keySet());
+                if (fetchedRooms != null) {
+                    for (Room r : fetchedRooms) {
+                        if (r != null && r.getId() != null) {
+                            roomMap.put(r.getId(), r);
+                        }
+                    }
+                }
             }
         }
+
         Map<String, Set<String>> roomDeviceZones = null;
         if (scope != null && !scope.fullAccess() && deviceRepository != null) {
             boolean needsDeviceZoneLookup = roomMap.values().stream()
@@ -278,7 +297,37 @@ public class TelemetryController {
             }
         }
 
-        int totalRooms = 0;
+        int scopedDbRoomCount = 0;
+        for (Room r : allDbRooms) {
+            if (r == null) {
+                continue;
+            }
+            if (scope != null && !scope.fullAccess()) {
+                boolean allowed = roomDeviceZones != null
+                        ? zoneAccessService.canAccessRoom(scope, r, roomDeviceZones)
+                        : zoneAccessService.canAccessRoom(r);
+                if (!allowed) {
+                    continue;
+                }
+            }
+            scopedDbRoomCount++;
+        }
+
+        if (allLatest.isEmpty()) {
+            return ApiResponse.<TelemetrySummaryResponse>builder()
+                    .result(TelemetrySummaryResponse.builder()
+                            .totalRooms(scopedDbRoomCount)
+                            .optimalRoomsCount(0)
+                            .averageComfortScore(0.0)
+                            .overallGrade("N/A")
+                            .bestRoom(null)
+                            .attentionRoom(null)
+                            .worstRoom(null)
+                            .build())
+                    .build();
+        }
+
+        int liveRoomsInScope = 0;
         int optimalCount = 0;
         double sumScore = 0.0;
         int scoreCount = 0;
@@ -311,7 +360,7 @@ public class TelemetryController {
                 }
             }
 
-            totalRooms++;
+            liveRoomsInScope++;
             TelemetryResponse t = entry.getValue();
             Double score = (t != null && t.getComfortScore() != null) ? t.getComfortScore().getOverall() : null;
             double targetScore = (room != null && room.getTargetComfortScore() != null)
@@ -341,6 +390,7 @@ public class TelemetryController {
             }
         }
 
+        int totalRooms = scopedDbRoomCount > 0 ? Math.max(scopedDbRoomCount, liveRoomsInScope) : liveRoomsInScope;
         if (totalRooms == 0) {
             return ApiResponse.<TelemetrySummaryResponse>builder()
                     .result(TelemetrySummaryResponse.builder()
@@ -426,8 +476,11 @@ public class TelemetryController {
         }
         double noiseMax = (cfg != null && cfg.getNoiseAvgMax() != null) ? cfg.getNoiseAvgMax() : 65.0;
         double pm25Max = (cfg != null && cfg.getPm25Max() != null) ? cfg.getPm25Max() : 50.0;
-        double tempMin = (cfg != null && cfg.getTempMin() != null) ? cfg.getTempMin() : 20.0;
-        double tempMax = (cfg != null && cfg.getTempMax() != null) ? cfg.getTempMax() : 26.0;
+        double tempMin = (cfg != null && cfg.getTempMin() != null) ? cfg.getTempMin() : 18.0;
+        double tempMax = (cfg != null && cfg.getTempMax() != null) ? cfg.getTempMax() : 32.0;
+        Double humMin = cfg != null ? cfg.getHumidityMin() : null;
+        Double humMax = cfg != null ? cfg.getHumidityMax() : null;
+        boolean isBookStorage = room != null && room.getType() == RoomType.BOOK_STORAGE;
 
         String bottleneckReason = null;
         if (score != null && score < targetScore) {
@@ -435,6 +488,8 @@ public class TelemetryController {
                 bottleneckReason = String.format("Average noise level (%.1f dBA) exceeded threshold (%.1f dBA)", noise, noiseMax);
             } else if (pm25 != null && pm25 > pm25Max) {
                 bottleneckReason = String.format("PM2.5 fine dust (%.1f µg/m³) exceeded threshold (%.1f µg/m³)", pm25, pm25Max);
+            } else if (isBookStorage && hum != null && ((humMin != null && hum < humMin) || (humMax != null && hum > humMax))) {
+                bottleneckReason = String.format("Humidity (%.1f %%RH) out of storage range (%.0f-%.0f %%RH)", hum, humMin, humMax);
             } else if (temp != null && (temp < tempMin || temp > tempMax)) {
                 bottleneckReason = String.format("Temperature (%.1f °C) out of optimal range (%.0f-%.0f °C)", temp, tempMin, tempMax);
             } else {

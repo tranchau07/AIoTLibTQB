@@ -1,17 +1,19 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { UserPlus } from 'lucide-react';
 import {
   Button,
   EmptyState,
   ErrorBanner,
+  ForbiddenState,
   FormField,
   Input,
   ModalDialog,
   PageHeader,
   PaginationBar,
   RowActionMenu,
+  Select,
   Skeleton,
   StatusIndicator,
   Table,
@@ -36,7 +38,7 @@ import {
 import { useZonesQuery } from '@/features/zones/queries';
 import { useI18n } from '@/i18n';
 import { MISSING_METRIC_PLACEHOLDER } from '@/lib/format/metrics';
-import { ApiError } from '@/lib/http/error-mapper';
+import { ApiError, getFriendlyErrorMessage } from '@/lib/http/error-mapper';
 import type { UserResponse } from '@/types/api';
 
 function parseZonesInput(raw: string): string[] {
@@ -60,17 +62,25 @@ function toggleZoneInText(raw: string, zoneId: string): string {
 
 export default function AdminUsersPage() {
   const capabilities = useAuthStore((s) => s.capabilities);
-  const { t } = useI18n();
+  const currentUser = useAuthStore((s) => s.user);
+  const { t, locale } = useI18n();
   const { pushToast } = useToast();
 
   const [page, setPage] = useState(0);
   const pageSize = 10;
+  const [searchText, setSearchText] = useState('');
+  const [roleFilter, setRoleFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'LOCKED'>(
+    'ALL'
+  );
 
   const usersQuery = useUsersQuery(
     { page, size: pageSize },
     capabilities.canManageUsers
   );
-  const rolesQuery = useRolesQuery(capabilities.canManageRoles);
+  const rolesQuery = useRolesQuery(
+    capabilities.canManageRoles || capabilities.canManageUsers
+  );
   const zonesQuery = useZonesQuery(capabilities.canManageUsers);
   const zoneOptions = (zonesQuery.data ?? []).map((z) => ({
     id: z.id,
@@ -100,11 +110,34 @@ export default function AdminUsersPage() {
   const [editError, setEditError] = useState<string | null>(null);
 
   const [deletingUser, setDeletingUser] = useState<UserResponse | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const pageData = usersQuery.data;
+  const users = useMemo(() => pageData?.content ?? [], [pageData?.content]);
+
+  const filteredUsers = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return users.filter((u) => {
+      if (roleFilter !== 'ALL') {
+        const hasRole = (u.roles ?? []).some((r) => r.name === roleFilter);
+        if (!hasRole) return false;
+      }
+      if (statusFilter === 'ACTIVE' && !u.active) return false;
+      if (statusFilter === 'LOCKED' && u.active) return false;
+      if (!q) return true;
+      return (
+        u.username.toLowerCase().includes(q) ||
+        u.id.toLowerCase().includes(q) ||
+        (u.email ?? '').toLowerCase().includes(q) ||
+        (u.phone ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [users, searchText, roleFilter, statusFilter]);
 
   if (!capabilities.canManageUsers) {
     return (
       <div className="page">
-        <ErrorBanner message={t.errors[1007]} />
+        <ForbiddenState />
       </div>
     );
   }
@@ -160,7 +193,11 @@ export default function AdminUsersPage() {
           });
         },
         onError: (err) => {
-          setCreateError(err instanceof ApiError ? err.message : t.errors[9999]);
+          setCreateError(
+            err instanceof ApiError
+              ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+              : t.errors[9999]
+          );
         },
       }
     );
@@ -191,8 +228,8 @@ export default function AdminUsersPage() {
         id: editingUser.id,
         body: {
           password: editPassword ? editPassword : undefined,
-          email: editEmail.trim() || undefined,
-          phone: editPhone.trim() || undefined,
+          email: editEmail.trim(),
+          phone: editPhone.trim(),
           roles: editRoles,
           assignedZones: parseZonesInput(editZonesText),
         },
@@ -207,13 +244,24 @@ export default function AdminUsersPage() {
           });
         },
         onError: (err) => {
-          setEditError(err instanceof ApiError ? err.message : t.errors[9999]);
+          setEditError(
+            err instanceof ApiError
+              ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+              : t.errors[9999]
+          );
         },
       }
     );
   };
 
+  const isSelfUser = (u: UserResponse): boolean =>
+    Boolean(
+      currentUser &&
+        (u.id === currentUser.id || u.username === currentUser.username)
+    );
+
   const handleToggleActive = (u: UserResponse) => {
+    if (isSelfUser(u)) return;
     toggleStatusMutation.mutate(
       { id: u.id, active: !u.active },
       {
@@ -229,7 +277,10 @@ export default function AdminUsersPage() {
         onError: (err) => {
           pushToast({
             title: t.alerts.actionFailedTitle,
-            message: err instanceof ApiError ? err.message : t.errors[9999],
+            message:
+              err instanceof ApiError
+                ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+                : t.errors[9999],
             variant: 'danger',
           });
         },
@@ -238,11 +289,13 @@ export default function AdminUsersPage() {
   };
 
   const handleConfirmDelete = () => {
-    if (!deletingUser) return;
+    if (!deletingUser || isSelfUser(deletingUser)) return;
     const targetName = deletingUser.username;
+    setDeleteError(null);
     deleteUserMutation.mutate(deletingUser.id, {
       onSuccess: () => {
         setDeletingUser(null);
+        setDeleteError(null);
         pushToast({
           title: t.users.deletedToast,
           message: targetName,
@@ -250,17 +303,19 @@ export default function AdminUsersPage() {
         });
       },
       onError: (err) => {
+        const msg =
+          err instanceof ApiError
+            ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+            : t.errors[9999];
+        setDeleteError(msg);
         pushToast({
           title: t.alerts.actionFailedTitle,
-          message: err instanceof ApiError ? err.message : t.errors[9999],
+          message: msg,
           variant: 'danger',
         });
       },
     });
   };
-
-  const pageData = usersQuery.data;
-  const users = pageData?.content ?? [];
 
   return (
     <div className="page">
@@ -275,6 +330,43 @@ export default function AdminUsersPage() {
         }
       />
 
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Input
+          type="search"
+          aria-label={t.users.searchPlaceholder}
+          placeholder={t.users.searchPlaceholder}
+          value={searchText}
+          onChange={(e) => setSearchText(e.target.value)}
+        />
+        <Select
+          aria-label={t.users.filterRole}
+          value={roleFilter}
+          onChange={(e) => setRoleFilter(e.target.value)}
+        >
+          <option value="ALL">
+            {t.users.filterRole}: {t.common.all}
+          </option>
+          {availableRoles.map((r) => (
+            <option key={r.name} value={r.name}>
+              {r.name}
+            </option>
+          ))}
+        </Select>
+        <Select
+          aria-label={t.users.filterStatus}
+          value={statusFilter}
+          onChange={(e) =>
+            setStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'LOCKED')
+          }
+        >
+          <option value="ALL">
+            {t.users.filterStatus}: {t.common.all}
+          </option>
+          <option value="ACTIVE">{t.status.account.active}</option>
+          <option value="LOCKED">{t.status.account.locked}</option>
+        </Select>
+      </div>
+
       {usersQuery.isLoading ? (
         <div className="space-y-3 rounded-surface border border-border-base bg-surface p-4">
           <Skeleton className="h-9 w-full" />
@@ -285,17 +377,21 @@ export default function AdminUsersPage() {
         <ErrorBanner
           message={
             usersQuery.error instanceof ApiError
-              ? usersQuery.error.message
+              ? getFriendlyErrorMessage(
+                  usersQuery.error.code,
+                  usersQuery.error.httpStatus,
+                  locale
+                )
               : t.errors[9999]
           }
           onRetry={() => void usersQuery.refetch()}
         />
-      ) : users.length === 0 ? (
+      ) : filteredUsers.length === 0 ? (
         <EmptyState
           title={t.users.emptyTitle}
           description={t.users.emptyDesc}
-          actionLabel={t.users.addUser}
-          onAction={handleOpenCreate}
+          actionLabel={users.length === 0 ? t.users.addUser : undefined}
+          onAction={users.length === 0 ? handleOpenCreate : undefined}
         />
       ) : (
         <TableSurface>
@@ -314,7 +410,9 @@ export default function AdminUsersPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {users.map((u) => (
+                {filteredUsers.map((u) => {
+                  const selfAccount = isSelfUser(u);
+                  return (
                   <TableRow key={u.id}>
                     <TableCell>
                       <div className="font-medium text-ink">{u.username}</div>
@@ -406,21 +504,27 @@ export default function AdminUsersPage() {
                               label: u.active
                                 ? t.users.lockAccount
                                 : t.users.unlockAccount,
-                              disabled: toggleStatusMutation.isPending,
+                              disabled:
+                                selfAccount || toggleStatusMutation.isPending,
                               onClick: () => handleToggleActive(u),
                             },
                             {
                               key: 'delete',
                               label: t.common.delete,
                               danger: true,
-                              onClick: () => setDeletingUser(u),
+                              disabled: selfAccount,
+                              onClick: () => {
+                                setDeleteError(null);
+                                setDeletingUser(u);
+                              },
                             },
                           ]}
                         />
                       </div>
                     </TableCell>
                   </TableRow>
-                ))}
+                  );
+                })}
               </TableBody>
             </Table>
           </TableScroll>
@@ -450,6 +554,7 @@ export default function AdminUsersPage() {
             <Input
               id="create-username"
               type="text"
+              autoComplete="off"
               value={newUsername}
               onChange={(e) => setNewUsername(e.target.value)}
               placeholder="nguyen_van_a"
@@ -464,6 +569,7 @@ export default function AdminUsersPage() {
             <Input
               id="create-password"
               type="password"
+              autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="••••••••"
@@ -567,8 +673,8 @@ export default function AdminUsersPage() {
             {newRoles.length > 0 &&
               !isAdminRoleList(newRoles) &&
               parseZonesInput(newZonesText).length === 0 && (
-                <p className="text-caption text-status-warn">
-                  {t.users.form.emptyZoneNote}
+                <p className="rounded-control border border-status-warn/40 bg-status-warn-bg px-3 py-2 text-caption text-status-warn">
+                  {t.users.zoneScopedEmptyWarning}
                 </p>
               )}
           </div>
@@ -629,6 +735,7 @@ export default function AdminUsersPage() {
             <Input
               id="edit-password"
               type="password"
+              autoComplete="new-password"
               value={editPassword}
               onChange={(e) => setEditPassword(e.target.value)}
               placeholder="••••••••"
@@ -710,8 +817,8 @@ export default function AdminUsersPage() {
             {editRoles.length > 0 &&
               !isAdminRoleList(editRoles) &&
               parseZonesInput(editZonesText).length === 0 && (
-                <p className="text-caption text-status-warn">
-                  {t.users.form.emptyZoneNote}
+                <p className="rounded-control border border-status-warn/40 bg-status-warn-bg px-3 py-2 text-caption text-status-warn">
+                  {t.users.zoneScopedEmptyWarning}
                 </p>
               )}
           </div>
@@ -740,16 +847,23 @@ export default function AdminUsersPage() {
         open={Boolean(deletingUser)}
         title={t.users.deleteTitle(deletingUser?.username ?? '')}
         description={t.users.deleteConfirm(deletingUser?.username ?? '')}
-        onClose={() => setDeletingUser(null)}
+        onClose={() => {
+          setDeletingUser(null);
+          setDeleteError(null);
+        }}
       >
         <div className="space-y-4">
           <p className="text-body text-ink-muted">{t.users.deleteWarning}</p>
+          {deleteError && <ErrorBanner message={deleteError} />}
 
           <div className="flex items-center justify-end gap-2 border-t border-border-base pt-4">
             <Button
               variant="secondary"
               size="md"
-              onClick={() => setDeletingUser(null)}
+              onClick={() => {
+                setDeletingUser(null);
+                setDeleteError(null);
+              }}
             >
               {t.common.cancel}
             </Button>

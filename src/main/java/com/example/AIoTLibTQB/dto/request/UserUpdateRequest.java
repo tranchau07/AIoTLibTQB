@@ -14,12 +14,12 @@ import java.util.List;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class UserUpdateRequest {
 
-    @Size(min = 8, max = 72, message = "PASSWORD_INVALID")
+    @Size(min = 8, message = "PASSWORD_INVALID")
     String password;
 
     String phone;
 
-    @Email(message = "INVALID_REQUEST_PAYLOAD")
+    @Email(message = "INVALID_EMAIL")
     String email;
 
     List<String> roles;

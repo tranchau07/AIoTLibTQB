@@ -16,6 +16,7 @@ import com.example.AIoTLibTQB.repository.RoomRepository;
 import com.example.AIoTLibTQB.service.LatestTelemetryCache;
 import com.example.AIoTLibTQB.service.TelemetryRollupService;
 import com.example.AIoTLibTQB.service.TelemetryService;
+import com.example.AIoTLibTQB.service.TqbPresetColumnsRegistry;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.AccessLevel;
@@ -30,7 +31,9 @@ import org.springframework.data.mongodb.core.aggregation.AggregationResults;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -47,8 +50,14 @@ public class PublicController {
     RoomFurnitureLayoutRepository roomFurnitureLayoutRepository;
     LatestTelemetryCache latestTelemetryCache;
 
+    private static final Duration PUBLIC_TELEMETRY_STALE_WINDOW = Duration.ofMinutes(10);
+    private static final Duration PUBLIC_DB_FALLBACK_WINDOW = Duration.ofHours(24);
+
     @NonFinal
     MongoTemplate mongoTemplate;
+
+    @NonFinal
+    Clock clock = Clock.systemUTC();
 
     Cache<String, Boolean> emptyRoomNegativeCache = Caffeine.newBuilder()
             .expireAfterWrite(Duration.ofSeconds(15))
@@ -58,6 +67,13 @@ public class PublicController {
     @Autowired(required = false)
     public void setMongoTemplate(MongoTemplate mongoTemplate) {
         this.mongoTemplate = mongoTemplate;
+    }
+
+    @Autowired(required = false)
+    public void setClock(Clock clock) {
+        if (clock != null) {
+            this.clock = clock;
+        }
     }
 
     @Autowired
@@ -147,9 +163,9 @@ public class PublicController {
                                     .collect(Collectors.toList());
                             return RoomFurnitureResponse.builder()
                                     .roomId(id)
-                                    .version(layout.getVersion())
+                                    .version(null)
                                     .items(anonymized)
-                                    .updatedAt(layout.getUpdatedAt())
+                                    .updatedAt(null)
                                     .auditHistory(List.of())
                                     .build();
                         })
@@ -190,8 +206,10 @@ public class PublicController {
 
         if (mongoTemplate != null) {
             try {
+                Instant fallbackSince = clock.instant().minus(PUBLIC_DB_FALLBACK_WINDOW);
                 Aggregation aggregation = Aggregation.newAggregation(
-                        Aggregation.match(Criteria.where("metadata.roomId").in(missRoomIds)),
+                        Aggregation.match(Criteria.where("metadata.roomId").in(missRoomIds)
+                                .and("timestamp").gte(fallbackSince)),
                         Aggregation.sort(Sort.Direction.DESC, "timestamp"),
                         Aggregation.group("metadata.roomId").first(Aggregation.ROOT).as("latest"),
                         Aggregation.replaceRoot("latest")
@@ -262,6 +280,13 @@ public class PublicController {
     }
 
     private PublicRoomStatusResponse toPublicStatus(Room room, TelemetryResponse tel) {
+        Boolean stale = null;
+        if (tel != null && tel.getTimestamp() != null) {
+            stale = Duration.between(tel.getTimestamp(), clock.instant()).compareTo(PUBLIC_TELEMETRY_STALE_WINDOW) > 0;
+        }
+        List<com.example.AIoTLibTQB.document.Point2D> columns = (room.getStructuralColumns() != null && !room.getStructuralColumns().isEmpty())
+                ? room.getStructuralColumns()
+                : TqbPresetColumnsRegistry.getColumnsForRoomCode(room.getCode());
         return PublicRoomStatusResponse.builder()
                 .id(room.getId())
                 .code(room.getCode())
@@ -270,11 +295,13 @@ public class PublicController {
                 .capacity(room.getCapacity())
                 .type(room.getType() != null ? room.getType() : RoomType.STUDY_ROOM)
                 .boundaryPolygon(room.getBoundaryPolygon())
+                .structuralColumns(columns)
                 .timestamp(tel != null ? tel.getTimestamp() : null)
                 .acoustics(tel != null ? tel.getAcoustics() : null)
                 .airQuality(tel != null ? tel.getAirQuality() : null)
                 .environment(tel != null ? tel.getEnvironment() : null)
                 .comfortScore(tel != null ? tel.getComfortScore() : null)
+                .stale(stale)
                 .build();
     }
 }

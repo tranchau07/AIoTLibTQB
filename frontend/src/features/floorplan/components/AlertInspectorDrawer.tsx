@@ -19,7 +19,7 @@ import {
 import {
   type QuickResolutionTagOption,
   resolveQuickTagsForAlert,
-  resolveResolutionTagLabelVi,
+  resolveResolutionTagLabel,
 } from '@/features/alerts/quickTags';
 import { resolveAlertActionHint } from '@/features/alerts/actionHints';
 import {
@@ -30,7 +30,7 @@ import {
   sortAlertsByOperationalPriority,
   summarizeAlertForManagerVi,
 } from '@/lib/floorplan/alertWorkflow';
-import { useFloorplanI18n } from '@/i18n';
+import { useFloorplanI18n, useI18n } from '@/i18n';
 import type {
   AlertResponse,
   AlertSeverity,
@@ -80,6 +80,7 @@ export function AlertWorkflowCard({
   onFlyToAlert,
 }: AlertWorkflowCardProps) {
   const { fp, locale } = useFloorplanI18n();
+  const { t } = useI18n();
   const txt = fp.alerts;
   const sevLabels = fp.summary.severityLabels;
   const effectiveStatus = resolveEffectiveWorkflowStatus(alert);
@@ -99,6 +100,9 @@ export function AlertWorkflowCard({
   const [noteInput, setNoteInput] = useState<string>(
     alert.handlingNote ?? ''
   );
+  const [snoozeMinutes, setSnoozeMinutes] = useState<number | undefined>(
+    undefined
+  );
   const [showQuickTagDrawer, setShowQuickTagDrawer] = useState<boolean>(false);
 
   useEffect(() => {
@@ -107,16 +111,18 @@ export function AlertWorkflowCard({
 
   useEffect(() => {
     setAssigneeInput(alert.assignedTo ?? '');
-  }, [alert.id, alert.assignedTo]);
-
-  useEffect(() => {
     setNoteInput(alert.handlingNote ?? '');
-  }, [alert.id, alert.handlingNote]);
+    setSnoozeMinutes(undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alert.id]);
 
   const canOperate = canAcknowledge || canResolve;
   const isClosed = effectiveStatus === 'RESOLVED';
-  const quickTags = useMemo(() => resolveQuickTagsForAlert(alert), [alert]);
-  const tagLabel = resolveResolutionTagLabelVi(alert.resolutionTag);
+  const quickTags = useMemo(
+    () => resolveQuickTagsForAlert(alert, locale),
+    [alert, locale]
+  );
+  const tagLabel = resolveResolutionTagLabel(alert.resolutionTag, locale);
   const spreadNodes = useMemo(
     () =>
       (alert.affectedNodes ?? []).filter(
@@ -135,19 +141,23 @@ export function AlertWorkflowCard({
 
     void onUpdateWorkflow(alert.id, {
       workflowStatus: targetStatus,
-      assignedTo: trimmedAssignee || undefined,
-      handlingNote: trimmedNote || undefined,
+      assignedTo: trimmedAssignee,
+      handlingNote: trimmedNote,
     });
   };
 
   const handleSelectQuickTag = (tag: QuickResolutionTagOption) => {
     const customNote = noteInput.trim();
-    void onUpdateWorkflow(alert.id, {
+    const payload: AlertWorkflowUpdateRequest = {
       workflowStatus: 'RESOLVED',
       resolutionTag: tag.code,
       assignedTo: isClosed ? undefined : assigneeInput.trim() || undefined,
       handlingNote: customNote || tag.defaultNoteVi,
-    });
+    };
+    if (!isClosed && typeof snoozeMinutes === 'number') {
+      payload.snoozeMinutes = snoozeMinutes;
+    }
+    void onUpdateWorkflow(alert.id, payload);
     setShowQuickTagDrawer(false);
   };
 
@@ -326,6 +336,34 @@ export function AlertWorkflowCard({
               </button>
             ))}
           </div>
+          {!isClosed && (
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <label
+                htmlFor={`wf-snooze-${alert.id}`}
+                className="text-caption text-ink-muted"
+              >
+                {t.alerts.snoozeLabel}
+              </label>
+              <select
+                id={`wf-snooze-${alert.id}`}
+                value={snoozeMinutes === undefined ? '' : String(snoozeMinutes)}
+                onChange={(e) =>
+                  setSnoozeMinutes(
+                    e.target.value === '' ? undefined : Number(e.target.value)
+                  )
+                }
+                disabled={isSubmitting}
+                className="h-7 rounded-control border border-border-strong bg-surface px-2 text-caption text-ink"
+              >
+                <option value="">{t.alerts.snoozeMinutesOption(30)}</option>
+                {[0, 15, 30, 60, 120].map((m) => (
+                  <option key={m} value={m}>
+                    {t.alerts.snoozeMinutesOption(m)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
       )}
 
@@ -372,7 +410,7 @@ export function AlertWorkflowCard({
                 htmlFor={`wf-assignee-${alert.id}`}
                 className="mb-1 block text-caption font-medium text-ink-muted"
               >
-                Giao việc · {txt.assignLabel}
+                {txt.assignLabel}
               </label>
               <input
                 id={`wf-assignee-${alert.id}`}

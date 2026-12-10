@@ -1,9 +1,23 @@
 import { Client, IMessage, StompSubscription } from '@stomp/stompjs';
 import { ENV } from '@/config/env';
+import { decodeJwtScope } from '@/lib/rbac/scope-parser';
 import type { AlertResponse, TelemetryResponse } from '@/types/api';
 
 const BASE_RECONNECT_DELAY_MS = 5000;
 const MAX_RECONNECT_DELAY_MS = 30000;
+const MAX_AUTH_REFRESH_ATTEMPTS = 2;
+const AUTH_ERROR_PATTERN =
+  /401|unauthoriz|unauthenticat|expired|invalid.*token|jwt|token/i;
+
+function extractTokenIdentityKey(token: string | null): string | null {
+  if (!token) return null;
+  const parsed = decodeJwtScope(token);
+  if (!parsed.username && parsed.authorities.size === 0) {
+    return null;
+  }
+  const sortedAuths = Array.from(parsed.authorities).sort().join(',');
+  return `${parsed.username ?? ''}|${sortedAuths}`;
+}
 
 export function mergeRealtimeTelemetry(
   current: TelemetryResponse | null | undefined,
@@ -103,8 +117,11 @@ export class AiotStompManager {
   private connected = false;
   private allowPublicKiosk = false;
   private connectedWithToken = false;
+  private connectedIdentityKey: string | null = null;
+  private isDeactivating = false;
   private hasConnectedOnce = false;
   private consecutiveErrors = 0;
+  private authRefreshAttempts = 0;
   private isRefreshingAuth = false;
   private tokenGetter: () => string | null = () => null;
   private canSubscribeAlertsGetter: () => boolean = () => false;
@@ -144,11 +161,17 @@ export class AiotStompManager {
 
     this.allowPublicKiosk = allowPublicKiosk;
     const hasToken = Boolean(token);
+    const nextIdentityKey = extractTokenIdentityKey(token);
 
     if (this.client?.active) {
-      if (this.connectedWithToken !== hasToken) {
+      const identityChanged =
+        nextIdentityKey !== null &&
+        this.connectedIdentityKey !== null &&
+        nextIdentityKey !== this.connectedIdentityKey;
+      if (this.connectedWithToken !== hasToken || identityChanged) {
         this.deactivate();
       } else {
+        this.connectedIdentityKey = nextIdentityKey ?? this.connectedIdentityKey;
         this.client.connectHeaders = hasToken
           ? { Authorization: `Bearer ${token}` }
           : { 'X-Public-Kiosk': 'true' };
@@ -160,35 +183,40 @@ export class AiotStompManager {
     }
 
     this.connectedWithToken = hasToken;
+    this.connectedIdentityKey = nextIdentityKey;
 
-    this.client = new Client({
+    const clientRef: Client = new Client({
       brokerURL: ENV.WS_URL,
       reconnectDelay: BASE_RECONNECT_DELAY_MS,
       heartbeatIncoming: 10000,
       heartbeatOutgoing: 10000,
       beforeConnect: () => {
+        if (this.isDeactivating || this.client !== clientRef) return;
         const latestToken = this.tokenGetter();
-        if (!this.client) return;
         if (latestToken) {
           this.connectedWithToken = true;
-          this.client.connectHeaders = {
+          this.connectedIdentityKey =
+            extractTokenIdentityKey(latestToken) ?? this.connectedIdentityKey;
+          clientRef.connectHeaders = {
             Authorization: `Bearer ${latestToken}`,
           };
         } else if (this.allowPublicKiosk) {
           this.connectedWithToken = false;
-          this.client.connectHeaders = {
+          this.connectedIdentityKey = null;
+          clientRef.connectHeaders = {
             'X-Public-Kiosk': 'true',
           };
         } else {
           this.connectedWithToken = false;
-          this.client.connectHeaders = {};
+          this.connectedIdentityKey = null;
+          clientRef.connectHeaders = {};
         }
       },
       onConnect: () => {
+        if (this.isDeactivating || this.client !== clientRef) return;
         this.consecutiveErrors = 0;
-        if (this.client) {
-          this.client.reconnectDelay = BASE_RECONNECT_DELAY_MS;
-        }
+        this.authRefreshAttempts = 0;
+        clientRef.reconnectDelay = BASE_RECONNECT_DELAY_MS;
         const wasReconnect = this.hasConnectedOnce;
         this.hasConnectedOnce = true;
         this.setConnected(true);
@@ -198,36 +226,48 @@ export class AiotStompManager {
         }
       },
       onWebSocketClose: () => {
+        if (this.isDeactivating || this.client !== clientRef) return;
         this.setConnected(false);
         this.applyReconnectBackoff();
       },
       onStompError: (frame) => {
-        console.warn(
-          '[STOMP] Broker error:',
-          frame.headers['message'] || 'Unknown error'
-        );
+        if (this.isDeactivating || this.client !== clientRef) return;
+        const headerMsg = frame.headers['message'] || '';
+        const bodyMsg = typeof frame.body === 'string' ? frame.body : '';
+        console.warn('[STOMP] Broker error:', headerMsg || 'Unknown error');
         this.setConnected(false);
         this.applyReconnectBackoff();
-        this.handleStompAuthError();
+        if (
+          AUTH_ERROR_PATTERN.test(`${headerMsg} ${bodyMsg}`) &&
+          this.authRefreshAttempts < MAX_AUTH_REFRESH_ATTEMPTS
+        ) {
+          this.handleStompAuthError();
+        }
       },
     });
 
-    this.client.activate();
+    this.client = clientRef;
+    clientRef.activate();
   }
 
   public deactivate(): void {
+    this.isDeactivating = true;
+    const prevClient = this.client;
+    this.client = null;
     this.clearAlertSubscriptions();
     this.clearRoomSubscriptions();
     this.allowPublicKiosk = false;
     this.connectedWithToken = false;
+    this.connectedIdentityKey = null;
     this.hasConnectedOnce = false;
     this.consecutiveErrors = 0;
+    this.authRefreshAttempts = 0;
     this.isRefreshingAuth = false;
-    if (this.client) {
-      void this.client.deactivate();
-      this.client = null;
+    if (prevClient) {
+      void prevClient.deactivate();
     }
     this.setConnected(false);
+    this.isDeactivating = false;
   }
 
   public isConnected(): boolean {
@@ -340,9 +380,15 @@ export class AiotStompManager {
   }
 
   private handleStompAuthError(): void {
-    if (!this.connectedWithToken || !this.authRefreshHandler || this.isRefreshingAuth) {
+    if (
+      !this.connectedWithToken ||
+      !this.authRefreshHandler ||
+      this.isRefreshingAuth ||
+      this.authRefreshAttempts >= MAX_AUTH_REFRESH_ATTEMPTS
+    ) {
       return;
     }
+    this.authRefreshAttempts += 1;
     this.isRefreshingAuth = true;
     const handler = this.authRefreshHandler;
     void handler()

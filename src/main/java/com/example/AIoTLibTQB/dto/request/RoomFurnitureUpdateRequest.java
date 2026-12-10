@@ -23,6 +23,6 @@ public class RoomFurnitureUpdateRequest {
     @Valid
     List<FurnitureItemDoc> items;
 
-    @Size(max = 300)
+    @Size(max = 300, message = "INVALID_REQUEST_PAYLOAD")
     String changeNote;
 }

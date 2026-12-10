@@ -18,7 +18,10 @@ import {
   TableScroll,
   TableSurface,
 } from '@/components/ui/primitives';
-import { isMetricExceedingAlertThreshold } from '@/config/thresholds';
+import {
+  evaluateMetricStatus,
+  isMetricExceedingAlertThreshold,
+} from '@/config/thresholds';
 import { useRoomsLatestTelemetryQuery } from '@/features/telemetry/queries';
 import { useI18n } from '@/i18n';
 import { formatRelativeTime, isTelemetryStale } from '@/lib/format/datetime';
@@ -93,6 +96,34 @@ export function isRoomMetricBreaching(
     room.type,
     room.thresholds
   );
+}
+
+export function getRoomMetricTextClass(
+  room: RoomResponse,
+  metric: RoomMetricKind,
+  value: number | null | undefined
+): string {
+  const canonicalMetric =
+    metric === 'temp'
+      ? 'temperature'
+      : metric === 'noise'
+        ? 'noiseAvg'
+        : metric === 'pm25'
+          ? 'pm2_5'
+          : 'humidity';
+  const status = evaluateMetricStatus(
+    canonicalMetric,
+    value,
+    room.type,
+    room.thresholds
+  );
+  if (status === 'CRITICAL') {
+    return 'font-medium text-status-danger';
+  }
+  if (status === 'WARNING') {
+    return 'font-medium text-status-warn';
+  }
+  return 'text-ink';
 }
 
 export interface DashboardRoomsTableProps {
@@ -220,11 +251,12 @@ export function DashboardRoomsTable({
                   room.id.startsWith('PRESET_') || Boolean(latest?.isSynthetic);
                 const isStale = Boolean(
                   latest &&
-                    isTelemetryStale(
-                      latest.timestamp,
-                      nowMs,
-                      latest.isSynthetic
-                    )
+                    (latest.stale === true ||
+                      isTelemetryStale(
+                        latest.timestamp,
+                        nowMs,
+                        latest.isSynthetic
+                      ))
                 );
 
                 return (
@@ -303,11 +335,7 @@ export function DashboardRoomsTable({
                         <Skeleton className="ml-auto h-4 w-10" />
                       ) : (
                         <span
-                          className={
-                            isRoomMetricBreaching(room, 'temp', temp)
-                              ? 'font-medium text-status-danger'
-                              : 'text-ink'
-                          }
+                          className={getRoomMetricTextClass(room, 'temp', temp)}
                         >
                           {formatNumber(temp, 1, undefined, locale)}
                         </span>
@@ -319,11 +347,11 @@ export function DashboardRoomsTable({
                         <Skeleton className="ml-auto h-4 w-10" />
                       ) : (
                         <span
-                          className={
-                            isRoomMetricBreaching(room, 'humidity', humidity)
-                              ? 'font-medium text-status-danger'
-                              : 'text-ink'
-                          }
+                          className={getRoomMetricTextClass(
+                            room,
+                            'humidity',
+                            humidity
+                          )}
                         >
                           {formatNumber(humidity, 0, undefined, locale)}
                         </span>
@@ -335,11 +363,11 @@ export function DashboardRoomsTable({
                         <Skeleton className="ml-auto h-4 w-10" />
                       ) : (
                         <span
-                          className={
-                            isRoomMetricBreaching(room, 'noise', noiseAvg)
-                              ? 'font-medium text-status-danger'
-                              : 'text-ink'
-                          }
+                          className={getRoomMetricTextClass(
+                            room,
+                            'noise',
+                            noiseAvg
+                          )}
                         >
                           {formatNumber(noiseAvg, 1, undefined, locale)}
                         </span>
@@ -351,11 +379,7 @@ export function DashboardRoomsTable({
                         <Skeleton className="ml-auto h-4 w-10" />
                       ) : (
                         <span
-                          className={
-                            isRoomMetricBreaching(room, 'pm25', pm25)
-                              ? 'font-medium text-status-danger'
-                              : 'text-ink'
-                          }
+                          className={getRoomMetricTextClass(room, 'pm25', pm25)}
                         >
                           {formatNumber(pm25, 1, undefined, locale)}
                         </span>

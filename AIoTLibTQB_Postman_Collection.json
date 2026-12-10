@@ -80,6 +80,36 @@
       "key": "alertId",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "tempUsername",
+      "value": "qa_postman_user",
+      "type": "string"
+    },
+    {
+      "key": "tempPassword",
+      "value": "TempPass@12345",
+      "type": "string"
+    },
+    {
+      "key": "tempAccessToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "furnitureVersion",
+      "value": "0",
+      "type": "string"
+    },
+    {
+      "key": "bucketStart",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "bucketEnd",
+      "value": "",
+      "type": "string"
     }
   ],
   "item": [
@@ -279,47 +309,6 @@
               ]
             }
           }
-        },
-        {
-          "name": "1.5 Logout (Thu hồi Token & Đưa vào Blacklist)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test(\"Status code is 200\", function () {",
-                  "    pm.response.to.have.status(200);",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"token\": \"{{accessToken}}\",\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/auth/logout",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "auth",
-                "logout"
-              ]
-            }
-          }
         }
       ]
     },
@@ -366,7 +355,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"testuser_{{$timestamp}}\",\n  \"password\": \"password1234\",\n  \"email\": \"testuser_{{$timestamp}}@example.com\",\n  \"phone\": \"0987654321\",\n  \"assignedZones\": [\"ZONE_A\"]\n}"
+              "raw": "{\n  \"username\": \"{{tempUsername}}\",\n  \"password\": \"{{tempPassword}}\",\n  \"email\": \"testuser_{{$timestamp}}@example.com\",\n  \"phone\": \"0987654321\",\n  \"assignedZones\": [\n    \"ZONE_A\"\n  ]\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/users",
@@ -632,49 +621,53 @@
           }
         },
         {
-          "name": "2.7 Delete User",
+          "name": "2.7 Login as Temp User (for safe password-change test)",
           "event": [
             {
               "listen": "test",
               "script": {
+                "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status code is 200\", function () {",
-                  "    pm.response.to.have.status(200);",
-                  "});"
-                ],
-                "type": "text/javascript"
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "const data = pm.response.json();",
+                  "if (data && data.result && data.result.token) {",
+                  "  pm.collectionVariables.set(\"tempAccessToken\", data.result.token);",
+                  "}"
+                ]
               }
             }
           ],
           "request": {
             "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
+              "type": "noauth"
             },
-            "method": "DELETE",
-            "header": [],
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{tempUsername}}\",\n  \"password\": \"{{tempPassword}}\"\n}"
+            },
             "url": {
-              "raw": "{{baseUrl}}/api/v1/users/{{createdUserId}}",
+              "raw": "{{baseUrl}}/api/v1/auth/login",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "api",
                 "v1",
-                "users",
-                "{{createdUserId}}"
+                "auth",
+                "login"
               ]
             }
           }
         },
         {
-          "name": "2.8 Change My Password (POST /api/v1/users/change-password)",
+          "name": "2.8 Change Temp User Password (POST /api/v1/users/change-password)",
           "event": [
             {
               "listen": "test",
@@ -698,7 +691,7 @@
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{accessToken}}",
+                  "value": "{{tempAccessToken}}",
                   "type": "string"
                 }
               ]
@@ -712,7 +705,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"oldPassword\": \"CHANGE_ME_CURRENT_PASSWORD\",\n  \"newPassword\": \"NewStrongPass#2026\"\n}"
+              "raw": "{\n  \"oldPassword\": \"{{tempPassword}}\",\n  \"newPassword\": \"TempPass@67890\"\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/users/change-password",
@@ -1606,7 +1599,7 @@
           }
         },
         {
-          "name": "4.10 Delete Device",
+          "name": "4.9b Re-enable Device Active Status (active=true)",
           "event": [
             {
               "listen": "test",
@@ -1631,10 +1624,10 @@
                 }
               ]
             },
-            "method": "DELETE",
+            "method": "PATCH",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/devices/{{deviceId}}",
+              "raw": "{{baseUrl}}/api/v1/devices/{{deviceId}}/status?active=true",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1642,7 +1635,14 @@
                 "api",
                 "v1",
                 "devices",
-                "{{deviceId}}"
+                "{{deviceId}}",
+                "status"
+              ],
+              "query": [
+                {
+                  "key": "active",
+                  "value": "true"
+                }
               ]
             }
           }
@@ -1773,7 +1773,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"code\": \"ROOM_101\",\n  \"name\": \"Phòng đọc Yên tĩnh Tầng 1\",\n  \"floor\": 1,\n  \"capacity\": 60,\n  \"description\": \"Khu vực đọc sách yên tĩnh, trang bị trạm đo âm học và bụi mịn\",\n  \"targetComfortScore\": 85,\n  \"boundaryPolygon\": [\n    {\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"x\": 0.85,\n      \"y\": 0\n    },\n    {\n      \"x\": 0.85,\n      \"y\": 0.65\n    },\n    {\n      \"x\": 0,\n      \"y\": 0.65\n    }\n  ],\n  \"type\": \"STUDY_ROOM\"\n}"
+              "raw": "{\n  \"code\": \"ROOM_101\",\n  \"name\": \"Phòng đọc Yên tĩnh Tầng 1\",\n  \"floor\": 1,\n  \"capacity\": 60,\n  \"description\": \"Khu vực đọc sách yên tĩnh, trang bị trạm đo âm học và bụi mịn\",\n  \"targetComfortScore\": 85,\n  \"boundaryPolygon\": [\n    {\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"x\": 0.85,\n      \"y\": 0\n    },\n    {\n      \"x\": 0.85,\n      \"y\": 0.65\n    },\n    {\n      \"x\": 0,\n      \"y\": 0.65\n    }\n  ],\n  \"type\": \"STUDY_ROOM\",\n  \"zoneId\": \"ZONE_A\",\n  \"publicVisible\": true\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/rooms",
@@ -2039,48 +2039,6 @@
           }
         },
         {
-          "name": "5.7 Delete Room (Xóa phòng)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test(\"Status code is 200\", function () {",
-                  "    pm.response.to.have.status(200);",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/rooms/{{roomId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "rooms",
-                "{{roomId}}"
-              ]
-            }
-          }
-        },
-        {
           "name": "5.8 Update Room Thresholds (Cấu hình ngưỡng cảnh báo theo phòng)",
           "event": [
             {
@@ -2165,7 +2123,21 @@
                 "furniture"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const furnData = pm.response.json();",
+                  "if (furnData && furnData.result && furnData.result.version !== undefined) {",
+                  "  pm.collectionVariables.set(\"furnitureVersion\", String(furnData.result.version));",
+                  "}"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "5.10 Update Room Furniture Layout",
@@ -2189,7 +2161,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"expectedVersion\": null,\n  \"items\": [],\n  \"changeNote\": \"Updated layout via API\"\n}"
+              "raw": "{\n  \"expectedVersion\": {{furnitureVersion}},\n  \"items\": [],\n  \"changeNote\": \"Updated layout via API\"\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/rooms/{{roomId}}/furniture",
@@ -2398,6 +2370,18 @@
           "name": "6.5 Get Room Buckets ($dateTrunc Downsampling)",
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const end = new Date();",
+                  "const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);",
+                  "pm.collectionVariables.set(\"bucketStart\", start.toISOString());",
+                  "pm.collectionVariables.set(\"bucketEnd\", end.toISOString());"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "exec": [
@@ -2428,7 +2412,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/telemetry/room/{{roomId}}/buckets?interval=1h&start=2026-01-01T00:00:00Z&end=2026-01-02T00:00:00Z",
+              "raw": "{{baseUrl}}/api/v1/telemetry/room/{{roomId}}/buckets?interval=1h&start={{bucketStart}}&end={{bucketEnd}}",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -2447,11 +2431,11 @@
                 },
                 {
                   "key": "start",
-                  "value": "2026-01-01T00:00:00Z"
+                  "value": "{{bucketStart}}"
                 },
                 {
                   "key": "end",
-                  "value": "2026-01-02T00:00:00Z"
+                  "value": "{{bucketEnd}}"
                 }
               ]
             }
@@ -2501,6 +2485,32 @@
                 "telemetry",
                 "overview",
                 "summary"
+              ]
+            }
+          }
+        },
+        {
+          "name": "6.7 Get Latest Telemetry Batch by Room IDs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/telemetry/rooms/latest?roomIds={{roomId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "telemetry",
+                "rooms",
+                "latest"
+              ],
+              "query": [
+                {
+                  "key": "roomIds",
+                  "value": "{{roomId}}"
+                }
               ]
             }
           }
@@ -2618,6 +2628,65 @@
               "path": [
                 "actuator",
                 "info"
+              ]
+            }
+          }
+        },
+        {
+          "name": "7.4 Actuator Liveness Probe",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/actuator/health/liveness",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "health",
+                "liveness"
+              ]
+            }
+          }
+        },
+        {
+          "name": "7.5 Actuator Readiness Probe",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/actuator/health/readiness",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "health",
+                "readiness"
+              ]
+            }
+          }
+        },
+        {
+          "name": "7.6 Actuator Metrics (Authorized)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/actuator/metrics",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "metrics"
               ]
             }
           }
@@ -2742,6 +2811,25 @@
           }
         },
         {
+          "name": "8.2b Get Unassigned Open Alerts Count",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts/unassigned-count",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "alerts",
+                "unassigned-count"
+              ]
+            }
+          }
+        },
+        {
           "name": "8.3 Acknowledge Alert",
           "event": [
             {
@@ -2789,7 +2877,46 @@
           }
         },
         {
-          "name": "8.4 Resolve Alert",
+          "name": "8.4 Update Alert Workflow (before Resolve)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"workflowStatus\": \"IN_PROGRESS\",\n  \"handlingNote\": \"Inspecting HVAC unit\",\n  \"snoozeMinutes\": 15\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts/{{alertId}}/workflow",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "alerts",
+                "{{alertId}}",
+                "workflow"
+              ]
+            }
+          }
+        },
+        {
+          "name": "8.5 Resolve Alert",
           "event": [
             {
               "listen": "test",
@@ -2831,45 +2958,6 @@
                 "alerts",
                 "{{alertId}}",
                 "resolve"
-              ]
-            }
-          }
-        },
-        {
-          "name": "8.5 Update Alert Workflow",
-          "request": {
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{accessToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"workflowStatus\": \"IN_PROGRESS\",\n  \"handlingNote\": \"Inspecting HVAC unit\",\n  \"snoozeMinutes\": 15\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/alerts/{{alertId}}/workflow",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "alerts",
-                "{{alertId}}",
-                "workflow"
               ]
             }
           }
@@ -2991,6 +3079,227 @@
                 "rooms",
                 "{{roomId}}",
                 "furniture"
+              ]
+            }
+          }
+        },
+        {
+          "name": "9.4 [Test RBAC] Device Token -> GET /api/v1/users must return 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Device token is forbidden on /users\", function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{deviceToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users?page=0&size=5",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "5"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "10. Cleanup & Session Teardown",
+      "item": [
+        {
+          "name": "10.1 Delete Test Device",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/devices/{{deviceId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "devices",
+                "{{deviceId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "10.2 Delete Test Room",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "10.3 Delete Temp User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/{{createdUserId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "{{createdUserId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "10.4 Logout (Revoke Admin Session)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{accessToken}}\",\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "logout"
               ]
             }
           }

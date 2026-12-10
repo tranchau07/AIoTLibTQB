@@ -25,7 +25,7 @@ import { alertsApi } from '@/features/alerts/api';
 import { useAuthStore } from '@/features/auth/store';
 import { devicesApi } from '@/features/devices/api';
 import { FloorplanCanvas } from '@/features/floorplan/components/FloorplanCanvas';
-import { FloorplanMinimap } from '@/features/floorplan/components/FloorplanMinimap';
+import { FloorplanLegend } from '@/features/floorplan/components/FloorplanLegend';
 import {
   ManagerSummaryStrip,
   computeBuildingSummaryMetrics,
@@ -472,7 +472,7 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
     expect(lastCall.ty).toBe(-210);
   });
 
-  it('TC-G1-05: Nút + / − / Fit / Reset trên thanh công cụ bản đồ điều chỉnh scale mượt và bật/tắt Minimap', () => {
+  it('TC-G1-05: Nút + / − / Fit / Reset trên thanh công cụ bản đồ điều chỉnh scale mượt và không hiển thị Minimap', () => {
     installCanvas2DMock();
     const room301 = makeRoomFromPreset('TQB_301', 'ROOM_301');
 
@@ -493,10 +493,11 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
     const zoomInBtn = screen.getByTestId('zoom-in-btn');
     fireEvent.click(zoomInBtn);
     expect(screen.getByTestId('zoom-scale-label')).toHaveTextContent('1.35x');
-    expect(screen.getByTestId('floorplan-minimap')).toBeInTheDocument();
+    expect(screen.queryByTestId('floorplan-minimap')).not.toBeInTheDocument();
 
     fireEvent.click(zoomInBtn);
     expect(screen.getByTestId('zoom-scale-label')).toHaveTextContent('1.70x');
+    expect(screen.queryByTestId('floorplan-minimap')).not.toBeInTheDocument();
 
     const resetBtn = screen.getByTestId('zoom-reset-btn');
     fireEvent.click(resetBtn);
@@ -504,86 +505,19 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
     expect(screen.queryByTestId('floorplan-minimap')).not.toBeInTheDocument();
   });
 
-  it('TC-G1-06: FloorplanMinimap hiển thị khi scale > 1.15 và click góc Đông Nam dịch khung nhìn chính hợp lệ', () => {
-    const onNavigate = vi.fn();
-    const room301 = makeRoomFromPreset('TQB_301', 'ROOM_301');
-
-    const { rerender } = render(
-      <FloorplanMinimap
-        viewport={{ scale: 1.0, tx: 0, ty: 0 }}
-        canvasWidth={960}
-        canvasHeight={722}
-        rooms={[
-          {
-            id: room301.id,
-            code: room301.code,
-            polygon: room301.boundaryPolygon!,
-            hasAlert: false,
-            isSelected: false,
-          },
-        ]}
-        activeFloor={3}
-        onNavigate={onNavigate}
-      />
-    );
-    expect(screen.queryByTestId('floorplan-minimap')).not.toBeInTheDocument();
-
-    rerender(
-      <FloorplanMinimap
-        viewport={{ scale: 2.5, tx: -400, ty: -300 }}
-        canvasWidth={960}
-        canvasHeight={722}
-        rooms={[
-          {
-            id: room301.id,
-            code: room301.code,
-            polygon: room301.boundaryPolygon!,
-            hasAlert: true,
-            isSelected: true,
-          },
-        ]}
-        activeFloor={3}
-        onNavigate={onNavigate}
-      />
-    );
-
-    expect(screen.getByTestId('floorplan-minimap')).toBeInTheDocument();
-    const svg = screen.getByTestId('floorplan-minimap-svg');
-    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
-      left: 0,
-      top: 0,
-      right: 148,
-      bottom: 111,
-      width: 148,
-      height: 111,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
-
-    fireEvent.click(svg, { clientX: 140, clientY: 105 });
-
-    expect(onNavigate).toHaveBeenCalledTimes(1);
-    const navVp = onNavigate.mock.calls[0][0] as ViewportTransform;
-    expect(navVp.scale).toBe(2.5);
-    const minTx = 960 * (1 - 2.5);
-    const minTy = 722 * (1 - 2.5);
-    expect(navVp.tx).toBe(minTx);
-    expect(navVp.ty).toBe(minTy);
-  });
-
-  it('TC-G1-07: ManagerSummaryStrip tổng hợp đúng 33 phòng, cảnh báo theo mức độ & tồn đọng lâu', () => {
+  it('TC-G1-07: ManagerSummaryStrip tổng hợp đúng 96 phòng, cảnh báo theo mức độ & tồn đọng lâu', () => {
     const nowMs = Date.UTC(2026, 10, 18, 9, 0, 0);
     const rooms: RoomResponse[] = TQB_ROOM_PRESETS.map((p) =>
       makeRoomFromPreset(p.code, `ROOM_${p.code}`)
     );
-    expect(rooms).toHaveLength(33);
+    expect(rooms).toHaveLength(96);
 
+    const goodCount = rooms.length - 7;
     const telMap: Record<string, TelemetryResponse> = {};
     rooms.forEach((r, idx) => {
       let score = 85;
-      if (idx >= 26 && idx < 30) score = 68;
-      if (idx >= 30) score = 48;
+      if (idx >= goodCount && idx < rooms.length - 3) score = 68;
+      if (idx >= rooms.length - 3) score = 48;
       telMap[r.id] = makeTelemetry(
         r.id,
         score,
@@ -594,7 +528,7 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
     const alerts: AlertResponse[] = [
       makeAlert({
         id: 'a-crit-overdue',
-        roomId: rooms[30].id,
+        roomId: rooms[rooms.length - 3].id,
         severity: 'CRITICAL',
         severityRank: 4,
         status: 'FIRING',
@@ -603,7 +537,7 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
       }),
       makeAlert({
         id: 'a-high-1',
-        roomId: rooms[31].id,
+        roomId: rooms[rooms.length - 2].id,
         severity: 'HIGH',
         severityRank: 3,
         status: 'FIRING',
@@ -612,7 +546,7 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
       }),
       makeAlert({
         id: 'a-high-2',
-        roomId: rooms[32].id,
+        roomId: rooms[rooms.length - 1].id,
         severity: 'HIGH',
         severityRank: 3,
         status: 'ACKNOWLEDGED',
@@ -628,11 +562,11 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
     expect(metrics.bySeverity.HIGH).toBe(2);
     expect(metrics.overdueCount).toBe(1);
     expect(metrics.roomCounts).toEqual({
-      GOOD: 26,
+      GOOD: goodCount,
       ATTENTION: 4,
       POOR: 3,
       NO_DATA: 0,
-      total: 33,
+      total: 96,
     });
 
     render(
@@ -651,7 +585,9 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
     expect(screen.getByTestId('summary-filter-overdue')).toHaveTextContent(
       '1 Tồn đọng'
     );
-    expect(screen.getByTestId('summary-filter-good')).toHaveTextContent('26 Tốt');
+    expect(screen.getByTestId('summary-filter-good')).toHaveTextContent(
+      `${goodCount} Tốt`
+    );
     expect(screen.getByTestId('summary-filter-attention')).toHaveTextContent(
       '4 Lưu ý'
     );
@@ -1112,5 +1048,66 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
       rectSpy.mockRestore();
       vi.stubGlobal('ResizeObserver', OriginalResizeObserver);
     }
+  });
+
+  it('TC-G1-11: Thanh công cụ bản đồ 2D và Hộp chú giải nổi cho phép đóng/mở tùy ý', () => {
+    installCanvas2DMock();
+    const room411 = makeRoomFromPreset('TQB_411', 'ROOM_411');
+
+    render(
+      <>
+        <FloorplanCanvas
+          rooms={[room411]}
+          devices={[]}
+          roomTelemetryMap={{ ROOM_411: makeTelemetry('ROOM_411', 86) }}
+          layer="comfortScore"
+          selectedRoomId="ROOM_411"
+          onSelectRoom={vi.fn()}
+        />
+        <FloorplanLegend layer="comfortScore" floating />
+      </>
+    );
+
+    const toolbarToggle = screen.getByTestId('canvas-toolbar-toggle');
+    expect(toolbarToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('zoom-in-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('fullscreen-toggle-btn')).toBeInTheDocument();
+
+    fireEvent.click(toolbarToggle);
+    expect(screen.getByTestId('canvas-toolbar-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+    expect(screen.queryByTestId('zoom-in-btn')).not.toBeInTheDocument();
+    expect(screen.getByTestId('zoom-scale-label')).toHaveTextContent('1.00x');
+
+    fireEvent.click(screen.getByTestId('canvas-toolbar-toggle'));
+    expect(screen.getByTestId('canvas-toolbar-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    );
+    expect(screen.getByTestId('zoom-in-btn')).toBeInTheDocument();
+
+    const legendToggle = screen.getByTestId('floorplan-legend-toggle');
+    expect(legendToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('legend-metric-unit')).toBeInTheDocument();
+
+    fireEvent.click(legendToggle);
+    expect(screen.getByTestId('floorplan-legend-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+    expect(screen.queryByTestId('legend-metric-unit')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('floorplan-legend-toggle'));
+    expect(screen.getByTestId('floorplan-legend-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    );
+    expect(screen.getByTestId('legend-metric-unit')).toBeInTheDocument();
+
+    const toolbar = screen.getByTestId('canvas-toolbar');
+    expect(toolbar.className).toContain('flex-nowrap');
+    expect(toolbar.className).not.toContain('flex-wrap');
   });
 });

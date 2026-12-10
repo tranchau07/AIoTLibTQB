@@ -31,7 +31,7 @@ import {
   type HeatmapLayerMetric,
 } from '@/config/thresholds';
 import { UI_TEXT_VI } from '@/messages/vi';
-import { useFloorplanI18n } from '@/i18n';
+import { useFloorplanI18n, useI18n } from '@/i18n';
 import {
   parseRoomDisplay,
   resolveDynamicFloors,
@@ -49,8 +49,10 @@ import {
   ConnectionBadge,
   EmptyState,
   ErrorBanner,
+  ForbiddenState,
   GradeBadge,
   Skeleton,
+  useToast,
 } from '@/components/ui/primitives';
 import {
   useAlertsQuery,
@@ -109,7 +111,7 @@ import {
   type OneHourDeltaResult,
 } from '@/lib/floorplan/timeAnalysis';
 import { computeRoomBlindspotRatio } from '@/lib/floorplan/weatherPalette';
-import { ApiError } from '@/lib/http/error-mapper';
+import { ApiError, getFriendlyErrorMessage } from '@/lib/http/error-mapper';
 import type {
   AlertResponse,
   AlertSeverity,
@@ -123,7 +125,7 @@ import type {
   TelemetryResponse,
 } from '@/types/api';
 
-const DEFAULT_FLOOR_OPTIONS = [1, 2, 3, 4, 5];
+const DEFAULT_FLOOR_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 const SEVERITY_RANK: Record<AlertSeverity, number> = {
   CRITICAL: 4,
@@ -205,6 +207,8 @@ function RoomStreamInner({ roomId }: { roomId: string }) {
 
 export default function FloorplanPage() {
   const { fp, locale } = useFloorplanI18n();
+  const { t: messages } = useI18n();
+  const { pushToast } = useToast();
   const [selectedFloor, setSelectedFloor] = useState<number>(
     DEFAULT_FLOORPLAN_CONFIG.defaultFloor
   );
@@ -1341,9 +1345,42 @@ export default function FloorplanPage() {
     [queryClient]
   );
 
+  const hasUnsavedFurniture = useMemo(
+    () => Object.keys(furnitureDraftByRoom).length > 0,
+    [furnitureDraftByRoom]
+  );
+
+  useEffect(() => {
+    if (!hasUnsavedFurniture || typeof window === 'undefined') return;
+    const onBeforeUnload = (ev: BeforeUnloadEvent) => {
+      ev.preventDefault();
+      ev.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasUnsavedFurniture]);
+
   const handleSaveFurniture = useCallback(
     async (roomId: string, changeNote?: string) => {
-      const itemsToSave = getRoomFurnitureItems(roomId);
+      const draftItems = getRoomFurnitureItems(roomId);
+      let itemsToSave = draftItems;
+      if (hideSensitiveFurniture) {
+        const serverItems = serverFurnitureByRoom[roomId]?.items ?? [];
+        const visibleServerIds = new Set(
+          filterVisibleFurnitureItems(
+            serverItems,
+            FURNITURE_CATALOG,
+            true
+          ).map((item) => item.id)
+        );
+        const draftIds = new Set(draftItems.map((item) => item.id));
+        const preservedHidden = serverItems.filter(
+          (item) => !visibleServerIds.has(item.id) && !draftIds.has(item.id)
+        );
+        if (preservedHidden.length > 0) {
+          itemsToSave = [...draftItems, ...preservedHidden];
+        }
+      }
       setFurnitureErrorMsg(null);
       setFurnitureConflictRoomId(null);
 
@@ -1408,6 +1445,7 @@ export default function FloorplanPage() {
     },
     [
       getRoomFurnitureItems,
+      hideSensitiveFurniture,
       locale,
       queryClient,
       serverFurnitureByRoom,
@@ -1491,27 +1529,62 @@ export default function FloorplanPage() {
     async (alertId: string, body: AlertWorkflowUpdateRequest) => {
       try {
         await updateAlertWorkflowMutation.mutateAsync({ id: alertId, body });
-      } catch {
-
+      } catch (err) {
+        const isConflict =
+          err instanceof ApiError &&
+          (err.httpStatus === 409 || err.code === 4090);
+        if (isConflict) {
+          void queryClient.invalidateQueries({ queryKey: ['alerts'] });
+        }
+        pushToast({
+          title: messages.alerts.actionFailedTitle,
+          message: isConflict
+            ? messages.alerts.workflowConflictReloaded
+            : err instanceof ApiError
+              ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+              : messages.alerts.resolveErrorFallback,
+          variant: 'danger',
+        });
       }
     },
-    [updateAlertWorkflowMutation]
+    [locale, messages, pushToast, queryClient, updateAlertWorkflowMutation]
   );
 
   const handleAcknowledgeRoomAlerts = useCallback(
     async (alerts: readonly AlertResponse[]) => {
+      let failedMsg: string | null = null;
+      let hadConflict = false;
       for (const a of alerts) {
         try {
           await updateAlertWorkflowMutation.mutateAsync({
             id: a.id,
             body: { workflowStatus: 'ACKNOWLEDGED' },
           });
-        } catch {
-
+        } catch (err) {
+          if (
+            err instanceof ApiError &&
+            (err.httpStatus === 409 || err.code === 4090)
+          ) {
+            hadConflict = true;
+          }
+          failedMsg =
+            err instanceof ApiError
+              ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+              : messages.alerts.claimErrorFallback;
         }
       }
+      if (hadConflict) {
+        void queryClient.invalidateQueries({ queryKey: ['alerts'] });
+      }
+      if (failedMsg) {
+        pushToast({
+          title: messages.alerts.actionFailedTitle,
+          message: hadConflict ? messages.alerts.workflowConflictReloaded : failedMsg,
+          variant: 'danger',
+        });
+      }
     },
-    [updateAlertWorkflowMutation]
+    [locale, messages, pushToast, queryClient, updateAlertWorkflowMutation]
   );
 
   const allBuildingRoomsRef = useRef(allBuildingRooms);
@@ -1708,6 +1781,33 @@ export default function FloorplanPage() {
     selectedLayer,
     timeMode,
   ]);
+
+  const autoSelectedFloorRef = useRef(false);
+  useEffect(() => {
+    if (autoSelectedFloorRef.current || !urlHydrated || allBackendRooms.length === 0) {
+      return;
+    }
+    const params =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search)
+        : null;
+    if (params && (params.has('floor') || params.has('roomId') || params.has('alertId'))) {
+      autoSelectedFloorRef.current = true;
+      return;
+    }
+    const hasRoomsOnCurrentFloor = allBackendRooms.some(
+      (r) => r.floor === selectedFloor
+    );
+    if (!hasRoomsOnCurrentFloor) {
+      const firstPopulatedFloor = floorOptions.find((f) =>
+        allBackendRooms.some((r) => r.floor === f)
+      );
+      if (firstPopulatedFloor !== undefined && firstPopulatedFloor !== selectedFloor) {
+        setSelectedFloor(firstPopulatedFloor);
+      }
+    }
+    autoSelectedFloorRef.current = true;
+  }, [urlHydrated, allBackendRooms, floorOptions, selectedFloor]);
 
   const currentUrlState = useMemo(
     () => ({
@@ -2086,7 +2186,7 @@ export default function FloorplanPage() {
   if (!canViewFloorplan) {
     return (
       <div className="space-y-6">
-        <EmptyState title={fp.panels.noSensorData} />
+        <ForbiddenState />
       </div>
     );
   }
@@ -2509,6 +2609,7 @@ export default function FloorplanPage() {
                   onSelectFurnitureIds={setSelectedFurnitureIds}
                   onUpdateFurnitureItems={handleUpdateFurnitureItems}
                   onCommitFurnitureItems={handleCommitFurnitureItems}
+                  nowMs={nowMs}
                 />
                 <FloorplanLegend
                   layer={selectedLayer}

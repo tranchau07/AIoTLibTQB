@@ -1,6 +1,8 @@
 package com.example.AIoTLibTQB.service;
 
+import com.example.AIoTLibTQB.configuration.CustomJwtDecoder;
 import com.example.AIoTLibTQB.document.Device;
+import com.example.AIoTLibTQB.document.Room;
 import com.example.AIoTLibTQB.dto.request.DeviceAuthRequest;
 import com.example.AIoTLibTQB.dto.request.DeviceRegistrationRequest;
 import com.example.AIoTLibTQB.dto.response.AuthenticationResponse;
@@ -42,6 +44,9 @@ import java.util.stream.Collectors;
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class DeviceService {
 
+    private static final String DUMMY_BCRYPT_HASH =
+            "$2a$10$7EqJtq98hPqEX7fNZaFWoOHi6M1y1l1W8fN5k6d9eV0pJ6N7S9m1u";
+
     DeviceRepository deviceRepository;
     PasswordEncoder  passwordEncoder;
     AuthenticationService authenticationService;
@@ -63,6 +68,13 @@ public class DeviceService {
     DeviceWatchdogService deviceWatchdogService;
     @NonFinal
     DeviceCommandPublisher deviceCommandPublisher;
+    @NonFinal
+    CustomJwtDecoder customJwtDecoder;
+
+    @Autowired(required = false)
+    public void setCustomJwtDecoder(CustomJwtDecoder customJwtDecoder) {
+        this.customJwtDecoder = customJwtDecoder;
+    }
 
     @Autowired(required = false)
     public void setLatestTelemetryCache(LatestTelemetryCache latestTelemetryCache) {
@@ -168,22 +180,27 @@ public class DeviceService {
         Device device = findById(deviceId);
         resolveZoneAccess().assertDevice(device);
         String rawKey = generateAndHashApiKey(device);
-        device.setCredentialsUpdatedAt(Instant.now());
+        device.setCredentialsUpdatedAt(Instant.now().truncatedTo(ChronoUnit.SECONDS));
         Device saved = deviceRepository.save(device);
+        evictDeviceJwtCache(saved);
         log.warn("API Key regenerated for device '{}' (id={})", saved.getName(), saved.getId());
         return toRegistrationResponse(saved, rawKey, false);
     }
 
     public AuthenticationResponse authenticateDevice(DeviceAuthRequest request) {
-        Device device = deviceRepository.findByHardwareId(request.getHardwareId())
-                .orElseThrow(() -> new AppException(ErrorCode.DEVICE_NOT_EXISTED));
+        String rawApiKey = request.getApiKey() != null ? request.getApiKey() : "";
+        Device device = deviceRepository.findByHardwareId(request.getHardwareId()).orElse(null);
+        if (device == null) {
+            passwordEncoder.matches(rawApiKey, DUMMY_BCRYPT_HASH);
+            throw new AppException(ErrorCode.INVALID_API_KEY);
+        }
+
+        if (!passwordEncoder.matches(rawApiKey, device.getApiKeyHash())) {
+            throw new AppException(ErrorCode.INVALID_API_KEY);
+        }
 
         if (!device.isActive()) {
             throw new AppException(ErrorCode.DEVICE_INACTIVE);
-        }
-
-        if (!passwordEncoder.matches(request.getApiKey(), device.getApiKeyHash())) {
-            throw new AppException(ErrorCode.INVALID_API_KEY);
         }
 
         device.setLastSeenAt(Instant.now());
@@ -225,6 +242,12 @@ public class DeviceService {
         String trimmedRoom = roomId != null && !roomId.isBlank() ? roomId.trim() : null;
         String trimmedSearch = search != null && !search.isBlank() ? search.trim() : null;
         String normalizedStatus = status != null && !status.isBlank() ? status.trim().toLowerCase(Locale.ROOT) : null;
+        if (normalizedStatus != null
+                && !"online".equals(normalizedStatus)
+                && !"offline".equals(normalizedStatus)
+                && !"weak-wifi".equals(normalizedStatus)) {
+            throw new AppException(ErrorCode.INVALID_PARAMETER);
+        }
 
         if (!scope.fullAccess() && trimmedZone != null && !scope.allows(trimmedZone)) {
             throw new AppException(ErrorCode.ZONE_ACCESS_DENIED);
@@ -405,15 +428,20 @@ public class DeviceService {
 
     @PreAuthorize("hasAuthority('VIEW_DEVICE_STATUS')")
     public List<DeviceResponse> getByZone(String zoneId) {
-        resolveZoneAccess().assertZone(zoneId);
+        String normalizedZone = zoneId != null ? zoneId.trim() : "";
+        resolveZoneAccess().assertKnownZone(normalizedZone);
+        resolveZoneAccess().assertZone(normalizedZone);
 
-        return deviceRepository.findByZoneId(zoneId).stream()
+        return deviceRepository.findByZoneId(normalizedZone).stream()
                 .map(this::toDeviceResponse)
                 .collect(Collectors.toList());
     }
 
     @PreAuthorize("hasAuthority('MANAGE_DEVICES')")
     public DeviceResponse update(String id, DeviceUpdateRequest request) {
+        if (request == null) {
+            throw new AppException(ErrorCode.INVALID_REQUEST_PAYLOAD);
+        }
         Device device = findById(id);
         resolveZoneAccess().assertDevice(device);
         String previousRoomId = device.getRoomId();
@@ -429,13 +457,13 @@ public class DeviceService {
         }
         if (request.getRoomId() != null) {
             String normalizedRoomId = request.getRoomId().isBlank() ? null : request.getRoomId().trim();
-            if (normalizedRoomId != null && roomRepository != null && !roomRepository.existsById(normalizedRoomId)) {
-                throw new AppException(ErrorCode.ROOM_NOT_EXISTED);
-            }
             if (normalizedRoomId != null) {
+                validateRoomExistsAndMatchesZone(normalizedRoomId, device.getZoneId());
                 resolveZoneAccess().assertRoom(normalizedRoomId);
             }
             device.setRoomId(normalizedRoomId);
+        } else if (device.getRoomId() != null && request.getZoneId() != null && !request.getZoneId().isBlank()) {
+            validateRoomExistsAndMatchesZone(device.getRoomId(), device.getZoneId());
         }
         if (request.getPosX() != null) {
             device.setPosX(request.getPosX());
@@ -447,7 +475,8 @@ public class DeviceService {
             device.setDeviceType(request.getDeviceType());
         }
         if (request.getLocation() != null) {
-            device.setLocation(request.getLocation());
+            String trimmedLoc = request.getLocation().trim();
+            device.setLocation(trimmedLoc.isEmpty() ? null : trimmedLoc);
         }
         if (request.getFirmwareVersion() != null && !request.getFirmwareVersion().isBlank()) {
             device.setFirmwareVersion(request.getFirmwareVersion());
@@ -457,8 +486,13 @@ public class DeviceService {
         if (deviceMetadataCache != null && saved.getHardwareId() != null) {
             deviceMetadataCache.invalidate(saved.getHardwareId());
         }
-        if (latestTelemetryCache != null && previousRoomId != null && !previousRoomId.equals(saved.getRoomId())) {
-            latestTelemetryCache.removeDeviceTelemetry(previousRoomId, saved.getId());
+        if (previousRoomId != null && !previousRoomId.equals(saved.getRoomId())) {
+            if (latestTelemetryCache != null) {
+                latestTelemetryCache.removeDeviceTelemetry(previousRoomId, saved.getId());
+            }
+            if (alertService != null) {
+                alertService.resolveActiveAlertsForDevice(saved.getId(), saved.getHardwareId());
+            }
         }
         return toDeviceResponse(saved);
     }
@@ -469,9 +503,10 @@ public class DeviceService {
         resolveZoneAccess().assertDevice(device);
         device.setActive(active);
         if (!active) {
-            device.setCredentialsUpdatedAt(Instant.now());
+            device.setCredentialsUpdatedAt(Instant.now().truncatedTo(ChronoUnit.SECONDS));
         }
         Device saved = deviceRepository.save(device);
+        evictDeviceJwtCache(saved);
         if (deviceMetadataCache != null && saved.getHardwareId() != null) {
             deviceMetadataCache.invalidate(saved.getHardwareId());
         }
@@ -499,6 +534,7 @@ public class DeviceService {
         Device device = findById(id);
         resolveZoneAccess().assertDevice(device);
         deviceRepository.deleteById(id);
+        evictDeviceJwtCache(device);
         if (deviceMetadataCache != null && device.getHardwareId() != null) {
             deviceMetadataCache.invalidate(device.getHardwareId());
         }
@@ -521,32 +557,57 @@ public class DeviceService {
     }
 
     public void updateLastSeen(String deviceId) {
-        deviceRepository.findById(deviceId).ifPresent(device -> {
-            if (!device.isActive()) {
-                throw new AppException(ErrorCode.DEVICE_INACTIVE);
+        Device device = deviceRepository.findById(deviceId)
+                .orElseThrow(() -> new AppException(ErrorCode.DEVICE_NOT_EXISTED));
+        if (!device.isActive()) {
+            throw new AppException(ErrorCode.DEVICE_INACTIVE);
+        }
+        Instant now = Instant.now();
+        if (mongoTemplate != null) {
+            mongoTemplate.updateFirst(
+                    Query.query(Criteria.where("_id").is(device.getId())),
+                    new Update().set("lastSeenAt", now).set("connectionState", "ONLINE"),
+                    Device.class
+            );
+        } else {
+            device.setLastSeenAt(now);
+            device.setConnectionState("ONLINE");
+            deviceRepository.save(device);
+        }
+        if (deviceWatchdogService != null && device.getHardwareId() != null) {
+            deviceWatchdogService.removeOfflineDevice(device.getHardwareId());
+        }
+        if (alertService != null && device.getHardwareId() != null) {
+            alertService.resolveDeviceOfflineAlert(device.getHardwareId());
+        }
+        if (deviceMetadataCache != null && device.getHardwareId() != null) {
+            deviceMetadataCache.invalidate(device.getHardwareId());
+        }
+    }
+
+    private void validateRoomExistsAndMatchesZone(String roomId, String deviceZoneId) {
+        if (roomRepository == null || roomId == null) {
+            return;
+        }
+        java.util.Optional<Room> roomOpt = roomRepository.findById(roomId);
+        if (roomOpt != null && roomOpt.isPresent()) {
+            Room targetRoom = roomOpt.get();
+            if (targetRoom.getZoneId() != null && !targetRoom.getZoneId().isBlank()
+                    && deviceZoneId != null && !deviceZoneId.isBlank()
+                    && !deviceZoneId.trim().equals(targetRoom.getZoneId().trim())) {
+                throw new AppException(ErrorCode.INVALID_PARAMETER);
             }
-            Instant now = Instant.now();
-            if (mongoTemplate != null) {
-                mongoTemplate.updateFirst(
-                        Query.query(Criteria.where("_id").is(device.getId())),
-                        new Update().set("lastSeenAt", now).set("connectionState", "ONLINE"),
-                        Device.class
-                );
-            } else {
-                device.setLastSeenAt(now);
-                device.setConnectionState("ONLINE");
-                deviceRepository.save(device);
-            }
-            if (deviceWatchdogService != null && device.getHardwareId() != null) {
-                deviceWatchdogService.removeOfflineDevice(device.getHardwareId());
-            }
-            if (alertService != null && device.getHardwareId() != null) {
-                alertService.resolveDeviceOfflineAlert(device.getHardwareId());
-            }
-            if (deviceMetadataCache != null && device.getHardwareId() != null) {
-                deviceMetadataCache.invalidate(device.getHardwareId());
-            }
-        });
+            return;
+        }
+        if (!roomRepository.existsById(roomId)) {
+            throw new AppException(ErrorCode.ROOM_NOT_EXISTED);
+        }
+    }
+
+    private void evictDeviceJwtCache(Device device) {
+        if (customJwtDecoder != null && device != null) {
+            customJwtDecoder.evictDevice(device.getId(), device.getHardwareId());
+        }
     }
 
     private Device findById(String id) {
@@ -561,10 +622,8 @@ public class DeviceService {
         String normalizedRoomId = (request.getRoomId() != null && !request.getRoomId().isBlank())
                 ? request.getRoomId().trim()
                 : null;
-        if (normalizedRoomId != null && roomRepository != null && !roomRepository.existsById(normalizedRoomId)) {
-            throw new AppException(ErrorCode.ROOM_NOT_EXISTED);
-        }
         if (normalizedRoomId != null) {
+            validateRoomExistsAndMatchesZone(normalizedRoomId, normalizedZone);
             resolveZoneAccess().assertRoom(normalizedRoomId);
         }
         Device device = Device.builder()

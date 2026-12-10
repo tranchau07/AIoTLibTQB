@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Crosshair, MapPin } from 'lucide-react';
 import { Button } from '@/components/ui/primitives';
 import {
@@ -48,6 +48,13 @@ export function RoomSensorPositionPicker({
   const { t, locale } = useI18n();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [xDraft, setXDraft] = useState<string | null>(null);
+  const [yDraft, setYDraft] = useState<string | null>(null);
+
+  useEffect(() => {
+    setXDraft(null);
+    setYDraft(null);
+  }, [room?.id]);
 
   const polygon = useMemo(() => {
     if (!room) return null;
@@ -147,9 +154,27 @@ export function RoomSensorPositionPicker({
     };
   };
 
+  const isIntermediateNum = (raw: string): boolean => {
+    const trimmed = raw.trim();
+    return (
+      trimmed === '' ||
+      trimmed === '-' ||
+      trimmed === '.' ||
+      trimmed === '-.' ||
+      trimmed.endsWith('.') ||
+      trimmed.endsWith(',')
+    );
+  };
+
   const handleXMetersChange = (raw: string) => {
+    setXDraft(raw);
+    if (isIntermediateNum(raw)) {
+      return;
+    }
     const parsed = Number.parseFloat(raw);
-    if (!Number.isFinite(parsed)) return;
+    if (!Number.isFinite(parsed)) {
+      return;
+    }
     if (polygon) {
       onChange(roomLocalMetersToNormalized(parsed, yMetersValue, polygon));
     } else {
@@ -158,8 +183,14 @@ export function RoomSensorPositionPicker({
   };
 
   const handleYMetersChange = (raw: string) => {
+    setYDraft(raw);
+    if (isIntermediateNum(raw)) {
+      return;
+    }
     const parsed = Number.parseFloat(raw);
-    if (!Number.isFinite(parsed)) return;
+    if (!Number.isFinite(parsed)) {
+      return;
+    }
     if (polygon) {
       onChange(roomLocalMetersToNormalized(xMetersValue, parsed, polygon));
     } else {
@@ -169,6 +200,8 @@ export function RoomSensorPositionPicker({
 
   const handleCenter = () => {
     if (disabled) return;
+    setXDraft(null);
+    setYDraft(null);
     onChange(getDefaultDevicePositionForRoom(room));
   };
 
@@ -190,7 +223,7 @@ export function RoomSensorPositionPicker({
         d.id !== currentDeviceId &&
         typeof d.posX === 'number' &&
         typeof d.posY === 'number' &&
-        (!room || !d.roomId || d.roomId === room.id)
+        (room ? d.roomId === room.id : !d.roomId)
     );
   }, [siblingDevices, currentDeviceId, room]);
 
@@ -259,8 +292,15 @@ export function RoomSensorPositionPicker({
               data-testid="sensor-pos-minimap"
               onPointerDown={(e) => {
                 if (disabled) return;
+                try {
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                } catch {
+
+                }
                 const pt = clientToNorm(e.clientX, e.clientY);
                 if (pt) {
+                  setXDraft(null);
+                  setYDraft(null);
                   setIsDragging(true);
                   onChange(pt);
                 }
@@ -268,10 +308,35 @@ export function RoomSensorPositionPicker({
               onPointerMove={(e) => {
                 if (disabled || !isDragging) return;
                 const pt = clientToNorm(e.clientX, e.clientY);
-                if (pt) onChange(pt);
+                if (pt) {
+                  setXDraft(null);
+                  setYDraft(null);
+                  onChange(pt);
+                }
               }}
-              onPointerUp={() => setIsDragging(false)}
-              onPointerLeave={() => setIsDragging(false)}
+              onPointerUp={(e) => {
+                try {
+                  if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture?.(e.pointerId);
+                  }
+                } catch {
+
+                }
+                setIsDragging(false);
+              }}
+              onPointerCancel={(e) => {
+                try {
+                  if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture?.(e.pointerId);
+                  }
+                } catch {
+
+                }
+                setIsDragging(false);
+              }}
+              onPointerLeave={() => {
+                if (!svgRef.current) setIsDragging(false);
+              }}
             >
               <defs>
                 <pattern
@@ -420,12 +485,19 @@ export function RoomSensorPositionPicker({
               id={`${idPrefix}-x-input`}
               data-testid="sensor-pos-x-input"
               type="number"
-              step="0.01"
+              step="any"
               min={0}
               max={roomBounds ? roomBounds.widthM + 5 : TQB_BUILDING_WIDTH_M}
               disabled={disabled}
-              value={Number.isFinite(xMetersValue) ? xMetersValue : 0}
+              value={
+                xDraft !== null
+                  ? xDraft
+                  : Number.isFinite(xMetersValue)
+                    ? String(xMetersValue)
+                    : '0'
+              }
               onChange={(e) => handleXMetersChange(e.target.value)}
+              onBlur={() => setXDraft(null)}
               className="block h-9 w-full rounded-control border border-border-input bg-surface px-3 text-body text-ink tabular-nums disabled:bg-status-empty-bg disabled:text-ink-muted"
             />
             <p className="mt-1 text-caption text-ink-muted">
@@ -444,12 +516,19 @@ export function RoomSensorPositionPicker({
               id={`${idPrefix}-y-input`}
               data-testid="sensor-pos-y-input"
               type="number"
-              step="0.01"
+              step="any"
               min={0}
               max={roomBounds ? roomBounds.depthM + 5 : TQB_BUILDING_DEPTH_M}
               disabled={disabled}
-              value={Number.isFinite(yMetersValue) ? yMetersValue : 0}
+              value={
+                yDraft !== null
+                  ? yDraft
+                  : Number.isFinite(yMetersValue)
+                    ? String(yMetersValue)
+                    : '0'
+              }
               onChange={(e) => handleYMetersChange(e.target.value)}
+              onBlur={() => setYDraft(null)}
               className="block h-9 w-full rounded-control border border-border-input bg-surface px-3 text-body text-ink tabular-nums disabled:bg-status-empty-bg disabled:text-ink-muted"
             />
             <p className="mt-1 text-caption text-ink-muted">

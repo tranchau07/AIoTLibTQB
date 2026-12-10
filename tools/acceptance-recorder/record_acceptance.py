@@ -45,10 +45,35 @@ def wait_for_server(url: str, proc: subprocess.Popen[str], timeout: float = 35.0
     raise TimeoutError(f"Timed out waiting for Next.js server at {url}")
 
 def find_chromium_executable() -> str | None:
-    for candidate in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"):
-        if os.path.exists(candidate):
+    candidates: list[str] = []
+    if os.name == "nt":
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        program_files = os.environ.get("PROGRAMFILES", r"C:\Program Files")
+        program_files_x86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
+        candidates.extend(
+            [
+                os.path.join(program_files, "Google", "Chrome", "Application", "chrome.exe"),
+                os.path.join(program_files_x86, "Google", "Chrome", "Application", "chrome.exe"),
+                os.path.join(local_app, "Google", "Chrome", "Application", "chrome.exe"),
+                os.path.join(program_files_x86, "Microsoft", "Edge", "Application", "msedge.exe"),
+            ]
+        )
+    else:
+        candidates.extend(["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"])
+    for candidate in candidates:
+        if candidate and os.path.exists(candidate):
             return candidate
     return None
+
+
+def resolve_next_start_command(port: int) -> list[str]:
+    if os.name == "nt":
+        local_cmd = FRONTEND_DIR / "node_modules" / ".bin" / "next.cmd"
+        if local_cmd.exists():
+            return [str(local_cmd), "start", "-p", str(port), "-H", "127.0.0.1"]
+        npx_bin = shutil.which("npx.cmd") or shutil.which("npx") or "npx"
+        return [npx_bin, "next", "start", "-p", str(port), "-H", "127.0.0.1"]
+    return ["./node_modules/.bin/next", "start", "-p", str(port), "-H", "127.0.0.1"]
 
 def convert_webm_to_mp4(webm_path: Path, mp4_path: Path) -> None:
     cmd = [
@@ -270,14 +295,15 @@ def main() -> int:
     keyframe_dir.mkdir(parents=True, exist_ok=True)
 
     base_url = f"http://127.0.0.1:{args.port}"
-    proc = subprocess.Popen(
-        ["./node_modules/.bin/next", "start", "-p", str(args.port), "-H", "127.0.0.1"],
-        cwd=str(FRONTEND_DIR),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        start_new_session=True,
-    )
+    popen_kwargs: dict[str, Any] = {
+        "cwd": str(FRONTEND_DIR),
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
+        "text": True,
+    }
+    if os.name != "nt":
+        popen_kwargs["start_new_session"] = True
+    proc = subprocess.Popen(resolve_next_start_command(args.port), **popen_kwargs)
 
     results: list[dict[str, Any]] = []
     try:
@@ -316,11 +342,18 @@ def main() -> int:
             browser.close()
     finally:
         try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-            proc.wait(timeout=5)
+            if os.name == "nt":
+                proc.terminate()
+                proc.wait(timeout=5)
+            else:
+                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                proc.wait(timeout=5)
         except Exception:
             try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                if os.name == "nt":
+                    proc.kill()
+                else:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
             except Exception:
                 pass
 

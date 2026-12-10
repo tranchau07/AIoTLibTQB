@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Key, ShieldPlus } from 'lucide-react';
 import {
   Button,
   EmptyState,
   ErrorBanner,
+  ForbiddenState,
   FormField,
   Input,
   ModalDialog,
@@ -36,7 +37,19 @@ import {
   useSaveRoleMutation,
 } from '@/features/iam/queries';
 import { useI18n } from '@/i18n';
-import { ApiError } from '@/lib/http/error-mapper';
+import { ApiError, getFriendlyErrorMessage } from '@/lib/http/error-mapper';
+
+const SYSTEM_ROLES = new Set([
+  'ADMIN',
+  'LIBRARIAN',
+  'ZONE_MANAGER',
+  'MAINTENANCE',
+  'VIEWER',
+  'USER',
+  'DEVICE',
+]);
+
+const ADMIN_LOCKED_PERMISSIONS = new Set(['MANAGE_ROLES', 'MANAGE_USERS']);
 
 function samePermissionSet(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
@@ -51,7 +64,7 @@ function samePermissionSet(a: readonly string[], b: readonly string[]): boolean 
 export default function AdminRolesPage() {
   const capabilities = useAuthStore((s) => s.capabilities);
   const queryClient = useQueryClient();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { pushToast } = useToast();
 
   const rolesQuery = useRolesQuery(capabilities.canManageRoles);
@@ -63,6 +76,7 @@ export default function AdminRolesPage() {
   const deletePermissionMutation = useDeletePermissionMutation();
 
   const [matrix, setMatrix] = useState<Record<string, string[]>>({});
+  const preservedEditsRef = useRef<Record<string, string[]>>({});
   const [isSavingBatch, setIsSavingBatch] = useState(false);
 
   const [createRoleOpen, setCreateRoleOpen] = useState(false);
@@ -76,14 +90,18 @@ export default function AdminRolesPage() {
   const [createPermError, setCreatePermError] = useState<string | null>(null);
 
   const [deletingRoleName, setDeletingRoleName] = useState<string | null>(null);
+  const [deleteRoleError, setDeleteRoleError] = useState<string | null>(null);
   const [deletingPermName, setDeletingPermName] = useState<string | null>(null);
+  const [deletePermError, setDeletePermError] = useState<string | null>(null);
 
   useEffect(() => {
     if (rolesQuery.data) {
       const next: Record<string, string[]> = {};
       for (const r of rolesQuery.data) {
-        next[r.name] = (r.permissions ?? []).map((p) => p.name);
+        const preserved = preservedEditsRef.current[r.name];
+        next[r.name] = preserved ?? (r.permissions ?? []).map((p) => p.name);
       }
+      preservedEditsRef.current = {};
       setMatrix(next);
     }
   }, [rolesQuery.data]);
@@ -103,15 +121,28 @@ export default function AdminRolesPage() {
     return dirty;
   }, [roles, matrix]);
 
+  useEffect(() => {
+    if (dirtyRoleNames.length === 0) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [dirtyRoleNames.length]);
+
   if (!capabilities.canManageRoles) {
     return (
       <div className="page">
-        <ErrorBanner message={t.errors[1007]} />
+        <ForbiddenState />
       </div>
     );
   }
 
   const handleToggleCell = (roleName: string, permName: string) => {
+    if (roleName === 'ADMIN' && ADMIN_LOCKED_PERMISSIONS.has(permName)) {
+      return;
+    }
     setMatrix((prev) => {
       const current = prev[roleName] ?? [];
       const updated = current.includes(permName)
@@ -122,6 +153,7 @@ export default function AdminRolesPage() {
   };
 
   const handleDiscardChanges = () => {
+    preservedEditsRef.current = {};
     const reset: Record<string, string[]> = {};
     for (const r of roles) {
       reset[r.name] = (r.permissions ?? []).map((p) => p.name);
@@ -133,25 +165,51 @@ export default function AdminRolesPage() {
     if (dirtyRoleNames.length === 0) return;
     setIsSavingBatch(true);
     try {
+      const targets = dirtyRoleNames.map((roleName) => ({
+        roleName,
+        permissions: matrix[roleName] ?? [],
+        description: roles.find((r) => r.name === roleName)?.description ?? '',
+      }));
+
       const results = await Promise.allSettled(
-        dirtyRoleNames.map(async (roleName) => {
-          const roleObj = roles.find((r) => r.name === roleName);
-          return iamApi.updateRole(roleName, {
-            name: roleName,
-            description: roleObj?.description ?? '',
-            permissions: matrix[roleName] ?? [],
-          });
-        })
+        targets.map((item) =>
+          iamApi.updateRole(item.roleName, {
+            name: item.roleName,
+            description: item.description,
+            permissions: item.permissions,
+          })
+        )
       );
 
+      const failedRoles: string[] = [];
+      let firstErrorMessage = '';
+      const nextPreserved: Record<string, string[]> = {};
+      results.forEach((res, idx) => {
+        if (res.status === 'rejected') {
+          const item = targets[idx];
+          if (item) {
+            failedRoles.push(item.roleName);
+            nextPreserved[item.roleName] = item.permissions;
+          }
+          if (!firstErrorMessage) {
+            firstErrorMessage =
+              res.reason instanceof ApiError
+                ? getFriendlyErrorMessage(
+                    res.reason.code,
+                    res.reason.httpStatus,
+                    locale
+                  )
+                : t.errors[9999];
+          }
+        }
+      });
+
+      preservedEditsRef.current = nextPreserved;
       await queryClient.invalidateQueries({ queryKey: iamKeys.roles });
 
-      const succeededCount = results.filter(
-        (res) => res.status === 'fulfilled'
-      ).length;
-      const failedCount = results.length - succeededCount;
+      const succeededCount = results.length - failedRoles.length;
 
-      if (failedCount === 0) {
+      if (failedRoles.length === 0) {
         pushToast({
           title: t.roles.savedToast(succeededCount),
           message: '',
@@ -160,7 +218,7 @@ export default function AdminRolesPage() {
       } else {
         pushToast({
           title: t.roles.partialErrorToast,
-          message: `${succeededCount}/${results.length}`,
+          message: `${succeededCount}/${results.length} · ${failedRoles.join(', ')}: ${firstErrorMessage}`,
           variant: 'warning',
         });
       }
@@ -200,7 +258,9 @@ export default function AdminRolesPage() {
         },
         onError: (err) => {
           setCreateRoleError(
-            err instanceof ApiError ? err.message : t.errors[9999]
+            err instanceof ApiError
+              ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+              : t.errors[9999]
           );
         },
       }
@@ -234,7 +294,9 @@ export default function AdminRolesPage() {
         },
         onError: (err) => {
           setCreatePermError(
-            err instanceof ApiError ? err.message : t.errors[9999]
+            err instanceof ApiError
+              ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+              : t.errors[9999]
           );
         },
       }
@@ -244,9 +306,11 @@ export default function AdminRolesPage() {
   const handleConfirmDeleteRole = () => {
     if (!deletingRoleName) return;
     const target = deletingRoleName;
+    setDeleteRoleError(null);
     deleteRoleMutation.mutate(target, {
       onSuccess: () => {
         setDeletingRoleName(null);
+        setDeleteRoleError(null);
         pushToast({
           title: t.roles.deletedRoleToast(target),
           message: '',
@@ -254,10 +318,14 @@ export default function AdminRolesPage() {
         });
       },
       onError: (err) => {
-        setDeletingRoleName(null);
+        const msg =
+          err instanceof ApiError
+            ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+            : t.errors[9999];
+        setDeleteRoleError(msg);
         pushToast({
           title: t.alerts.actionFailedTitle,
-          message: err instanceof ApiError ? err.message : t.errors[9999],
+          message: msg,
           variant: 'danger',
         });
       },
@@ -267,9 +335,11 @@ export default function AdminRolesPage() {
   const handleConfirmDeletePermission = () => {
     if (!deletingPermName) return;
     const target = deletingPermName;
+    setDeletePermError(null);
     deletePermissionMutation.mutate(target, {
       onSuccess: () => {
         setDeletingPermName(null);
+        setDeletePermError(null);
         pushToast({
           title: t.roles.deletedPermToast(target),
           message: '',
@@ -277,10 +347,14 @@ export default function AdminRolesPage() {
         });
       },
       onError: (err) => {
-        setDeletingPermName(null);
+        const msg =
+          err instanceof ApiError
+            ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+            : t.errors[9999];
+        setDeletePermError(msg);
         pushToast({
           title: t.alerts.actionFailedTitle,
-          message: err instanceof ApiError ? err.message : t.errors[9999],
+          message: msg,
           variant: 'danger',
         });
       },
@@ -302,6 +376,8 @@ export default function AdminRolesPage() {
               variant="secondary"
               size="md"
               onClick={() => {
+                setNewPermName('');
+                setNewPermDesc('');
                 setCreatePermError(null);
                 setCreatePermOpen(true);
               }}
@@ -313,6 +389,8 @@ export default function AdminRolesPage() {
               variant={hasDirty ? 'secondary' : 'primary'}
               size="md"
               onClick={() => {
+                setNewRoleName('');
+                setNewRoleDesc('');
                 setCreateRoleError(null);
                 setCreateRoleOpen(true);
               }}
@@ -342,7 +420,12 @@ export default function AdminRolesPage() {
           title={t.roles.emptyTitle}
           description={t.roles.emptyDesc}
           actionLabel={t.roles.addRole}
-          onAction={() => setCreateRoleOpen(true)}
+          onAction={() => {
+            setNewRoleName('');
+            setNewRoleDesc('');
+            setCreateRoleError(null);
+            setCreateRoleOpen(true);
+          }}
         />
       ) : (
         <TableSurface>
@@ -381,17 +464,22 @@ export default function AdminRolesPage() {
                               {role.description || t.roles.noDescription}
                             </p>
                           </div>
-                          <RowActionMenu
-                            testId={`role-menu-${role.name}`}
-                            items={[
-                              {
-                                key: 'delete',
-                                label: t.roles.deleteRoleAction,
-                                danger: true,
-                                onClick: () => setDeletingRoleName(role.name),
-                              },
-                            ]}
-                          />
+                          {!SYSTEM_ROLES.has(role.name) && (
+                            <RowActionMenu
+                              testId={`role-menu-${role.name}`}
+                              items={[
+                                {
+                                  key: 'delete',
+                                  label: t.roles.deleteRoleAction,
+                                  danger: true,
+                                  onClick: () => {
+                                    setDeleteRoleError(null);
+                                    setDeletingRoleName(role.name);
+                                  },
+                                },
+                              ]}
+                            />
+                          )}
                         </div>
                       </TableHeaderCell>
                     );
@@ -421,7 +509,10 @@ export default function AdminRolesPage() {
                               key: 'delete',
                               label: t.roles.deletePermAction,
                               danger: true,
-                              onClick: () => setDeletingPermName(perm.name),
+                              onClick: () => {
+                                setDeletePermError(null);
+                                setDeletingPermName(perm.name);
+                              },
                             },
                           ]}
                         />
@@ -432,6 +523,9 @@ export default function AdminRolesPage() {
                       const checked = (matrix[role.name] ?? []).includes(
                         perm.name
                       );
+                      const isAdminCorePerm =
+                        role.name === 'ADMIN' &&
+                        ADMIN_LOCKED_PERMISSIONS.has(perm.name);
                       return (
                         <TableCell
                           key={role.name}
@@ -445,10 +539,15 @@ export default function AdminRolesPage() {
                               role.name
                             )}
                             checked={checked}
+                            disabled={isAdminCorePerm}
                             onChange={() =>
                               handleToggleCell(role.name, perm.name)
                             }
-                            className="h-4 w-4 cursor-pointer rounded-badge border-border-input accent-primary"
+                            className={`h-4 w-4 rounded-badge border-border-input accent-primary ${
+                              isAdminCorePerm
+                                ? 'cursor-not-allowed opacity-50'
+                                : 'cursor-pointer'
+                            }`}
                           />
                         </TableCell>
                       );
@@ -603,26 +702,35 @@ export default function AdminRolesPage() {
         open={Boolean(deletingRoleName)}
         title={t.roles.deleteRoleTitle(deletingRoleName ?? '')}
         description={t.roles.deleteRoleConfirm(deletingRoleName ?? '')}
-        onClose={() => setDeletingRoleName(null)}
+        onClose={() => {
+          setDeletingRoleName(null);
+          setDeleteRoleError(null);
+        }}
       >
-        <div className="flex items-center justify-end gap-2 border-t border-border-base pt-4">
-          <Button
-            variant="secondary"
-            size="md"
-            onClick={() => setDeletingRoleName(null)}
-          >
-            {t.common.cancel}
-          </Button>
-          <Button
-            variant="dangerSolid"
-            size="md"
-            onClick={handleConfirmDeleteRole}
-            disabled={deleteRoleMutation.isPending}
-          >
-            {deleteRoleMutation.isPending
-              ? t.common.deleting
-              : t.common.confirmDelete}
-          </Button>
+        <div className="space-y-4">
+          {deleteRoleError && <ErrorBanner message={deleteRoleError} />}
+          <div className="flex items-center justify-end gap-2 border-t border-border-base pt-4">
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => {
+                setDeletingRoleName(null);
+                setDeleteRoleError(null);
+              }}
+            >
+              {t.common.cancel}
+            </Button>
+            <Button
+              variant="dangerSolid"
+              size="md"
+              onClick={handleConfirmDeleteRole}
+              disabled={deleteRoleMutation.isPending}
+            >
+              {deleteRoleMutation.isPending
+                ? t.common.deleting
+                : t.common.confirmDelete}
+            </Button>
+          </div>
         </div>
       </ModalDialog>
 
@@ -630,26 +738,35 @@ export default function AdminRolesPage() {
         open={Boolean(deletingPermName)}
         title={t.roles.deletePermTitle(deletingPermName ?? '')}
         description={t.roles.deletePermConfirm(deletingPermName ?? '')}
-        onClose={() => setDeletingPermName(null)}
+        onClose={() => {
+          setDeletingPermName(null);
+          setDeletePermError(null);
+        }}
       >
-        <div className="flex items-center justify-end gap-2 border-t border-border-base pt-4">
-          <Button
-            variant="secondary"
-            size="md"
-            onClick={() => setDeletingPermName(null)}
-          >
-            {t.common.cancel}
-          </Button>
-          <Button
-            variant="dangerSolid"
-            size="md"
-            onClick={handleConfirmDeletePermission}
-            disabled={deletePermissionMutation.isPending}
-          >
-            {deletePermissionMutation.isPending
-              ? t.common.deleting
-              : t.common.confirmDelete}
-          </Button>
+        <div className="space-y-4">
+          {deletePermError && <ErrorBanner message={deletePermError} />}
+          <div className="flex items-center justify-end gap-2 border-t border-border-base pt-4">
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => {
+                setDeletingPermName(null);
+                setDeletePermError(null);
+              }}
+            >
+              {t.common.cancel}
+            </Button>
+            <Button
+              variant="dangerSolid"
+              size="md"
+              onClick={handleConfirmDeletePermission}
+              disabled={deletePermissionMutation.isPending}
+            >
+              {deletePermissionMutation.isPending
+                ? t.common.deleting
+                : t.common.confirmDelete}
+            </Button>
+          </div>
         </div>
       </ModalDialog>
     </div>

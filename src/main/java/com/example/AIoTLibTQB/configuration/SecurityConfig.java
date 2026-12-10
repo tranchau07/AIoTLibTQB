@@ -51,6 +51,7 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        TraceIdFilter traceIdFilter = new TraceIdFilter();
         RequestBodySizeLimitFilter bodySizeLimitFilter = new RequestBodySizeLimitFilter(objectMapper);
         RateLimitFilter rateLimitFilter = new RateLimitFilter(objectMapper, rateLimitProperties);
         http
@@ -59,7 +60,7 @@ public class SecurityConfig {
 
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 
-                    .requestMatchers("/actuator/health", "/actuator/info").permitAll()
+                    .requestMatchers("/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness", "/actuator/info").permitAll()
 
                     .requestMatchers("/actuator/**").hasAuthority("ADMIN")
 
@@ -79,6 +80,7 @@ public class SecurityConfig {
             )
             .addFilterBefore(rateLimitFilter, org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter.class)
             .addFilterBefore(bodySizeLimitFilter, RateLimitFilter.class)
+            .addFilterBefore(traceIdFilter, RequestBodySizeLimitFilter.class)
             .csrf(AbstractHttpConfigurer::disable);
 
         return http.build();
@@ -104,8 +106,8 @@ public class SecurityConfig {
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOrigins(allowedOrigins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(List.of("Authorization", "Content-Type"));
-        config.setExposedHeaders(List.of("Retry-After"));
+        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Request-Id"));
+        config.setExposedHeaders(List.of("Retry-After", "X-Request-Id", "X-Data-Truncated", "X-Data-Limit"));
         config.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

@@ -8,6 +8,7 @@ import {
   CollapsibleSection,
   EmptyState,
   ErrorBanner,
+  ForbiddenState,
   GradeBadge,
   Input,
   PageHeader,
@@ -26,6 +27,7 @@ import {
   TableSurface,
 } from '@/components/ui/primitives';
 import { getGradeStyle } from '@/config/thresholds';
+import { resolveAlertValueFormat } from '@/features/alerts/components/AlertBadges';
 import { useAlertsQuery } from '@/features/alerts/queries';
 import { useAuthStore } from '@/features/auth/store';
 import { useRoomDetailQuery } from '@/features/rooms/queries';
@@ -73,32 +75,15 @@ function resolveAlertValueCell(
   locale: 'vi' | 'en',
   disconnectedLabel: string
 ): string {
-  if (alert.type === 'DEVICE_OFFLINE') {
+  const fmt = resolveAlertValueFormat(alert);
+  if (fmt.isOffline) {
     return disconnectedLabel;
-  }
-  if (alert.type === 'NOISE_EXCEEDED') {
-    return formatThresholdComparison(
-      alert.currentValue,
-      alert.threshold,
-      1,
-      'dBA',
-      locale
-    );
-  }
-  if (alert.type === 'AIR_UNHEALTHY') {
-    return formatThresholdComparison(
-      alert.currentValue,
-      alert.threshold,
-      1,
-      'µg/m³',
-      locale
-    );
   }
   return formatThresholdComparison(
     alert.currentValue,
     alert.threshold,
-    1,
-    alert.unit ?? undefined,
+    fmt.decimals,
+    fmt.unit,
     locale
   );
 }
@@ -138,13 +123,20 @@ export default function RoomDetailPage() {
   const [nowMs, setNowMs] = useState<number>(0);
   const [startInput, setStartInput] = useState<string>('');
   const [endInput, setEndInput] = useState<string>('');
+  const [debouncedRange, setDebouncedRange] = useState<{
+    start: string;
+    end: string;
+  }>({ start: '', end: '' });
   const [interval, setInterval] = useState<BucketInterval>('15m');
 
   useEffect(() => {
     const end = new Date();
     const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
-    setEndInput(toLocalDateTimeInputValue(end));
-    setStartInput(toLocalDateTimeInputValue(start));
+    const startStr = toLocalDateTimeInputValue(start);
+    const endStr = toLocalDateTimeInputValue(end);
+    setEndInput(endStr);
+    setStartInput(startStr);
+    setDebouncedRange({ start: startStr, end: endStr });
     setNowMs(Date.now());
 
     const timer = window.setInterval(() => {
@@ -153,16 +145,26 @@ export default function RoomDetailPage() {
     return () => window.clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedRange({ start: startInput, end: endInput });
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [startInput, endInput]);
+
   const applyQuickRange = (hours: number) => {
     const end = new Date();
     const start = new Date(end.getTime() - hours * 60 * 60 * 1000);
-    setEndInput(toLocalDateTimeInputValue(end));
-    setStartInput(toLocalDateTimeInputValue(start));
+    const startStr = toLocalDateTimeInputValue(start);
+    const endStr = toLocalDateTimeInputValue(end);
+    setEndInput(endStr);
+    setStartInput(startStr);
+    setDebouncedRange({ start: startStr, end: endStr });
     setInterval(recommendIntervalForRange(start, end));
   };
 
-  const startIso = getSafeIso(startInput) ?? '';
-  const endIso = getSafeIso(endInput) ?? '';
+  const startIso = getSafeIso(debouncedRange.start) ?? '';
+  const endIso = getSafeIso(debouncedRange.end) ?? '';
   const rangeCheck = useMemo(() => {
     if (!startIso || !endIso) {
       return { valid: false, errorCode: undefined, bucketCount: 0 };
@@ -193,9 +195,11 @@ export default function RoomDetailPage() {
   );
 
   const isStale = useMemo(() => {
-    if (!latest?.timestamp || nowMs === 0) return false;
+    if (!latest) return false;
+    if (latest.stale === true) return true;
+    if (!latest.timestamp || nowMs === 0) return false;
     return isTelemetryStale(latest.timestamp, nowMs, latest.isSynthetic);
-  }, [latest?.timestamp, latest?.isSynthetic, nowMs]);
+  }, [latest, nowMs]);
 
   const gradeStyle = getGradeStyle(comfort?.grade, comfort?.overall);
   const overallScore =
@@ -309,7 +313,7 @@ export default function RoomDetailPage() {
             { label: t.roomDetail.backDashboard, href: '/dashboard' },
           ]}
         />
-        <EmptyState title={t.common.noPermission} />
+        <ForbiddenState />
       </div>
     );
   }
@@ -344,7 +348,9 @@ export default function RoomDetailPage() {
         ]}
         actions={
           <ButtonLink
-            href={`/floorplan?roomId=${encodeURIComponent(roomId)}`}
+            href={`/floorplan?roomId=${encodeURIComponent(roomId)}${
+              typeof room?.floor === 'number' ? `&floor=${room.floor}` : ''
+            }`}
             variant="secondary"
             size="md"
           >
@@ -515,7 +521,32 @@ export default function RoomDetailPage() {
           </div>
 
           {!rangeCheck.valid && rangeCheck.errorCode ? (
-            <ErrorBanner message={t.errors[rangeCheck.errorCode]} />
+            <div className="space-y-2">
+              <ErrorBanner message={t.errors[rangeCheck.errorCode]} />
+              {rangeCheck.errorCode === 7002 && (
+                <div className="flex flex-wrap items-center gap-2 text-caption text-ink-muted">
+                  <span>{t.roomDetail.switchIntervalHint}</span>
+                  {interval !== '1h' && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setInterval('1h')}
+                    >
+                      1h
+                    </Button>
+                  )}
+                  {interval !== '1d' && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setInterval('1d')}
+                    >
+                      1d
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
           ) : bucketsQuery.isLoading ? (
             <Skeleton className="h-[260px] w-full rounded-control" />
           ) : bucketsQuery.isError ? (
@@ -584,7 +615,11 @@ export default function RoomDetailPage() {
             <h2 className="text-section font-semibold text-ink">
               {t.roomDetail.alertsSectionTitle}
             </h2>
-            <ButtonLink href="/alerts" variant="text" size="sm">
+            <ButtonLink
+              href={`/alerts?roomId=${encodeURIComponent(roomId)}`}
+              variant="text"
+              size="sm"
+            >
               {t.roomDetail.viewAllAlerts}
             </ButtonLink>
           </div>

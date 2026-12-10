@@ -7,6 +7,7 @@ import {
   Drawer,
   FormField,
   Input,
+  Select,
   Textarea,
 } from '@/components/ui/primitives';
 import {
@@ -40,7 +41,8 @@ export interface AlertDetailDrawerProps {
   onClaim: (alert: AlertResponse) => Promise<void>;
   onSelectQuickTag: (
     alert: AlertResponse,
-    tag: QuickResolutionTagOption
+    tag: QuickResolutionTagOption,
+    snoozeMinutes?: number
   ) => Promise<void>;
   onSaveWorkflow: (
     alert: AlertResponse,
@@ -63,13 +65,19 @@ export function AlertDetailDrawer({
   const { locale, t } = useI18n();
   const [assignee, setAssignee] = useState('');
   const [note, setNote] = useState('');
+  const [snoozeMinutes, setSnoozeMinutes] = useState<number | undefined>(
+    undefined
+  );
+  const alertId = alert?.id ?? null;
 
   useEffect(() => {
     if (alert) {
       setAssignee(alert.assignedTo ?? '');
       setNote(alert.handlingNote ?? '');
+      setSnoozeMinutes(undefined);
     }
-  }, [alert]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alertId]);
 
   if (!alert) return null;
 
@@ -136,7 +144,13 @@ export function AlertDetailDrawer({
           <dt className="text-caption font-medium text-ink-muted">
             {t.alerts.columns.valueThreshold}
           </dt>
-          <dd className="mt-1 text-body font-semibold tabular-nums text-status-danger">
+          <dd
+            className={`mt-1 text-body font-semibold tabular-nums ${
+              isResolved || alert.sensorRecovered
+                ? 'text-ink'
+                : 'text-status-danger'
+            }`}
+          >
             {valueFmt.isOffline
               ? t.alerts.disconnectedValue
               : formatThresholdComparison(
@@ -238,7 +252,13 @@ export function AlertDetailDrawer({
                   type="button"
                   disabled={isPending}
                   data-testid={`alerts-tag-${alert.id}-${tag.code}`}
-                  onClick={() => void onSelectQuickTag(alert, tag)}
+                  onClick={() =>
+                    void onSelectQuickTag(
+                      alert,
+                      tag,
+                      isResolved ? undefined : snoozeMinutes
+                    )
+                  }
                   className={`h-8 rounded-control border px-3 text-caption font-medium transition-colors disabled:opacity-50 ${
                     selected
                       ? 'border-primary bg-primary-soft text-primary'
@@ -250,6 +270,33 @@ export function AlertDetailDrawer({
               );
             })}
           </div>
+          {!isResolved && (
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <label
+                htmlFor={`drawer-snooze-${alert.id}`}
+                className="text-caption text-ink-muted"
+              >
+                {t.alerts.snoozeLabel}
+              </label>
+              <Select
+                id={`drawer-snooze-${alert.id}`}
+                value={snoozeMinutes === undefined ? '' : String(snoozeMinutes)}
+                onChange={(e) =>
+                  setSnoozeMinutes(
+                    e.target.value === '' ? undefined : Number(e.target.value)
+                  )
+                }
+                className="h-8 w-32 text-caption"
+              >
+                <option value="">{t.alerts.snoozeMinutesOption(30)}</option>
+                {[0, 15, 30, 60, 120].map((m) => (
+                  <option key={m} value={m}>
+                    {t.alerts.snoozeMinutesOption(m)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
         </div>
       )}
 
@@ -258,8 +305,8 @@ export function AlertDetailDrawer({
           onSubmit={(e) => {
             e.preventDefault();
             void onSaveWorkflow(alert, {
-              assignedTo: isResolved ? undefined : assignee.trim() || undefined,
-              handlingNote: note.trim() || undefined,
+              assignedTo: isResolved ? undefined : assignee.trim(),
+              handlingNote: note.trim(),
             });
           }}
           className="space-y-4 border-t border-border-base pt-4"

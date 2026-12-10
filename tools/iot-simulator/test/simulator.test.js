@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { roomsConfig } from '../src/config.js';
 import { assertSafeTarget } from '../src/safety.js';
 import { buildStatusPayload, generateDeviceTelemetry } from '../src/signalModel.js';
-import { SCENARIOS, getScenarioModifiers } from '../src/scenarios.js';
+import { SCENARIOS, generateBadPayloadSample, getScenarioModifiers } from '../src/scenarios.js';
 import { parseCliArgs, IoTCircuitSimulator, normalizeBrokerUrl } from '../src/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -217,8 +219,109 @@ test('buildStatusPayload defaults to v1.3.0 when online and omits firmware_versi
   assert.equal(offline.firmware_version, undefined);
 });
 
-test('parseCliArgs handles --create-only flag alongside --provision', () => {
-  const parsed = parseCliArgs(['--provision', '--create-only'], {});
+test('parseCliArgs handles --create-only and --provision-strict and rejects unknown or incomplete flags', () => {
+  const parsed = parseCliArgs(['--provision', '--create-only', '--provision-strict'], {});
   assert.equal(parsed.provision, true);
   assert.equal(parsed.createOnly, true);
+  assert.equal(parsed.provisionStrict, true);
+
+  assert.throws(() => parseCliArgs(['--scenario', 'does-not-exist'], {}), /Unknown --scenario/);
+  assert.throws(() => parseCliArgs(['--unknown-flag'], {}), /Unknown CLI argument/);
+  assert.throws(() => parseCliArgs(['--broker'], {}), /Missing value for --broker/);
+  assert.throws(() => parseCliArgs(['--interval', '0.005'], {}), /Invalid --interval/);
+});
+
+test('[SIM-01] rooms.json seeds only demo room TQB_411 with 8 optimal sensors and valid library furniture layout', () => {
+  assert.equal(roomsConfig.rooms.length, 1);
+  const demoRoom = roomsConfig.rooms[0];
+  assert.equal(demoRoom.code, 'TQB_411');
+  assert.equal(demoRoom.floor, 4);
+  assert.equal(demoRoom.zoneId, 'ZONE_A');
+  assert.equal(demoRoom.publicVisible, true);
+  assert.equal(demoRoom.furnitureFile, 'tqb-411-furniture.json');
+
+  assert.equal(roomsConfig.devices.length, 8);
+  for (const dev of roomsConfig.devices) {
+    assert.equal(dev.roomCode, 'TQB_411');
+    assert.equal(dev.zoneId, demoRoom.zoneId, `Zone mismatch for ${dev.hardwareId}`);
+    assert.ok(dev.posX > 0.301 && dev.posX < 0.699, `Device ${dev.hardwareId} X out of room bounds`);
+    assert.ok(dev.posY > 0.008 && dev.posY < 0.320, `Device ${dev.hardwareId} Y out of room bounds`);
+  }
+
+  const furniturePath = path.resolve(__dirname, '../config', demoRoom.furnitureFile);
+  const furniture = JSON.parse(fs.readFileSync(furniturePath, 'utf-8'));
+  assert.ok(Array.isArray(furniture.items) && furniture.items.length >= 50);
+  const iotNodes = furniture.items.filter((i) => i.typeId === 'IOT_NODE');
+  assert.equal(iotNodes.length, roomsConfig.devices.length);
+  const doors = furniture.items.filter((i) => i.typeId === 'DOOR');
+  assert.ok(doors.length >= 2);
+  const counters = furniture.items.filter((i) => i.typeId === 'COUNTER');
+  assert.ok(counters.length >= 1);
+  const shelves = furniture.items.filter((i) => i.typeId === 'BOOKSHELF');
+  assert.ok(shelves.length >= 4);
+
+  const surgeDev = roomsConfig.devices.find((d) => d.demoSurge === true);
+  assert.ok(surgeDev, 'Expected at least one demoSurge sensor in TQB_411');
+  const demoSurgeMod = getScenarioModifiers(SCENARIOS.DEMO, surgeDev, 10, 40);
+  assert.ok(demoSurgeMod.noiseAvgOffset >= 24.0);
+});
+
+test('[SIM-02..08] normalizeBrokerUrl, mold-risk, bad-payload 0..7, demo 180s cycle, quiet priority & distributed burst', async () => {
+  assert.equal(normalizeBrokerUrl('tls://mosquitto:8883'), 'mqtts://mosquitto:8883');
+  assert.equal(normalizeBrokerUrl('tcps://mosquitto:8883'), 'mqtts://mosquitto:8883');
+  assert.equal(normalizeBrokerUrl('tcp://mosquitto:1883'), 'mqtt://mosquitto:1883');
+
+  const mold = getScenarioModifiers(SCENARIOS.MOLD_RISK, { hardwareId: 'D1', zoneId: 'ZONE_A' }, 1, 10);
+  assert.equal(mold.humidityOverride, 78.0);
+  assert.equal(mold.tempOverride, 22.5);
+
+  const devB = { hardwareId: 'ESP32_TQB_506_GRP', zoneId: 'ZONE_B', roomCode: 'TQB_506' };
+  const demoCalm = getScenarioModifiers(SCENARIOS.DEMO, devB, 1, 10);
+  const demoSurge = getScenarioModifiers(SCENARIOS.DEMO, devB, 10, 40);
+  const demoCrit = getScenarioModifiers(SCENARIOS.DEMO, devB, 20, 60);
+  const demoRecover = getScenarioModifiers(SCENARIOS.DEMO, devB, 40, 120);
+  assert.ok(demoSurge.noiseAvgOffset >= 24.0);
+  assert.equal(demoCrit.noisePeakOverride, 88.5);
+  assert.ok(demoCalm.noiseAvgOffset < 5.0);
+  assert.ok(demoRecover.noiseAvgOffset < 5.0);
+
+  const bad4 = generateBadPayloadSample(devB, 4);
+  const bad5 = generateBadPayloadSample(devB, 5);
+  const bad6 = generateBadPayloadSample(devB, 6);
+  const bad7 = generateBadPayloadSample(devB, 7);
+  assert.equal(bad4.hardware_id, undefined);
+  assert.equal(bad5.timestamp, 1000);
+  assert.ok(bad6.timestamp > Date.now() + 20 * 24 * 3600_000);
+  assert.equal(bad7.is_replay, true);
+  assert.equal(bad7.timestamp, undefined);
+
+  const clamped = generateDeviceTelemetry(
+    { hardwareId: 'D_CLAMP', location: 'Góc yên tĩnh sát cửa sổ Đông' },
+    'BOOK_STORAGE',
+    Date.UTC(2026, 5, 1, 7, 0, 0),
+    { tempOverride: 500, humidityOverride: 250, pm25Override: -50, co2Override: 9999 }
+  );
+  assert.equal(clamped.data.environment.temperature, 80.0);
+  assert.equal(clamped.data.environment.humidity, 100.0);
+  assert.equal(clamped.data.air_quality.pm2_5, 0.0);
+  assert.equal(clamped.data.environment.co2, 5000);
+
+  const sim = new IoTCircuitSimulator({ duration: 5 });
+  sim.devices = [
+    { hardwareId: 'DEV_1', roomCode: 'TQB_301' },
+    { hardwareId: 'DEV_2', roomCode: 'TQB_103' }
+  ];
+  const counts = new Map();
+  for (const d of sim.devices) {
+    sim.clients.set(d.hardwareId, {
+      connected: true,
+      publish(_topic, _payload, _opts, cb) {
+        counts.set(d.hardwareId, (counts.get(d.hardwareId) || 0) + 1);
+        cb && cb(null);
+      }
+    });
+  }
+  await sim.runBurstScenario();
+  assert.equal(counts.get('DEV_1'), 50);
+  assert.equal(counts.get('DEV_2'), 50);
 });

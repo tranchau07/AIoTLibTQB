@@ -24,6 +24,17 @@ management:
   endpoint:
     health:
       show-details: when_authorized
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: ping,livenessState
+        readiness:
+          include: readinessState,mongo,mqtt
+
+security:
+  rate-limit:
+    trusted-proxies: ${SECURITY_RATE_LIMIT_TRUSTED_PROXIES:}
 
 jwt:
   secret-key: ${JWT_SECRET}

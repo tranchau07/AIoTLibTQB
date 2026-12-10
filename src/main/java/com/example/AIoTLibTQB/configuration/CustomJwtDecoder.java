@@ -19,6 +19,8 @@ import org.springframework.stereotype.Component;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 
 @Component
@@ -120,11 +122,13 @@ public class CustomJwtDecoder implements JwtDecoder {
                             new OAuth2Error("invalid_token", "Device account is disabled", null)
                     );
                 }
-                if (device.getCredentialsUpdatedAt() != null && jwt.getIssuedAt() != null
-                        && jwt.getIssuedAt().isBefore(device.getCredentialsUpdatedAt())) {
-                    return OAuth2TokenValidatorResult.failure(
-                            new OAuth2Error("invalid_token", "Device token revoked due to credentials update", null)
-                    );
+                if (device.getCredentialsUpdatedAt() != null) {
+                    Instant updatedAtSeconds = device.getCredentialsUpdatedAt().truncatedTo(ChronoUnit.SECONDS);
+                    if (jwt.getIssuedAt() == null || jwt.getIssuedAt().isBefore(updatedAtSeconds)) {
+                        return OAuth2TokenValidatorResult.failure(
+                                new OAuth2Error("invalid_token", "Device token revoked due to credentials update", null)
+                        );
+                    }
                 }
                 return OAuth2TokenValidatorResult.success();
             }
@@ -151,11 +155,13 @@ public class CustomJwtDecoder implements JwtDecoder {
                             new OAuth2Error("invalid_token", "User account is disabled", null)
                     );
                 }
-                if (user.getCredentialsUpdatedAt() != null && jwt.getIssuedAt() != null
-                        && jwt.getIssuedAt().isBefore(user.getCredentialsUpdatedAt())) {
-                    return OAuth2TokenValidatorResult.failure(
-                            new OAuth2Error("invalid_token", "Token revoked due to credentials update", null)
-                    );
+                if (user.getCredentialsUpdatedAt() != null) {
+                    Instant updatedAtSeconds = user.getCredentialsUpdatedAt().truncatedTo(ChronoUnit.SECONDS);
+                    if (jwt.getIssuedAt() == null || jwt.getIssuedAt().isBefore(updatedAtSeconds)) {
+                        return OAuth2TokenValidatorResult.failure(
+                                new OAuth2Error("invalid_token", "Token revoked due to credentials update", null)
+                        );
+                    }
                 }
             }
             return OAuth2TokenValidatorResult.success();
@@ -164,6 +170,25 @@ public class CustomJwtDecoder implements JwtDecoder {
         decoder.setJwtValidator(JwtValidators.createDefaultWithValidators(
                 blacklistValidator, tokenTypeValidator, userRevocationValidator));
         this.nimbusJwtDecoder = decoder;
+    }
+
+    public void evictUser(String username) {
+        if (username != null && !username.isBlank()) {
+            userCache.invalidate(username);
+        }
+    }
+
+    public void evictAllUsers() {
+        userCache.invalidateAll();
+    }
+
+    public void evictDevice(String deviceId, String hardwareId) {
+        if (deviceId != null && !deviceId.isBlank()) {
+            deviceCache.invalidate("id:" + deviceId);
+        }
+        if (hardwareId != null && !hardwareId.isBlank()) {
+            deviceCache.invalidate("hw:" + hardwareId);
+        }
     }
 
     @Override

@@ -14,10 +14,28 @@ const ALLOWED_LED_STATES = new Set([
 ]);
 
 export function normalizeBrokerUrl(rawUrl) {
-  if (typeof rawUrl === 'string' && rawUrl.toLowerCase().startsWith('ssl://')) {
-    return `mqtts://${rawUrl.slice(6)}`;
+  if (typeof rawUrl !== 'string') {
+    return rawUrl;
+  }
+  if (/^(ssl|tls|tcps):\/\//i.test(rawUrl)) {
+    return rawUrl.replace(/^(ssl|tls|tcps):\/\//i, 'mqtts://');
+  }
+  if (/^tcp:\/\//i.test(rawUrl)) {
+    return rawUrl.replace(/^tcp:\/\//i, 'mqtt://');
   }
   return rawUrl;
+}
+
+function isPermanentAuthError(err) {
+  if (!err) return false;
+  if (err.code === 4 || err.code === 5) return true;
+  const msg = String(err.message || '');
+  return /not authorized|bad username|bad password|connection refused: not authorized|connection refused: bad user name/i.test(msg);
+}
+
+function resolveRoomType(device) {
+  const room = roomsConfig.rooms.find(r => r.code === device?.roomCode);
+  return room?.type || 'STUDY_ROOM';
 }
 
 export class IoTCircuitSimulator {
@@ -52,6 +70,7 @@ export class IoTCircuitSimulator {
     this.forceRemote = options.forceRemote ?? env.forceRemote;
     this.autoProvision = options.provision ?? false;
     this.createOnly = options.createOnly ?? false;
+    this.provisionStrict = options.provisionStrict ?? false;
 
     this.isRunning = false;
     this.devices = [];
@@ -73,9 +92,13 @@ export class IoTCircuitSimulator {
       try {
         await provisionInfrastructure({
           forceRemote: this.forceRemote,
-          createOnly: this.createOnly
+          createOnly: this.createOnly,
+          provisionStrict: this.provisionStrict
         });
       } catch (err) {
+        if (this.provisionStrict) {
+          throw err;
+        }
         console.warn(`[SIM] Pre-provisioning had warnings/errors: ${err.message}. Continuing with simulator...`);
       }
     }
@@ -112,8 +135,13 @@ export class IoTCircuitSimulator {
       }, this.durationSec * 1000);
     }
 
-    for (const dev of this.devices) {
-      await this.connectDevice(dev);
+    try {
+      for (const dev of this.devices) {
+        await this.connectDevice(dev);
+      }
+    } catch (err) {
+      await this.stop();
+      throw err;
     }
 
     if (this.scenario === SCENARIOS.LWT) {
@@ -210,7 +238,13 @@ export class IoTCircuitSimulator {
 
       if (this.brokerUrl.toLowerCase().startsWith('mqtts://')) {
         connectOptions.rejectUnauthorized = this.tlsRejectUnauthorized;
-        if (this.tlsCaCertPath && fs.existsSync(this.tlsCaCertPath)) {
+        if (this.tlsCaCertPath) {
+          if (!fs.existsSync(this.tlsCaCertPath)) {
+            settled = true;
+            clearTimeout(timeoutHandle);
+            reject(new Error(`MQTT TLS CA certificate not found at "${this.tlsCaCertPath}"`));
+            return;
+          }
           connectOptions.ca = fs.readFileSync(this.tlsCaCertPath);
         }
       }
@@ -248,6 +282,12 @@ export class IoTCircuitSimulator {
 
       client.on('error', (err) => {
         console.error(`[MQTT] [ERROR] Device [${device.hardwareId}]: ${err.message}`);
+        if (isPermanentAuthError(err)) {
+          if (client.options) {
+            client.options.reconnectPeriod = 0;
+          }
+          client.end(true);
+        }
         if (!settled) {
           settled = true;
           clearTimeout(timeoutHandle);
@@ -282,8 +322,15 @@ export class IoTCircuitSimulator {
       }
 
       if (this.scenario === SCENARIOS.BAD_PAYLOAD) {
-        const badPayload = generateBadPayloadSample(dev, this.stepCount);
         const topic = `devices/${dev.hardwareId}/telemetry`;
+        if (this.stepCount % 9 === 0) {
+          const malformedRaw = '{malformed-json';
+          client.publish(topic, malformedRaw, { qos: 1 });
+          this.metricsCount++;
+          console.log(`[SIM] [PUBLISH: bad-payload] [${dev.hardwareId}] -> ${topic}: ${malformedRaw}`);
+          continue;
+        }
+        const badPayload = generateBadPayloadSample(dev, this.stepCount);
         client.publish(topic, JSON.stringify(badPayload), { qos: 1 });
         this.metricsCount++;
         console.log(`[SIM] [PUBLISH: bad-payload] [${dev.hardwareId}] -> ${topic}: ${JSON.stringify(badPayload)}`);
@@ -293,7 +340,8 @@ export class IoTCircuitSimulator {
       const room = roomsConfig.rooms.find(r => r.code === dev.roomCode);
       const roomType = room?.type || 'STUDY_ROOM';
 
-      const modifiers = getScenarioModifiers(this.scenario, dev, this.stepCount, elapsedSec);
+      const scaledElapsedSec = Math.floor(elapsedSec * this.speed);
+      const modifiers = getScenarioModifiers(this.scenario, dev, this.stepCount, scaledElapsedSec);
       const telemetry = generateDeviceTelemetry(dev, roomType, this.virtualSimTime, modifiers, Date.now());
 
       const topic = `devices/${dev.hardwareId}/telemetry`;
@@ -326,13 +374,12 @@ export class IoTCircuitSimulator {
 
     await new Promise(r => setTimeout(r, 1000));
 
-    const t = generateDeviceTelemetry(dev, 'STUDY_ROOM', Date.now());
+    const t = generateDeviceTelemetry(dev, resolveRoomType(dev), Date.now());
     client.publish(`devices/${dev.hardwareId}/telemetry`, JSON.stringify(t), { qos: 1 });
     this.metricsCount++;
     console.log(`[SIM] Sent pre-dropout telemetry for [${dev.hardwareId}]. Now forcefully destroying socket without MQTT DISCONNECT...`);
 
     setTimeout(() => {
-
       if (client.options) {
         client.options.reconnectPeriod = 0;
       }
@@ -344,35 +391,46 @@ export class IoTCircuitSimulator {
         client.end(true);
       }
       console.log(`[SIM] [LWT TRIGGERED] Socket terminated for [${dev.hardwareId}] (auto-reconnect disabled). Broker will dispatch LWT offline status to devices/${dev.hardwareId}/status.`);
+      if (this.durationSec === 0) {
+        setTimeout(() => {
+          void this.stop();
+        }, 1500);
+      }
     }, 1500);
   }
 
   async runBurstScenario() {
     if (!this.devices || this.devices.length === 0) return;
-    console.log('[SIM] [SCENARIO: burst] Executing rapid burst of 100 messages to test MongoDB Semaphore limits (30 permits, 3000ms timeout)...');
-    const dev = this.devices[0];
-    const client = this.clients.get(dev.hardwareId);
-    if (!client) return;
+    const connectedTargets = this.devices
+      .map(dev => ({ dev, client: this.clients.get(dev.hardwareId) }))
+      .filter(entry => entry.client && entry.client.connected);
+    if (connectedTargets.length === 0) return;
+
+    const perDeviceCount = Math.max(20, Math.ceil(100 / connectedTargets.length));
+    const totalBurst = perDeviceCount * connectedTargets.length;
+    console.log(`[SIM] [SCENARIO: burst] Executing rapid burst of ${totalBurst} messages across ${connectedTargets.length} device(s) (${perDeviceCount}/device)...`);
 
     await new Promise(r => setTimeout(r, 1000));
 
-    const totalBurst = 100;
     let sent = 0;
     const publishPromises = [];
-    const burstBaseMs = Date.now() - totalBurst * 10;
-    for (let i = 0; i < totalBurst; i++) {
-      const ts = burstBaseMs + i * 10;
-      const t = generateDeviceTelemetry(dev, 'STUDY_ROOM', ts, {}, ts);
-      publishPromises.push(
-        new Promise((resolve) => {
-          client.publish(`devices/${dev.hardwareId}/telemetry`, JSON.stringify(t), { qos: 1 }, () => resolve());
-        })
-      );
-      sent++;
-      this.metricsCount++;
+    const burstBaseMs = Date.now() - perDeviceCount * 10;
+    for (const { dev, client } of connectedTargets) {
+      const roomType = resolveRoomType(dev);
+      for (let i = 0; i < perDeviceCount; i++) {
+        const ts = burstBaseMs + i * 10;
+        const t = generateDeviceTelemetry(dev, roomType, ts, {}, ts);
+        publishPromises.push(
+          new Promise((resolve) => {
+            client.publish(`devices/${dev.hardwareId}/telemetry`, JSON.stringify(t), { qos: 1 }, () => resolve());
+          })
+        );
+        sent++;
+        this.metricsCount++;
+      }
     }
     await Promise.allSettled(publishPromises);
-    console.log(`[SIM] [BURST COMPLETE] Dispatched and acknowledged ${sent} telemetry messages.`);
+    console.log(`[SIM] [BURST COMPLETE] Dispatched and acknowledged ${sent} telemetry messages across ${connectedTargets.length} device(s).`);
 
     if (this.durationSec === 0) {
       await this.stop();
@@ -388,6 +446,7 @@ export class IoTCircuitSimulator {
     if (!client) return;
 
     this.timer = setInterval(() => {
+      if (!client.connected) return;
       state = !state;
       const status = state ? 'online' : 'offline';
       const reason = state ? 'reconnected' : 'network_flap';
@@ -463,6 +522,7 @@ export class IoTCircuitSimulator {
 }
 
 export function parseCliArgs(argv = process.argv.slice(2), baseEnv = env) {
+  const validScenarios = new Set(Object.values(SCENARIOS));
   const args = {
     scenario: baseEnv.defaultScenario || 'normal',
     speed: baseEnv.simSpeed || 1,
@@ -472,51 +532,69 @@ export function parseCliArgs(argv = process.argv.slice(2), baseEnv = env) {
     forceRemote: Boolean(baseEnv.forceRemote),
     provision: false,
     createOnly: false,
+    provisionStrict: false,
     brokerUrl: baseEnv.mqttBrokerUrl || null,
     tlsCaCertPath: baseEnv.mqttTlsCaCertPath || '',
     help: false
   };
 
+  const requireOptionValue = (flag, idx) => {
+    const next = argv[idx + 1];
+    if (next === undefined || next.startsWith('--')) {
+      throw new Error(`Missing value for ${flag}.`);
+    }
+    return next;
+  };
+
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--scenario' && argv[i + 1]) {
-      args.scenario = argv[++i];
-    } else if (a === '--speed' && argv[i + 1]) {
-      const val = parseFloat(argv[++i]);
+    if (a === '--scenario') {
+      const val = requireOptionValue(a, i++);
+      if (!validScenarios.has(val)) {
+        throw new Error(`Unknown --scenario "${val}". Valid scenarios: ${Array.from(validScenarios).join(', ')}`);
+      }
+      args.scenario = val;
+    } else if (a === '--speed') {
+      const val = parseFloat(requireOptionValue(a, i++));
       if (!Number.isFinite(val) || val <= 0) {
         throw new Error(`Invalid --speed value. Must be a positive number.`);
       }
       args.speed = val;
-    } else if (a === '--interval' && argv[i + 1]) {
-      const val = parseFloat(argv[++i]);
-      if (!Number.isFinite(val) || val <= 0) {
-        throw new Error(`Invalid --interval value. Must be a positive number of seconds.`);
+    } else if (a === '--interval') {
+      const val = parseFloat(requireOptionValue(a, i++));
+      const ms = Math.round(val * 1000);
+      if (!Number.isFinite(val) || val <= 0 || ms < 10) {
+        throw new Error(`Invalid --interval value. Must be at least 0.01 seconds (10ms).`);
       }
-      args.intervalMs = Math.round(val * 1000);
-    } else if (a === '--duration' && argv[i + 1]) {
-      const val = parseInt(argv[++i], 10);
+      args.intervalMs = ms;
+    } else if (a === '--duration') {
+      const val = parseInt(requireOptionValue(a, i++), 10);
       if (!Number.isFinite(val) || val < 0) {
         throw new Error(`Invalid --duration value. Must be a non-negative integer.`);
       }
       args.duration = val;
-    } else if (a === '--devices' && argv[i + 1]) {
-      const val = parseInt(argv[++i], 10);
+    } else if (a === '--devices') {
+      const val = parseInt(requireOptionValue(a, i++), 10);
       if (!Number.isFinite(val) || val <= 0) {
         throw new Error(`Invalid --devices value. Must be a positive integer.`);
       }
       args.devices = val;
-    } else if (a === '--broker' && argv[i + 1]) {
-      args.brokerUrl = argv[++i];
-    } else if (a === '--ca-cert' && argv[i + 1]) {
-      args.tlsCaCertPath = argv[++i];
+    } else if (a === '--broker') {
+      args.brokerUrl = requireOptionValue(a, i++);
+    } else if (a === '--ca-cert') {
+      args.tlsCaCertPath = requireOptionValue(a, i++);
     } else if (a === '--force-remote') {
       args.forceRemote = true;
     } else if (a === '--provision') {
       args.provision = true;
     } else if (a === '--create-only') {
       args.createOnly = true;
+    } else if (a === '--provision-strict') {
+      args.provisionStrict = true;
     } else if (a === '--help' || a === '-h') {
       args.help = true;
+    } else {
+      throw new Error(`Unknown CLI argument: ${a}`);
     }
   }
 
@@ -539,7 +617,7 @@ Usage: iot-sim [options]
 
 Options:
   --scenario <name>     Scenario to simulate:
-                        normal | noise-spike | pm25-high | heat/humid |
+                        normal | noise-spike | pm25-high | heat/humid | mold-risk |
                         device-dropout | flap | lwt | bad-payload | burst | demo
                         (default: DEFAULT_SCENARIO or normal)
   --speed <number>      Time acceleration multiplier (default: SIM_SPEED or 1)
@@ -549,6 +627,7 @@ Options:
   --broker <url>        MQTT broker URL (default: MQTT_BROKER_URL or mqtt://localhost:1883)
   --ca-cert <path>      TLS CA certificate PEM path for mqtts:// connections
   --provision           Automatically run idempotent REST provisioning first
+  --provision-strict    Fail startup if any room/device provisioning request fails
   --create-only         Do not overwrite existing rooms or devices when provisioning
   --force-remote        Allow connecting to external/non-localhost MQTT broker
   --help, -h            Show this help manual

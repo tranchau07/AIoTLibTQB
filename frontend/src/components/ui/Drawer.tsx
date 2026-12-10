@@ -23,16 +23,28 @@ export function Drawer({
 }: DrawerProps) {
   const { t } = useI18n();
   const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', handleKeyDown);
-    panelRef.current?.focus();
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const panelEl = panelRef.current;
+    if (panelEl && !panelEl.contains(document.activeElement)) {
+      panelEl.focus();
+    }
+  }, [open]);
 
   if (!open) return null;
 

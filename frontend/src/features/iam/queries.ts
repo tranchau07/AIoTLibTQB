@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { authKeys } from '@/features/auth/queries';
 import { iamApi } from './api';
 import type {
   PasswordChangeRequest,
@@ -32,6 +33,7 @@ export function useCreateUserMutation() {
     mutationFn: (body: UserCreationRequest) => iamApi.createUser(body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['iam', 'users'] });
+      void qc.invalidateQueries({ queryKey: authKeys.myInfo });
     },
   });
 }
@@ -43,6 +45,7 @@ export function useUpdateUserMutation() {
       iamApi.updateUser(id, body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['iam', 'users'] });
+      void qc.invalidateQueries({ queryKey: authKeys.myInfo });
     },
   });
 }
@@ -60,6 +63,7 @@ export function useToggleUserStatusMutation() {
       iamApi.toggleUserStatus(id, { active }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['iam', 'users'] });
+      void qc.invalidateQueries({ queryKey: authKeys.myInfo });
     },
   });
 }
@@ -70,6 +74,7 @@ export function useDeleteUserMutation() {
     mutationFn: (id: string) => iamApi.deleteUser(id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['iam', 'users'] });
+      void qc.invalidateQueries({ queryKey: authKeys.myInfo });
     },
   });
 }

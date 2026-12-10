@@ -309,7 +309,7 @@ describe('Giai đoạn 2: Cây Điều Hướng WAI-ARIA Tầng -> Phòng, Đồ
     const floor1 = screen.getByTestId('tree-floor-1');
     const floor2 = screen.getByTestId('tree-floor-2');
     const floor3 = screen.getByTestId('tree-floor-3');
-    const floor5 = screen.getByTestId('tree-floor-5');
+    const floor10 = screen.getByTestId('tree-floor-10');
     const firstRoomFloor3 = screen.getByTestId(
       `tree-room-${tree.find((f) => f.floor === 3)!.rooms[0].code}`
     );
@@ -331,7 +331,7 @@ describe('Giai đoạn 2: Cây Điều Hướng WAI-ARIA Tầng -> Phòng, Đồ
     expect(document.activeElement).toBe(floor3);
 
     fireEvent.keyDown(document.activeElement!, { key: 'End' });
-    expect(document.activeElement).toBe(floor5);
+    expect(document.activeElement).toBe(floor10);
   });
 
   it('TC-G2-04: Điều hướng bàn phím → (mở rộng & đi vào phòng đầu) và ← (về cha & thu gọn)', () => {
@@ -664,7 +664,7 @@ describe('Giai đoạn 2: Cây Điều Hướng WAI-ARIA Tầng -> Phòng, Đồ
     const collapsedPanel = screen.getByTestId('floor-room-tree-panel');
     expect(collapsedPanel).toHaveAttribute('data-collapsed', 'true');
     expect(collapsedPanel).toHaveStyle({ width: '44px' });
-    for (const f of [1, 2, 3, 4, 5]) {
+    for (const f of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
       expect(screen.getByTestId(`collapsed-floor-dot-${f}`)).toBeInTheDocument();
     }
 

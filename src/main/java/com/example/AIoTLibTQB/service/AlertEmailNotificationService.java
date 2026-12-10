@@ -83,6 +83,8 @@ public class AlertEmailNotificationService {
     @Getter
     Cache<String, Instant> roomCooldownCache;
 
+    Cache<String, AlertSeverity> roomCooldownSeverityCache;
+
     Cache<String, Boolean> emailedAlertIdsCache;
 
     Cache<String, List<String>> recipientsCache;
@@ -175,6 +177,13 @@ public class AlertEmailNotificationService {
             cacheBuilder.expireAfterWrite(safeCooldownMinutes, TimeUnit.MINUTES);
         }
         this.roomCooldownCache = cacheBuilder.build();
+        Caffeine<Object, Object> sevCacheBuilder = Caffeine.newBuilder()
+                .ticker(clockTicker)
+                .maximumSize(2000);
+        if (safeCooldownMinutes > 0) {
+            sevCacheBuilder.expireAfterWrite(safeCooldownMinutes, TimeUnit.MINUTES);
+        }
+        this.roomCooldownSeverityCache = sevCacheBuilder.build();
         this.emailedAlertIdsCache = Caffeine.newBuilder()
                 .ticker(clockTicker)
                 .maximumSize(10_000)
@@ -351,6 +360,8 @@ public class AlertEmailNotificationService {
             }
 
             boolean hasAllZones = hasPermission(user, ZoneAccessService.VIEW_ALL_ZONES_AUTHORITY);
+            boolean hasAlertPermission = hasPermission(user, "VIEW_ALERTS")
+                    || hasPermission(user, "ACKNOWLEDGE_ALERT");
             boolean isDeviceOnly = user.getRoles() != null && !user.getRoles().isEmpty()
                     && user.getRoles().stream()
                     .filter(Objects::nonNull)
@@ -365,7 +376,7 @@ public class AlertEmailNotificationService {
                     .map(String::trim)
                     .anyMatch(normalizedZone::equals);
 
-            if (hasAllZones || (!isDeviceOnly && zoneAssigned)) {
+            if (hasAllZones || (!isDeviceOnly && hasAlertPermission && zoneAssigned)) {
                 recipients.add(email);
             }
         }
@@ -379,10 +390,20 @@ public class AlertEmailNotificationService {
         if (emailedAlertIdsCache.getIfPresent(alertId) != null || alert.getOpeningEmailSentAt() != null) {
             return;
         }
+        if (isEscalationReminder && alertRepository != null) {
+            Optional<Alert> latestOpt = alertRepository.findById(alertId);
+            if (latestOpt != null && latestOpt.isPresent()) {
+                Alert latest = latestOpt.get();
+                if (latest.getStatus() != AlertStatus.FIRING || latest.getOpeningEmailSentAt() != null) {
+                    return;
+                }
+            }
+        }
 
         Instant now = clock.instant();
+        AlertSeverity incomingSeverity = alert.getSeverity() != null ? alert.getSeverity() : AlertSeverity.HIGH;
         String cooldownKey = resolveCooldownKey(alert);
-        if (isRoomInCooldown(cooldownKey, now)) {
+        if (isRoomInCooldown(cooldownKey, now, incomingSeverity)) {
             log.debug("Email alert suppressed by {}m room cooldown: cooldownKey={}, alertId={}",
                     cooldownDuration.toMinutes(), cooldownKey, alertId);
             return;
@@ -398,7 +419,9 @@ public class AlertEmailNotificationService {
             return;
         }
 
-        boolean claimedCooldown = tryClaimRoomCooldown(cooldownKey, now);
+        AlertSeverity previousCooldownSev = roomCooldownSeverityCache.getIfPresent(cooldownKey);
+        Instant previousCooldownTs = roomCooldownCache.getIfPresent(cooldownKey);
+        boolean claimedCooldown = tryClaimRoomCooldown(cooldownKey, now, incomingSeverity);
         if (!claimedCooldown) {
             emailedAlertIdsCache.invalidate(alertId);
             log.debug("Concurrent email alert suppressed by {}m room cooldown: cooldownKey={}, alertId={}",
@@ -422,7 +445,15 @@ public class AlertEmailNotificationService {
         } catch (RuntimeException ex) {
             emailedAlertIdsCache.invalidate(alertId);
             if (!cooldownDuration.isZero()) {
-                roomCooldownCache.asMap().remove(cooldownKey, now);
+                if (previousCooldownTs != null) {
+                    roomCooldownCache.put(cooldownKey, previousCooldownTs);
+                    if (previousCooldownSev != null) {
+                        roomCooldownSeverityCache.put(cooldownKey, previousCooldownSev);
+                    }
+                } else {
+                    roomCooldownCache.asMap().remove(cooldownKey, now);
+                    roomCooldownSeverityCache.invalidate(cooldownKey);
+                }
             }
             log.warn("Failed to send opening alert email for alertId={}: {}", alertId, ex.getMessage());
             return;
@@ -479,26 +510,35 @@ public class AlertEmailNotificationService {
         return enabled && mailSender != null && fromAddress != null && EMAIL_PATTERN.matcher(fromAddress).matches();
     }
 
-    private boolean isRoomInCooldown(String cooldownKey, Instant now) {
+    private boolean isRoomInCooldown(String cooldownKey, Instant now, AlertSeverity incomingSeverity) {
         if (cooldownDuration.isZero()) {
             return false;
         }
         Instant lastSent = roomCooldownCache.getIfPresent(cooldownKey);
-        return lastSent != null && !lastSent.isAfter(now)
-                && Duration.between(lastSent, now).compareTo(cooldownDuration) < 0;
+        if (lastSent == null || lastSent.isAfter(now)
+                || Duration.between(lastSent, now).compareTo(cooldownDuration) >= 0) {
+            return false;
+        }
+        AlertSeverity cachedSev = roomCooldownSeverityCache.getIfPresent(cooldownKey);
+        return !(incomingSeverity == AlertSeverity.CRITICAL && cachedSev != AlertSeverity.CRITICAL);
     }
 
-    private boolean tryClaimRoomCooldown(String cooldownKey, Instant now) {
+    private boolean tryClaimRoomCooldown(String cooldownKey, Instant now, AlertSeverity incomingSeverity) {
         if (cooldownDuration.isZero()) {
             return true;
         }
         AtomicBoolean acquired = new AtomicBoolean(false);
         roomCooldownCache.asMap().compute(cooldownKey, (k, lastSent) -> {
-            if (lastSent != null && !lastSent.isAfter(now)
-                    && Duration.between(lastSent, now).compareTo(cooldownDuration) < 0) {
+            boolean active = lastSent != null && !lastSent.isAfter(now)
+                    && Duration.between(lastSent, now).compareTo(cooldownDuration) < 0;
+            AlertSeverity cachedSev = roomCooldownSeverityCache.getIfPresent(k);
+            boolean criticalEscalationOverride = incomingSeverity == AlertSeverity.CRITICAL
+                    && cachedSev != AlertSeverity.CRITICAL;
+            if (active && !criticalEscalationOverride) {
                 return lastSent;
             }
             acquired.set(true);
+            roomCooldownSeverityCache.put(k, incomingSeverity);
             return now;
         });
         return acquired.get();
