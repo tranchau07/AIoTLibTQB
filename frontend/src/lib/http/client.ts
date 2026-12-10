@@ -10,7 +10,7 @@ export interface AuthTokenAccessor {
   getAccessToken: () => string | null;
   getRefreshToken: () => string | null;
   setTokens: (accessToken: string, refreshToken: string) => void;
-  clearSession: () => void;
+  clearSession: (reason?: 'logout' | 'expired') => void;
 }
 
 let tokenAccessor: AuthTokenAccessor = {
@@ -64,7 +64,7 @@ export function createHttpClient(
   async function performRefresh(): Promise<AuthenticationResponse> {
     const currentRefreshToken = tokenAccessor.getRefreshToken();
     if (!currentRefreshToken) {
-      tokenAccessor.clearSession();
+      tokenAccessor.clearSession('expired');
       throw new ApiError({ code: 1006, httpStatus: 401 });
     }
 
@@ -76,7 +76,7 @@ export function createHttpClient(
 
     const json = (await res.json().catch(() => null)) as ApiResponse<AuthenticationResponse> | null;
     if (!res.ok || !json || json.code !== 1000 || !json.result) {
-      tokenAccessor.clearSession();
+      tokenAccessor.clearSession('expired');
       throw new ApiError({
         code: json?.code ?? 1006,
         httpStatus: res.status || 401,
@@ -88,10 +88,10 @@ export function createHttpClient(
     return json.result;
   }
 
-  async function request<T>(
+  async function requestWithMeta<T>(
     path: string,
     options: HttpRequestOptions = {}
-  ): Promise<T> {
+  ): Promise<{ data: T; headers: Headers }> {
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
     const url = `${ENV.API_BASE_URL}${normalizedPath}`;
 
@@ -132,7 +132,7 @@ export function createHttpClient(
 
     if (isUnauthorized && canRefresh && tokenAccessor.getRefreshToken()) {
       await coordinator.executeRefresh(performRefresh);
-      return request<T>(normalizedPath, { ...options, _isRetry: true });
+      return requestWithMeta<T>(normalizedPath, { ...options, _isRetry: true });
     }
 
     if (!response.ok) {
@@ -146,13 +146,27 @@ export function createHttpClient(
       });
     }
 
-    return unwrapEnvelope<T>(payload, response.status, retryAfterSeconds);
+    return {
+      data: unwrapEnvelope<T>(payload, response.status, retryAfterSeconds),
+      headers: response.headers,
+    };
+  }
+
+  async function request<T>(
+    path: string,
+    options: HttpRequestOptions = {}
+  ): Promise<T> {
+    const { data } = await requestWithMeta<T>(path, options);
+    return data;
   }
 
   return {
     request,
+    requestWithMeta,
     get: <T>(path: string, options?: HttpRequestOptions) =>
       request<T>(path, { ...options, method: 'GET' }),
+    getWithMeta: <T>(path: string, options?: HttpRequestOptions) =>
+      requestWithMeta<T>(path, { ...options, method: 'GET' }),
     post: <T>(path: string, body?: unknown, options?: HttpRequestOptions) =>
       request<T>(path, { ...options, method: 'POST', body }),
     put: <T>(path: string, body?: unknown, options?: HttpRequestOptions) =>

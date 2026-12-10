@@ -190,6 +190,10 @@ export interface Messages {
     readonly bellEmpty: string;
     readonly bellUnreadLabel: (count: number) => string;
     readonly actionHintLabel: string;
+    readonly snoozeLabel: string;
+    readonly snoozeMinutesOption: (minutes: number) => string;
+    readonly summaryUnassignedPageHint: string;
+    readonly workflowConflictReloaded: string;
   };
   readonly quickTags: {
     readonly autoStabilized: string;
@@ -288,15 +292,19 @@ export interface Messages {
       readonly thresholdsDefaultSummary: string;
       readonly thresholdsCustomSummary: string;
       readonly invalidNoiseThresholds: string;
+      readonly invalidTempThresholds: string;
       readonly invalidHumidityThresholds: string;
       readonly noiseAvgMax: string;
       readonly noisePeakMax: string;
       readonly noisePeakImmediate: string;
+      readonly tempMin: string;
       readonly tempMax: string;
       readonly pm25Max: string;
       readonly humidityMin: string;
       readonly humidityMax: string;
       readonly humidityStorageNote: string;
+      readonly thresholdsReadOnlyNote: string;
+      readonly roomSavedThresholdsFailed: string;
     };
   };
   readonly users: {
@@ -328,6 +336,11 @@ export interface Messages {
     readonly unlockAccount: string;
     readonly lockedToast: string;
     readonly unlockedToast: string;
+    readonly searchPlaceholder: string;
+    readonly filterRole: string;
+    readonly filterStatus: string;
+    readonly selfActionDisabled: string;
+    readonly zoneScopedEmptyWarning: string;
     readonly form: {
       readonly username: string;
       readonly password: string;
@@ -429,12 +442,17 @@ export interface Messages {
     readonly registerSuccess: string;
     readonly contactAdminHint: string;
     readonly openKioskLink: string;
+    readonly invalidCredentials: string;
+    readonly sessionExpiredNotice: string;
   };
   readonly kiosk: {
     readonly title: string;
     readonly dashboardLink: string;
+    readonly backToDashboard: string;
     readonly exitKiosk: string;
     readonly staffSignIn: string;
+    readonly loadErrorTitle: string;
+    readonly loadErrorDesc: string;
     readonly bestRoomTitle: string;
     readonly avgComfort: string;
     readonly optimalRooms: string;
@@ -515,6 +533,7 @@ export interface Messages {
     readonly loadError: string;
     readonly staleTag: string;
     readonly simulatedTag: string;
+    readonly switchIntervalHint: string;
   };
   readonly telemetryExplorer: {
     readonly modeLabel: string;
@@ -533,6 +552,8 @@ export interface Messages {
     readonly invalidRange: string;
     readonly maxWindowExceeded: string;
     readonly truncatedNotice: (limit: number) => string;
+    readonly filtersChangedNotice: string;
+    readonly deviceModeNoPermission: string;
     readonly loadError: string;
     readonly exportedToast: (count: number) => string;
     readonly totalRecords: (count: number) => string;
@@ -589,6 +610,10 @@ export interface Messages {
     readonly fieldDeviceType: string;
     readonly fieldRoom: string;
     readonly fieldZone: string;
+    readonly fieldLocation: string;
+    readonly fieldLocationPlaceholder: string;
+    readonly noRoomsYetHint: string;
+    readonly goToRoomsCta: string;
     readonly fieldHardwareIdPlaceholder: string;
     readonly fieldDeviceNamePlaceholder: string;
     readonly hardwareIdRequired: string;
@@ -665,7 +690,11 @@ export interface Messages {
     readonly modeDraw: string;
     readonly modeSensors: string;
     readonly undoVertex: string;
+    readonly deleteSelectedVertex: string;
     readonly clearVertices: string;
+    readonly clearVerticesConfirm: string;
+    readonly devicesLoadError: string;
+    readonly outsideSensorsConfirm: (count: number) => string;
     readonly savePolygon: string;
     readonly savingPolygon: string;
     readonly saveSensors: string;

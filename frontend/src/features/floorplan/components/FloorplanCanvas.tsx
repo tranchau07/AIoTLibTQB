@@ -281,6 +281,8 @@ export interface FloorplanCanvasProps {
   playbackRoomStateMap?: Record<string, PlaybackRoomState>;
 
   showHoverPopover?: boolean;
+
+  nowMs?: number;
 }
 
 const EMPTY_FURNITURE_ITEMS: readonly FurnitureItem[] = [];
@@ -333,6 +335,7 @@ function FloorplanCanvasInner({
   furnitureCatalog = FURNITURE_CATALOG,
   snapFurnitureGrid = true,
   snapStepM = 0.25,
+  nowMs,
   onSelectFurnitureIds,
   onUpdateFurnitureItems,
   onCommitFurnitureItems,
@@ -1415,9 +1418,14 @@ function FloorplanCanvasInner({
         const isSyntheticRoom =
           room.id.startsWith('PRESET_') || Boolean(roomLatest?.isSynthetic);
         const roomIsStale = Boolean(
-          roomReliability
-            ? roomReliability.isStale || roomReliability.state === 'STALE'
-            : isTelemetryStale(roomLatest?.timestamp, Date.now(), isSyntheticRoom)
+          roomLatest?.stale === true ||
+            (roomReliability
+              ? roomReliability.isStale || roomReliability.state === 'STALE'
+              : isTelemetryStale(
+                  roomLatest?.timestamp,
+                  nowMs ?? Date.now(),
+                  isSyntheticRoom
+                ))
         );
         const roomIsOffline =
           roomReliability?.subKind === 'BLINDSPOT_OFFLINE' ||
@@ -2225,6 +2233,7 @@ function FloorplanCanvasInner({
     enrichedRooms,
     devices,
     deviceClusters,
+    nowMs,
     visibleAnonymousBays,
     floorLandmarks,
     roomTelemetryMap,
@@ -2790,9 +2799,14 @@ function FloorplanCanvasInner({
         );
       })();
     const isStale = Boolean(
-      reliability
-        ? reliability.isStale || reliability.state === 'STALE'
-        : isTelemetryStale(tel?.timestamp, Date.now(), isSyntheticRoom)
+      tel?.stale === true ||
+        (reliability
+          ? reliability.isStale || reliability.state === 'STALE'
+          : isTelemetryStale(
+              tel?.timestamp,
+              nowMs ?? Date.now(),
+              isSyntheticRoom
+            ))
     );
     const pos = computePopoverPlacement(
       hoverCursorPx,
@@ -2832,6 +2846,7 @@ function FloorplanCanvasInner({
     roomAlertCounts,
     firingRoomSet,
     canvasSize,
+    nowMs,
   ]);
 
   return (
@@ -3763,6 +3778,11 @@ function FloorplanCanvasInner({
             data-testid="furniture-edit-overlay"
             className="pointer-events-auto absolute inset-0 z-[18] touch-none cursor-grab active:cursor-grabbing"
             onPointerDown={(ev) => {
+              try {
+                ev.currentTarget.setPointerCapture?.(ev.pointerId);
+              } catch {
+
+              }
               setInlineRenameId(null);
               const rect = ev.currentTarget.getBoundingClientRect();
               if (ev.shiftKey) {
@@ -3873,7 +3893,14 @@ function FloorplanCanvasInner({
                 }
               }
             }}
-            onPointerUp={() => {
+            onPointerUp={(ev) => {
+              try {
+                if (ev.currentTarget.hasPointerCapture?.(ev.pointerId)) {
+                  ev.currentTarget.releasePointerCapture?.(ev.pointerId);
+                }
+              } catch {
+
+              }
               const drag = furnitureDragRef.current;
               if (drag) {
                 if (drag.moved) {
@@ -3915,7 +3942,14 @@ function FloorplanCanvasInner({
                 editPanRef.current = null;
               }
             }}
-            onPointerCancel={() => {
+            onPointerCancel={(ev) => {
+              try {
+                if (ev.currentTarget.hasPointerCapture?.(ev.pointerId)) {
+                  ev.currentTarget.releasePointerCapture?.(ev.pointerId);
+                }
+              } catch {
+
+              }
               furnitureDragRef.current = null;
               editPanRef.current = null;
               setMarqueeBoxPx(null);
@@ -4088,6 +4122,11 @@ function FloorplanCanvasInner({
                         onSelectFurnitureIds?.([item.id]);
                       }
                       if (item.locked) return;
+                      try {
+                        editOverlayRef.current?.setPointerCapture?.(ev.pointerId);
+                      } catch {
+
+                      }
                       furnitureDragRef.current = {
                         itemId: item.id,
                         startClientX: ev.clientX,
@@ -4497,7 +4536,7 @@ function FloorplanCanvasInner({
                     {hoveredRoomTooltipData.relativeTimeText ??
                       formatRelativeTime(
                         hoveredRoomTooltipData.timestamp,
-                        Date.now(),
+                        nowMs ?? Date.now(),
                         locale
                       )}
                   </span>

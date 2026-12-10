@@ -7,6 +7,7 @@ import {
   ConnectionBadge,
   EmptyState,
   ErrorBanner,
+  ForbiddenState,
   FormField,
   Input,
   PageHeader,
@@ -23,12 +24,12 @@ import {
 } from '@/config/tqb-floorplan-presets';
 import { useAuthStore } from '@/features/auth/store';
 import {
-  useDevicesQuery,
+  useAllDevicesQuery,
   useUpdateDeviceMutation,
 } from '@/features/devices/queries';
 import {
+  useAllRoomsQuery,
   useRoomDetailQuery,
-  useRoomsQuery,
   useUpdateRoomMutation,
 } from '@/features/rooms/queries';
 import { useI18n } from '@/i18n';
@@ -43,6 +44,7 @@ import {
 } from '@/lib/floorplan/polygon';
 import { formatMetrics, formatNumber } from '@/lib/format/metrics';
 import { parseRoomDisplay } from '@/lib/format/roomDisplay';
+import { ApiError, getFriendlyErrorMessage } from '@/lib/http/error-mapper';
 import type { DeviceResponse, Point2D } from '@/types/api';
 
 type EditorMode = 'polygon' | 'device';
@@ -69,9 +71,9 @@ export default function RoomPolygonEditorPage() {
   const canManage = canEditPolygon || canEditSensors;
 
   const roomQuery = useRoomDetailQuery(canManage && roomId ? roomId : undefined);
-  const allRoomsQuery = useRoomsQuery({ page: 0, size: 100 }, canManage);
-  const devicesQuery = useDevicesQuery(
-    { page: 0, size: 100, roomId: roomId || undefined },
+  const allRoomsQuery = useAllRoomsQuery({}, canManage);
+  const devicesQuery = useAllDevicesQuery(
+    { roomId: roomId || undefined },
     Boolean(roomId) && canManage && capabilities.canViewDevices
   );
 
@@ -92,12 +94,17 @@ export default function RoomPolygonEditorPage() {
     canEditPolygon ? 'polygon' : 'device'
   );
   const [vertices, setVertices] = useState<Point2D[]>([]);
+  const [selectedVertexIdx, setSelectedVertexIdx] = useState<number | null>(
+    null
+  );
   const [polygonDirty, setPolygonDirty] = useState(false);
   const [showOtherRooms, setShowOtherRooms] = useState(true);
   const [snapGrid, setSnapGrid] = useState(true);
 
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
   const [deviceDrafts, setDeviceDrafts] = useState<Record<string, Point2D>>({});
+  const [coordDraftX, setCoordDraftX] = useState<string>('');
+  const [coordDraftY, setCoordDraftY] = useState<string>('');
   const [devicesDirty, setDevicesDirty] = useState(false);
 
   const [draggingVertexIdx, setDraggingVertexIdx] = useState<number | null>(
@@ -108,12 +115,21 @@ export default function RoomPolygonEditorPage() {
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   useEffect(() => {
+    if (mode === 'polygon' && !canEditPolygon && canEditSensors) {
+      setMode('device');
+    } else if (mode === 'device' && !canEditSensors && canEditPolygon) {
+      setMode('polygon');
+    }
+  }, [mode, canEditPolygon, canEditSensors]);
+
+  useEffect(() => {
     if (!room) return;
     setVertices(
       Array.isArray(room.boundaryPolygon)
         ? room.boundaryPolygon.map((pt) => ({ x: pt.x, y: pt.y }))
         : []
     );
+    setSelectedVertexIdx(null);
     setPolygonDirty(false);
   }, [room]);
 
@@ -136,6 +152,21 @@ export default function RoomPolygonEditorPage() {
       setSelectedDeviceId(roomDevices[0].id);
     }
   }, [roomDevices, selectedDeviceId]);
+
+  const selectedDraftPos = selectedDeviceId
+    ? deviceDrafts[selectedDeviceId]
+    : undefined;
+  const selectedDraftX = selectedDraftPos?.x;
+  const selectedDraftY = selectedDraftPos?.y;
+
+  useEffect(() => {
+    setCoordDraftX(
+      selectedDraftX !== undefined ? String(selectedDraftX) : ''
+    );
+    setCoordDraftY(
+      selectedDraftY !== undefined ? String(selectedDraftY) : ''
+    );
+  }, [selectedDeviceId, selectedDraftX, selectedDraftY]);
 
   const isDirty = polygonDirty || devicesDirty;
 
@@ -202,18 +233,21 @@ export default function RoomPolygonEditorPage() {
   const handleCanvasPointerDown = (
     e: React.PointerEvent<SVGSVGElement>
   ) => {
-    if (!canManage) return;
     const pt = clientToNorm(e.clientX, e.clientY);
     if (!pt) return;
 
     if (mode === 'polygon') {
-      if (draggingVertexIdx !== null) return;
-      setVertices((prev) => [...prev, pt]);
+      if (!canEditPolygon || draggingVertexIdx !== null) return;
+      setVertices((prev) => {
+        const next = [...prev, pt];
+        setSelectedVertexIdx(next.length - 1);
+        return next;
+      });
       setPolygonDirty(true);
       return;
     }
 
-    if (mode === 'device' && selectedDeviceId) {
+    if (mode === 'device' && canEditSensors && selectedDeviceId) {
       setDeviceDrafts((prev) => ({ ...prev, [selectedDeviceId]: pt }));
       setDevicesDirty(true);
     }
@@ -222,55 +256,85 @@ export default function RoomPolygonEditorPage() {
   const handleCanvasPointerMove = (
     e: React.PointerEvent<SVGSVGElement>
   ) => {
-    if (!canManage) return;
     const pt = clientToNorm(e.clientX, e.clientY);
     if (!pt) return;
 
-    if (draggingVertexIdx !== null) {
+    if (draggingVertexIdx !== null && canEditPolygon) {
       setVertices((prev) =>
         prev.map((v, idx) => (idx === draggingVertexIdx ? pt : v))
       );
       setPolygonDirty(true);
-    } else if (draggingDeviceId) {
+    } else if (draggingDeviceId && canEditSensors) {
       setDeviceDrafts((prev) => ({ ...prev, [draggingDeviceId]: pt }));
       setDevicesDirty(true);
     }
   };
 
-  const handleCanvasPointerUp = () => {
+  const handleCanvasPointerUp = (e?: React.PointerEvent<SVGSVGElement>) => {
+    if (e && svgRef.current) {
+      try {
+        if (svgRef.current.hasPointerCapture?.(e.pointerId)) {
+          svgRef.current.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+      }
+    }
     setDraggingVertexIdx(null);
     setDraggingDeviceId(null);
   };
 
   const handleUndoVertex = () => {
-    if (vertices.length === 0) return;
+    if (!canEditPolygon || vertices.length === 0) return;
     setVertices((prev) => prev.slice(0, -1));
+    setSelectedVertexIdx((prev) =>
+      prev !== null && prev >= vertices.length - 1 ? null : prev
+    );
+    setPolygonDirty(true);
+  };
+
+  const handleDeleteSelectedVertex = () => {
+    if (
+      !canEditPolygon ||
+      selectedVertexIdx === null ||
+      selectedVertexIdx < 0 ||
+      selectedVertexIdx >= vertices.length
+    ) {
+      return;
+    }
+    setVertices((prev) => prev.filter((_, idx) => idx !== selectedVertexIdx));
+    setSelectedVertexIdx(null);
     setPolygonDirty(true);
   };
 
   const handleClearPolygon = () => {
+    if (!canEditPolygon || vertices.length === 0) return;
+    if (!window.confirm(t.polygonEditor.clearVerticesConfirm)) return;
     setVertices([]);
+    setSelectedVertexIdx(null);
     setPolygonDirty(true);
   };
 
   const handleApplySampleRect = () => {
+    if (!canEditPolygon) return;
     setVertices([
       { x: 0.25, y: 0.25 },
       { x: 0.75, y: 0.25 },
       { x: 0.75, y: 0.75 },
       { x: 0.25, y: 0.75 },
     ]);
+    setSelectedVertexIdx(null);
     setPolygonDirty(true);
   };
 
   const handleApplyPreset = () => {
-    if (!matchedPreset) return;
+    if (!canEditPolygon || !matchedPreset) return;
     setVertices(matchedPreset.boundaryPolygon.map((pt) => ({ ...pt })));
+    setSelectedVertexIdx(null);
     setPolygonDirty(true);
   };
 
   const handleSavePolygon = async () => {
-    if (!room || !validation.valid) return;
+    if (!canEditPolygon || !room || !validation.valid) return;
     try {
       await updateRoomMutation.mutateAsync({
         id: room.id,
@@ -282,32 +346,50 @@ export default function RoomPolygonEditorPage() {
         message: '',
         variant: 'success',
       });
-    } catch {
-      pushToast({ title: t.errors[9999], message: '', variant: 'danger' });
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+          : t.errors[9999];
+      pushToast({
+        title: t.alerts.actionFailedTitle,
+        message: msg,
+        variant: 'danger',
+      });
     }
   };
 
   const handleSaveSensors = async () => {
-    if (!room || roomDevices.length === 0) return;
-    try {
-      const updates: Promise<DeviceResponse>[] = [];
-      for (const dev of roomDevices) {
+    if (!canEditSensors || !room || roomDevices.length === 0) return;
+    const pendingDevices = roomDevices.filter((dev) => {
+      const draft = deviceDrafts[dev.id];
+      return Boolean(draft && (dev.posX !== draft.x || dev.posY !== draft.y));
+    });
+    if (vertices.length >= 3) {
+      const outsideCount = pendingDevices.filter((dev) => {
         const draft = deviceDrafts[dev.id];
-        if (!draft) continue;
-        if (dev.posX !== draft.x || dev.posY !== draft.y) {
-          updates.push(
-            updateDeviceMutation.mutateAsync({
-              id: dev.id,
-              body: {
-                roomId: room.id,
-                zoneId: dev.zoneId,
-                posX: draft.x,
-                posY: draft.y,
-              },
-            })
-          );
-        }
+        return draft ? !isPointInPolygon(draft, vertices) : false;
+      }).length;
+      if (
+        outsideCount > 0 &&
+        !window.confirm(t.polygonEditor.outsideSensorsConfirm(outsideCount))
+      ) {
+        return;
       }
+    }
+    try {
+      const updates: Promise<DeviceResponse>[] = pendingDevices.map((dev) => {
+        const draft = deviceDrafts[dev.id]!;
+        return updateDeviceMutation.mutateAsync({
+          id: dev.id,
+          body: {
+            roomId: room.id,
+            zoneId: dev.zoneId,
+            posX: draft.x,
+            posY: draft.y,
+          },
+        });
+      });
       await Promise.all(updates);
       setDevicesDirty(false);
       pushToast({
@@ -315,8 +397,16 @@ export default function RoomPolygonEditorPage() {
         message: '',
         variant: 'success',
       });
-    } catch {
-      pushToast({ title: t.errors[9999], message: '', variant: 'danger' });
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+          : t.errors[9999];
+      pushToast({
+        title: t.alerts.actionFailedTitle,
+        message: msg,
+        variant: 'danger',
+      });
     }
   };
 
@@ -334,7 +424,7 @@ export default function RoomPolygonEditorPage() {
             { label: t.polygonEditor.breadcrumbRooms, href: '/admin/rooms' },
           ]}
         />
-        <ErrorBanner message={t.errors[1007]} />
+        <ForbiddenState />
       </div>
     );
   }
@@ -391,8 +481,9 @@ export default function RoomPolygonEditorPage() {
             >
               <button
                 type="button"
+                disabled={!canEditPolygon}
                 onClick={() => setMode('polygon')}
-                className={`h-8 rounded-badge px-3 text-body transition-colors ${
+                className={`h-8 rounded-badge px-3 text-body transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                   mode === 'polygon'
                     ? 'bg-primary-soft font-semibold text-primary'
                     : 'font-medium text-ink-muted hover:text-ink'
@@ -402,8 +493,9 @@ export default function RoomPolygonEditorPage() {
               </button>
               <button
                 type="button"
+                disabled={!canEditSensors}
                 onClick={() => setMode('device')}
-                className={`h-8 rounded-badge px-3 text-body transition-colors ${
+                className={`h-8 rounded-badge px-3 text-body transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                   mode === 'device'
                     ? 'bg-primary-soft font-semibold text-primary'
                     : 'font-medium text-ink-muted hover:text-ink'
@@ -413,32 +505,37 @@ export default function RoomPolygonEditorPage() {
               </button>
             </div>
 
-            {canManage &&
-              (mode === 'polygon' ? (
-                <Button
-                  variant="primary"
-                  size="md"
-                  disabled={!validation.valid || updateRoomMutation.isPending}
-                  onClick={handleSavePolygon}
-                >
-                  {updateRoomMutation.isPending
-                    ? t.polygonEditor.savingPolygon
-                    : t.polygonEditor.savePolygon}
-                </Button>
-              ) : (
-                <Button
-                  variant="primary"
-                  size="md"
-                  disabled={
-                    !devicesDirty || updateDeviceMutation.isPending
-                  }
-                  onClick={handleSaveSensors}
-                >
-                  {updateDeviceMutation.isPending
-                    ? t.common.saving
-                    : t.polygonEditor.saveSensors}
-                </Button>
-              ))}
+            {mode === 'polygon' ? (
+              <Button
+                variant="primary"
+                size="md"
+                disabled={
+                  !canEditPolygon ||
+                  !validation.valid ||
+                  updateRoomMutation.isPending
+                }
+                onClick={handleSavePolygon}
+              >
+                {updateRoomMutation.isPending
+                  ? t.polygonEditor.savingPolygon
+                  : t.polygonEditor.savePolygon}
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                size="md"
+                disabled={
+                  !canEditSensors ||
+                  !devicesDirty ||
+                  updateDeviceMutation.isPending
+                }
+                onClick={handleSaveSensors}
+              >
+                {updateDeviceMutation.isPending
+                  ? t.common.saving
+                  : t.polygonEditor.saveSensors}
+              </Button>
+            )}
           </div>
         }
       />
@@ -449,7 +546,7 @@ export default function RoomPolygonEditorPage() {
             <Button
               variant="secondary"
               size="sm"
-              disabled={!canManage}
+              disabled={!canEditPolygon}
               onClick={handleApplyPreset}
             >
               {t.polygonEditor.presetButton}
@@ -458,7 +555,7 @@ export default function RoomPolygonEditorPage() {
           <Button
             variant="secondary"
             size="sm"
-            disabled={!canManage}
+            disabled={!canEditPolygon}
             onClick={handleApplySampleRect}
           >
             {t.polygonEditor.rectButton}
@@ -466,15 +563,27 @@ export default function RoomPolygonEditorPage() {
           <Button
             variant="secondary"
             size="sm"
-            disabled={!canManage || vertices.length === 0}
+            disabled={!canEditPolygon || vertices.length === 0}
             onClick={handleUndoVertex}
           >
             {t.polygonEditor.undoVertex}
           </Button>
           <Button
+            variant="secondary"
+            size="sm"
+            disabled={
+              !canEditPolygon ||
+              selectedVertexIdx === null ||
+              selectedVertexIdx >= vertices.length
+            }
+            onClick={handleDeleteSelectedVertex}
+          >
+            {t.polygonEditor.deleteSelectedVertex}
+          </Button>
+          <Button
             variant="danger"
             size="sm"
-            disabled={!canManage || vertices.length === 0}
+            disabled={!canEditPolygon || vertices.length === 0}
             onClick={handleClearPolygon}
           >
             {t.polygonEditor.clearVertices}
@@ -511,13 +620,21 @@ export default function RoomPolygonEditorPage() {
               ref={svgRef}
               viewBox={`0 0 ${SVG_W} ${SVG_H}`}
               className={`block w-full select-none ${
-                canManage ? 'cursor-crosshair' : 'cursor-default'
+                (mode === 'polygon' && canEditPolygon) ||
+                (mode === 'device' && canEditSensors)
+                  ? 'cursor-crosshair'
+                  : 'cursor-default'
               }`}
               data-testid="polygon-editor-canvas"
               onPointerDown={handleCanvasPointerDown}
               onPointerMove={handleCanvasPointerMove}
               onPointerUp={handleCanvasPointerUp}
-              onPointerLeave={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerUp}
+              onPointerLeave={() => {
+                if (draggingVertexIdx === null && draggingDeviceId === null) {
+                  handleCanvasPointerUp();
+                }
+              }}
             >
               <defs>
                 <pattern
@@ -608,23 +725,29 @@ export default function RoomPolygonEditorPage() {
                 vertices.map((pt, idx) => {
                   const sx = pt.x * SVG_W;
                   const sy = pt.y * SVG_H;
+                  const isVertexSelected = selectedVertexIdx === idx;
                   return (
                     <g
                       key={`v-${idx}`}
-                      className={canManage ? 'cursor-grab' : undefined}
+                      className={canEditPolygon ? 'cursor-grab' : undefined}
                       onPointerDown={(e) => {
-                        if (!canManage) return;
+                        if (!canEditPolygon) return;
                         e.stopPropagation();
+                        setSelectedVertexIdx(idx);
                         setDraggingVertexIdx(idx);
+                        try {
+                          svgRef.current?.setPointerCapture?.(e.pointerId);
+                        } catch {
+                        }
                       }}
                     >
                       <circle
                         cx={sx}
                         cy={sy}
-                        r={11}
-                        fill="#FFFFFF"
+                        r={isVertexSelected ? 13 : 11}
+                        fill={isVertexSelected ? '#EDF3F7' : '#FFFFFF'}
                         stroke={validation.valid ? '#2F5D7C' : '#A33636'}
-                        strokeWidth={2}
+                        strokeWidth={isVertexSelected ? 3 : 2}
                       />
                       <text
                         x={sx}
@@ -657,13 +780,21 @@ export default function RoomPolygonEditorPage() {
                   <g
                     key={dev.id}
                     className={
-                      canManage && mode === 'device' ? 'cursor-grab' : undefined
+                      canEditSensors && mode === 'device'
+                        ? 'cursor-grab'
+                        : undefined
                     }
                     onPointerDown={(e) => {
                       if (mode !== 'device') return;
                       e.stopPropagation();
                       setSelectedDeviceId(dev.id);
-                      if (canManage) setDraggingDeviceId(dev.id);
+                      if (canEditSensors) {
+                        setDraggingDeviceId(dev.id);
+                        try {
+                          svgRef.current?.setPointerCapture?.(e.pointerId);
+                        } catch {
+                        }
+                      }
                     }}
                   >
                     <circle
@@ -752,7 +883,12 @@ export default function RoomPolygonEditorPage() {
               {t.polygonEditor.sensorsPanelTitle} ({roomDevices.length})
             </h2>
 
-            {roomDevices.length === 0 ? (
+            {devicesQuery.isError ? (
+              <ErrorBanner
+                message={t.polygonEditor.devicesLoadError}
+                onRetry={() => void devicesQuery.refetch()}
+              />
+            ) : roomDevices.length === 0 ? (
               <EmptyState title={t.polygonEditor.noDevicesInRoom} />
             ) : (
               <div className="space-y-2">
@@ -771,7 +907,9 @@ export default function RoomPolygonEditorPage() {
                       type="button"
                       onClick={() => {
                         setSelectedDeviceId(dev.id);
-                        setMode('device');
+                        if (canEditSensors) {
+                          setMode('device');
+                        }
                       }}
                       className={`w-full rounded-control border px-3 py-2.5 text-left transition-colors ${
                         isSelected
@@ -821,10 +959,14 @@ export default function RoomPolygonEditorPage() {
                     step="0.01"
                     min={0}
                     max={1}
-                    disabled={!canManage}
-                    value={deviceDrafts[selectedDevice.id]?.x ?? ''}
+                    disabled={!canEditSensors}
+                    value={coordDraftX}
                     onChange={(e) => {
-                      const val = Number.parseFloat(e.target.value);
+                      const raw = e.target.value;
+                      setCoordDraftX(raw);
+                      const trimmed = raw.trim();
+                      if (trimmed === '' || trimmed.endsWith('.')) return;
+                      const val = Number.parseFloat(trimmed);
                       if (!Number.isFinite(val)) return;
                       setDeviceDrafts((prev) => ({
                         ...prev,
@@ -834,6 +976,10 @@ export default function RoomPolygonEditorPage() {
                         },
                       }));
                       setDevicesDirty(true);
+                    }}
+                    onBlur={() => {
+                      const pos = deviceDrafts[selectedDevice.id];
+                      setCoordDraftX(pos !== undefined ? String(pos.x) : '');
                     }}
                   />
                 </FormField>
@@ -848,10 +994,14 @@ export default function RoomPolygonEditorPage() {
                     step="0.01"
                     min={0}
                     max={1}
-                    disabled={!canManage}
-                    value={deviceDrafts[selectedDevice.id]?.y ?? ''}
+                    disabled={!canEditSensors}
+                    value={coordDraftY}
                     onChange={(e) => {
-                      const val = Number.parseFloat(e.target.value);
+                      const raw = e.target.value;
+                      setCoordDraftY(raw);
+                      const trimmed = raw.trim();
+                      if (trimmed === '' || trimmed.endsWith('.')) return;
+                      const val = Number.parseFloat(trimmed);
                       if (!Number.isFinite(val)) return;
                       setDeviceDrafts((prev) => ({
                         ...prev,
@@ -861,6 +1011,10 @@ export default function RoomPolygonEditorPage() {
                         },
                       }));
                       setDevicesDirty(true);
+                    }}
+                    onBlur={() => {
+                      const pos = deviceDrafts[selectedDevice.id];
+                      setCoordDraftY(pos !== undefined ? String(pos.y) : '');
                     }}
                   />
                 </FormField>

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { LogOut } from 'lucide-react';
 import {
   Button,
@@ -44,6 +45,7 @@ const ADMIN_PERMS = new Set(['MANAGE_USERS', 'MANAGE_ROLES']);
 
 export default function ProfilePage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { t } = useI18n();
   const { pushToast } = useToast();
 
@@ -121,8 +123,8 @@ export default function ProfilePage() {
       {
         id: profile.id,
         body: {
-          phone: phone.trim() || undefined,
-          email: email.trim() || undefined,
+          phone: phone.trim(),
+          email: email.trim(),
         },
       },
       {
@@ -183,7 +185,8 @@ export default function ProfilePage() {
             },
             {
               onSettled: () => {
-                clearSession();
+                queryClient.clear();
+                clearSession('logout');
                 router.replace('/login');
               },
             }
@@ -206,7 +209,8 @@ export default function ProfilePage() {
       },
       {
         onSettled: () => {
-          clearSession();
+          queryClient.clear();
+          clearSession('logout');
           router.replace('/login');
         },
       }

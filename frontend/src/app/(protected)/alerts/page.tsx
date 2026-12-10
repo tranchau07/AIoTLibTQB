@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUpDown,
   RotateCw,
@@ -11,6 +12,7 @@ import {
   Button,
   EmptyState,
   ErrorBanner,
+  ForbiddenState,
   PageHeader,
   PaginationBar,
   RowActionMenu,
@@ -42,17 +44,18 @@ import { resolveAlertActionHint } from '@/features/alerts/actionHints';
 import { type QuickResolutionTagOption } from '@/features/alerts/quickTags';
 import {
   useAlertsQuery,
+  useUnassignedAlertsCountQuery,
   useUnreadAlertsCountQuery,
   useUpdateAlertWorkflowMutation,
 } from '@/features/alerts/queries';
 import { useAuthStore } from '@/features/auth/store';
-import { useDevicesQuery } from '@/features/devices/queries';
-import { useRoomsQuery } from '@/features/rooms/queries';
+import { useAllDevicesQuery } from '@/features/devices/queries';
+import { useAllRoomsQuery } from '@/features/rooms/queries';
 import { useI18n } from '@/i18n';
 import { formatDateTime } from '@/lib/format/datetime';
 import { formatThresholdComparison } from '@/lib/format/metrics';
 import { parseRoomDisplay } from '@/lib/format/roomDisplay';
-import { ApiError } from '@/lib/http/error-mapper';
+import { ApiError, getFriendlyErrorMessage } from '@/lib/http/error-mapper';
 import { useStompConnectionState } from '@/lib/realtime/use-room-stream';
 import type { AlertResponse, AlertStatus, AlertType } from '@/types/api';
 
@@ -88,6 +91,7 @@ function isAlertValueExceeding(alert: AlertResponse): boolean {
 
 export default function AlertsCenterPage() {
   const capabilities = useAuthStore((s) => s.capabilities);
+  const queryClient = useQueryClient();
   const stompConnected = useStompConnectionState();
   const { locale, t } = useI18n();
   const { pushToast, audioMuted, setAudioMuted } = useToast();
@@ -98,20 +102,30 @@ export default function AlertsCenterPage() {
   const [sortBy, setSortBy] = useState<'startedAt' | 'severity'>('startedAt');
   const [page, setPage] = useState<number>(0);
   const [detailAlertId, setDetailAlertId] = useState<string | null>(null);
+  const [detailAlertSnapshot, setDetailAlertSnapshot] =
+    useState<AlertResponse | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const roomParam = params.get('roomId');
+    if (roomParam) {
+      setSelectedRoomId(roomParam);
+      setPage(0);
+    }
+  }, []);
 
   const fallbackPollingMs = stompConnected ? (false as const) : 15000;
   const unreadCountQuery = useUnreadAlertsCountQuery(
     capabilities.canViewAlerts,
     fallbackPollingMs
   );
-  const roomsQuery = useRoomsQuery(
-    { page: 0, size: 100 },
-    capabilities.canViewAlerts
+  const unassignedCountQuery = useUnassignedAlertsCountQuery(
+    capabilities.canViewAlerts,
+    fallbackPollingMs
   );
-  const devicesQuery = useDevicesQuery(
-    { page: 0, size: 100 },
-    capabilities.canViewDevices
-  );
+  const roomsQuery = useAllRoomsQuery({}, capabilities.canViewAlerts);
+  const devicesQuery = useAllDevicesQuery({}, capabilities.canViewDevices);
 
   const filterParams = useMemo(
     () => ({
@@ -172,12 +186,44 @@ export default function AlertsCenterPage() {
     return { shortName: roomId, fullName: roomId, code: '' };
   };
 
+  const openDetailDrawer = (alert: AlertResponse) => {
+    setDetailAlertId(alert.id);
+    setDetailAlertSnapshot(alert);
+  };
+
+  const closeDetailDrawer = () => {
+    setDetailAlertId(null);
+    setDetailAlertSnapshot(null);
+  };
+
+  const handleWorkflowError = (err: unknown, fallback: string) => {
+    const isConflict =
+      err instanceof ApiError &&
+      (err.httpStatus === 409 || err.code === 4090);
+    if (isConflict) {
+      void queryClient.invalidateQueries({ queryKey: ['alerts'] });
+    }
+    const msg = isConflict
+      ? t.alerts.workflowConflictReloaded
+      : err instanceof ApiError
+        ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+        : fallback;
+    pushToast({
+      title: t.alerts.actionFailedTitle,
+      message: msg,
+      variant: 'danger',
+    });
+  };
+
   const handleClaimAlert = async (alert: AlertResponse) => {
     try {
-      await updateWorkflowMutation.mutateAsync({
+      const updated = await updateWorkflowMutation.mutateAsync({
         id: alert.id,
         body: { workflowStatus: 'IN_PROGRESS' },
       });
+      if (updated && detailAlertId === alert.id) {
+        setDetailAlertSnapshot(updated);
+      }
       const roomInfo = resolveRoomInfo(alert.roomId);
       pushToast({
         title: t.alerts.claimSuccessTitle,
@@ -185,30 +231,34 @@ export default function AlertsCenterPage() {
         variant: 'success',
       });
     } catch (err) {
-      const msg =
-        err instanceof ApiError ? err.message : t.alerts.claimErrorFallback;
-      pushToast({
-        title: t.alerts.actionFailedTitle,
-        message: msg,
-        variant: 'danger',
-      });
+      handleWorkflowError(err, t.alerts.claimErrorFallback);
     }
   };
 
   const handleSelectQuickTag = async (
     alert: AlertResponse,
-    tag: QuickResolutionTagOption
+    tag: QuickResolutionTagOption,
+    snoozeMinutes?: number
   ) => {
     try {
+      const body: {
+        workflowStatus: 'RESOLVED';
+        resolutionTag: string;
+        handlingNote: string;
+        snoozeMinutes?: number;
+      } = {
+        workflowStatus: 'RESOLVED',
+        resolutionTag: tag.code,
+        handlingNote: alert.handlingNote?.trim() || tag.defaultNoteVi,
+      };
+      if (typeof snoozeMinutes === 'number') {
+        body.snoozeMinutes = snoozeMinutes;
+      }
       await updateWorkflowMutation.mutateAsync({
         id: alert.id,
-        body: {
-          workflowStatus: 'RESOLVED',
-          resolutionTag: tag.code,
-          handlingNote: alert.handlingNote?.trim() || tag.defaultNoteVi,
-        },
+        body,
       });
-      setDetailAlertId(null);
+      closeDetailDrawer();
       const roomInfo = resolveRoomInfo(alert.roomId);
       pushToast({
         title: t.alerts.resolveSuccessTitle,
@@ -216,13 +266,7 @@ export default function AlertsCenterPage() {
         variant: 'success',
       });
     } catch (err) {
-      const msg =
-        err instanceof ApiError ? err.message : t.alerts.resolveErrorFallback;
-      pushToast({
-        title: t.alerts.actionFailedTitle,
-        message: msg,
-        variant: 'danger',
-      });
+      handleWorkflowError(err, t.alerts.resolveErrorFallback);
     }
   };
 
@@ -231,7 +275,7 @@ export default function AlertsCenterPage() {
     payload: { assignedTo?: string; handlingNote?: string }
   ) => {
     try {
-      await updateWorkflowMutation.mutateAsync({
+      const updated = await updateWorkflowMutation.mutateAsync({
         id: alert.id,
         body: {
           workflowStatus: alert.status === 'RESOLVED' ? 'RESOLVED' : undefined,
@@ -239,18 +283,16 @@ export default function AlertsCenterPage() {
           handlingNote: payload.handlingNote,
         },
       });
+      if (updated && detailAlertId === alert.id) {
+        setDetailAlertSnapshot(updated);
+      }
       pushToast({
         title: t.common.save,
         message: '',
         variant: 'success',
       });
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : t.errors[9999];
-      pushToast({
-        title: t.alerts.actionFailedTitle,
-        message: msg,
-        variant: 'danger',
-      });
+      handleWorkflowError(err, t.errors[9999]);
     }
   };
 
@@ -268,7 +310,8 @@ export default function AlertsCenterPage() {
   if (!capabilities.canViewAlerts) {
     return (
       <div className="page">
-        <ErrorBanner message={t.common.noPermission} />
+        <PageHeader title={t.alerts.title} />
+        <ForbiddenState />
       </div>
     );
   }
@@ -276,12 +319,18 @@ export default function AlertsCenterPage() {
   const unreadCount = unreadCountQuery.data ?? 0;
   const alertsPage = alertsQuery.data;
   const alerts = alertsPage?.content ?? [];
-  const unassignedCount = alerts.filter(
+  const hasServerUnassigned = typeof unassignedCountQuery.data === 'number';
+  const pageUnassignedCount = alerts.filter(
     (a) => a.status !== 'RESOLVED' && !a.assignedTo
   ).length;
+  const unassignedCount = hasServerUnassigned
+    ? unassignedCountQuery.data!
+    : pageUnassignedCount;
 
-  const detailAlert =
-    detailAlertId ? alerts.find((a) => a.id === detailAlertId) ?? null : null;
+  const detailAlert = detailAlertId
+    ? (alerts.find((a) => a.id === detailAlertId) ??
+      (detailAlertSnapshot?.id === detailAlertId ? detailAlertSnapshot : null))
+    : null;
 
   const summaryItems: SummaryStripItem[] = [
     {
@@ -293,7 +342,9 @@ export default function AlertsCenterPage() {
     {
       key: 'unassigned',
       label: t.alerts.summaryUnassigned,
-      value: alertsQuery.isLoading ? '--' : unassignedCount,
+      value:
+        alertsQuery.isLoading && !hasServerUnassigned ? '--' : unassignedCount,
+      unit: hasServerUnassigned ? undefined : `(${t.alerts.summaryUnassignedPageHint})`,
       valueTone: unassignedCount > 0 ? 'warn' : 'default',
     },
     {
@@ -349,6 +400,7 @@ export default function AlertsCenterPage() {
               onClick={() => {
                 void alertsQuery.refetch();
                 void unreadCountQuery.refetch();
+                void unassignedCountQuery.refetch();
               }}
               aria-label={t.common.refresh}
             >
@@ -526,7 +578,7 @@ export default function AlertsCenterPage() {
                     {
                       key: 'details',
                       label: t.alerts.viewDetails,
-                      onClick: () => setDetailAlertId(alert.id),
+                      onClick: () => openDetailDrawer(alert),
                     },
                     {
                       key: 'map',
@@ -538,7 +590,7 @@ export default function AlertsCenterPage() {
                     menuItems.push({
                       key: 'edit-label',
                       label: t.alerts.editLabel,
-                      onClick: () => setDetailAlertId(alert.id),
+                      onClick: () => openDetailDrawer(alert),
                     });
                   }
 
@@ -555,7 +607,7 @@ export default function AlertsCenterPage() {
                       <TableCell className="max-w-[260px]">
                         <button
                           type="button"
-                          onClick={() => setDetailAlertId(alert.id)}
+                          onClick={() => openDetailDrawer(alert)}
                           title={roomInfo.fullName}
                           className="block max-w-full text-left"
                         >
@@ -652,7 +704,7 @@ export default function AlertsCenterPage() {
                               size="sm"
                               data-testid={`alerts-resolve-toggle-${alert.id}`}
                               disabled={isMutatingThis}
-                              onClick={() => setDetailAlertId(alert.id)}
+                              onClick={() => openDetailDrawer(alert)}
                             >
                               {t.alerts.resolve}
                             </Button>
@@ -660,7 +712,7 @@ export default function AlertsCenterPage() {
                             <Button
                               variant="text"
                               size="sm"
-                              onClick={() => setDetailAlertId(alert.id)}
+                              onClick={() => openDetailDrawer(alert)}
                             >
                               {t.common.details}
                             </Button>
@@ -704,7 +756,7 @@ export default function AlertsCenterPage() {
           updateWorkflowMutation.isPending &&
           updateWorkflowMutation.variables?.id === detailAlert?.id
         }
-        onClose={() => setDetailAlertId(null)}
+        onClose={closeDetailDrawer}
         onClaim={handleClaimAlert}
         onSelectQuickTag={handleSelectQuickTag}
         onSaveWorkflow={handleSaveWorkflow}

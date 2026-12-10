@@ -99,6 +99,7 @@ export interface MetricLayerDisplayMeta {
   readonly attentionThresholdVi: string;
   readonly criticalThresholdVi: string;
   readonly storageNoteVi?: string;
+  readonly storageNoteEn?: string;
 }
 
 export const METRIC_LAYER_META: Record<HeatmapLayerMetric, MetricLayerDisplayMeta> = {
@@ -125,27 +126,28 @@ export const METRIC_LAYER_META: Record<HeatmapLayerMetric, MetricLayerDisplayMet
     label: 'Nhiệt độ phòng',
     shortLabel: 'Nhiệt độ',
     unitLabel: '°C',
-    normalRangeVi: '20.0–25.9°C',
-    attentionThresholdVi: '26.0–31.9°C / < 20°C',
-    criticalThresholdVi: '≥ 32.0°C',
+    normalRangeVi: '18.0–25.9°C',
+    attentionThresholdVi: '26.0–31.9°C / < 18°C',
+    criticalThresholdVi: '≥ 32.0°C / < 17°C',
   },
   humidity: {
     key: 'humidity',
     label: 'Độ ẩm không khí',
     shortLabel: 'Độ ẩm',
     unitLabel: '%RH',
-    normalRangeVi: '40–60%RH',
-    attentionThresholdVi: 'Kho sách ≥ 58%RH',
-    criticalThresholdVi: 'Kho sách > 60%RH / > 70%RH',
+    normalRangeVi: '35–65%RH',
+    attentionThresholdVi: '65–70%RH (Kho sách ≥ 57.5%RH)',
+    criticalThresholdVi: '> 70%RH (Kho sách > 60%RH)',
     storageNoteVi: 'Kho sách áp dụng ngưỡng bảo quản nghiêm ngặt ≤ 60%RH',
+    storageNoteEn: 'Book storage enforces strict preservation limit ≤ 60%RH',
   },
   lux: {
     key: 'lux',
     label: 'Độ rọi sáng',
     shortLabel: 'Ánh sáng',
     unitLabel: 'lx',
-    normalRangeVi: '240–650 lx',
-    attentionThresholdVi: '< 200 hoặc > 650 lx',
+    normalRangeVi: '220–650 lx',
+    attentionThresholdVi: '120–219 hoặc > 650 lx',
     criticalThresholdVi: '< 120 hoặc ≥ 850 lx',
   },
   co2: {

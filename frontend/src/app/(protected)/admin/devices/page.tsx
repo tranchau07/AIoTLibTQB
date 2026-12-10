@@ -9,6 +9,7 @@ import {
   ConnectionBadge,
   EmptyState,
   ErrorBanner,
+  ForbiddenState,
   FormField,
   Input,
   ModalDialog,
@@ -33,11 +34,12 @@ import { useAuthStore } from '@/features/auth/store';
 import { OneTimeKeyDialog } from '@/features/devices/components/OneTimeKeyDialog';
 import { RoomSensorPositionPicker } from '@/features/devices/components/RoomSensorPositionPicker';
 import {
+  useAllDevicesQuery,
   useDevicesQuery,
   useRegisterDeviceMutation,
   useToggleDeviceStatusMutation,
 } from '@/features/devices/queries';
-import { useRoomsQuery } from '@/features/rooms/queries';
+import { useAllRoomsQuery } from '@/features/rooms/queries';
 import { defaultZoneForRoom } from '@/features/zones/default-zone';
 import { useZonesQuery } from '@/features/zones/queries';
 import { useI18n } from '@/i18n';
@@ -45,7 +47,7 @@ import { formatDateTime, formatRelativeTime } from '@/lib/format/datetime';
 import { formatNumber } from '@/lib/format/metrics';
 import { getDefaultDevicePositionForRoom } from '@/lib/floorplan/coords';
 import { parseRoomDisplay } from '@/lib/format/roomDisplay';
-import { getFriendlyErrorMessage } from '@/lib/http/error-mapper';
+import { ApiError, getFriendlyErrorMessage } from '@/lib/http/error-mapper';
 import type { DeviceResponse, RoomResponse } from '@/types/api';
 
 interface RegisterDeviceForm {
@@ -152,12 +154,9 @@ function DevicesPageContent() {
     canReadDevices
   );
 
-  const roomsQuery = useRoomsQuery({ page: 0, size: 100 }, canReadDevices);
+  const roomsQuery = useAllRoomsQuery({}, canReadDevices);
   const zonesQuery = useZonesQuery(canReadDevices);
-  const allDevicesQuery = useDevicesQuery(
-    { page: 0, size: 100 },
-    registerOpen && canReadDevices
-  );
+  const allDevicesQuery = useAllDevicesQuery({}, registerOpen && canReadDevices);
   const registerMutation = useRegisterDeviceMutation();
   const toggleStatusMutation = useToggleDeviceStatusMutation();
 
@@ -183,7 +182,10 @@ function DevicesPageContent() {
   );
 
   const filteredDevices = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    if (pageData && pageData.totalPages > 1) {
+      return rawDevices;
+    }
+    const q = debouncedSearch.trim().toLowerCase();
     return rawDevices.filter((d) => {
       if (statusFilter === 'online' && !d.online) return false;
       if (statusFilter === 'offline' && d.online) return false;
@@ -200,7 +202,13 @@ function DevicesPageContent() {
       }
       return true;
     });
-  }, [rawDevices, searchQuery, statusFilter]);
+  }, [pageData, rawDevices, debouncedSearch, statusFilter]);
+
+  useEffect(() => {
+    if (pageData && pageData.totalPages > 0 && page >= pageData.totalPages) {
+      setPage(Math.max(0, pageData.totalPages - 1));
+    }
+  }, [pageData, page]);
 
   const hasActiveFilters = Boolean(
     searchQuery.trim() || statusFilter !== 'all' || roomIdFilter
@@ -322,9 +330,13 @@ function DevicesPageContent() {
         message: '',
         variant: 'success',
       });
-    } catch {
+    } catch (err: unknown) {
+      const msg =
+        err instanceof ApiError
+          ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+          : t.errors[9999];
       pushToast({
-        title: t.errors[9999],
+        title: msg,
         message: '',
         variant: 'danger',
       });
@@ -335,7 +347,7 @@ function DevicesPageContent() {
     return (
       <div className="space-y-6">
         <PageHeader title={t.devices.title} />
-        <EmptyState title={t.common.noPermission} />
+        <ForbiddenState />
       </div>
     );
   }
@@ -609,7 +621,7 @@ function DevicesPageContent() {
             </TableScroll>
           </TableSurface>
 
-          {pageData && pageData.totalPages > 1 && (
+          {pageData && (pageData.totalElements > 0 || page > 0) && (
             <PaginationBar
               page={pageData.page}
               totalPages={pageData.totalPages}
@@ -716,6 +728,20 @@ function DevicesPageContent() {
                 ))}
               </Select>
             </FormField>
+
+            <FormField
+              label={t.deviceAdmin.fieldLocation}
+              htmlFor="reg-location"
+            >
+              <Input
+                id="reg-location"
+                placeholder={t.deviceAdmin.fieldLocationPlaceholder}
+                value={registerForm.location}
+                onChange={(e) =>
+                  setRegisterForm((p) => ({ ...p, location: e.target.value }))
+                }
+              />
+            </FormField>
           </div>
 
           <RoomSensorPositionPicker
@@ -723,7 +749,7 @@ function DevicesPageContent() {
             room={
               registerForm.roomId ? roomMap.get(registerForm.roomId) ?? null : null
             }
-            siblingDevices={rawDevices}
+            siblingDevices={zoneLookupDevices}
             value={{
               x: Number.isFinite(parseFloat(registerForm.posX))
                 ? parseFloat(registerForm.posX)

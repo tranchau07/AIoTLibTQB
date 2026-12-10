@@ -13,7 +13,7 @@ import {
   useAlertsQuery,
   useUnreadAlertsCountQuery,
 } from '@/features/alerts/queries';
-import { useRoomsQuery } from '@/features/rooms/queries';
+import { useAllRoomsQuery } from '@/features/rooms/queries';
 import { DashboardRoomsTable } from '@/features/telemetry/components/DashboardRoomsTable';
 import {
   useOverviewSummaryQuery,
@@ -33,6 +33,7 @@ import {
   CollapsibleSection,
   EmptyState,
   ErrorBanner,
+  ForbiddenState,
   GradeBadge,
   PageHeader,
   Skeleton,
@@ -71,7 +72,7 @@ export default function DashboardPage() {
     stompConnected ? 15000 : 10000
   );
 
-  const roomsQuery = useRoomsQuery({ page: 0, size: 100 }, canViewDashboard);
+  const roomsQuery = useAllRoomsQuery({}, canViewDashboard);
 
   const unreadAlertsQuery = useUnreadAlertsCountQuery(
     capabilities.canViewAlerts,
@@ -105,6 +106,7 @@ export default function DashboardPage() {
       const latest = map[room.id];
       if (
         latest &&
+        latest.stale !== true &&
         !isTelemetryStale(latest.timestamp, nowMs, latest.isSynthetic)
       ) {
         count += 1;
@@ -212,7 +214,7 @@ export default function DashboardPage() {
     return (
       <div className="page">
         <PageHeader title={t.dashboard.title} />
-        <EmptyState title={t.common.noPermission} />
+        <ForbiddenState showDashboardLink={false} />
       </div>
     );
   }

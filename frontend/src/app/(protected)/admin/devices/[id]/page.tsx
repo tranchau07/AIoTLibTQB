@@ -6,8 +6,8 @@ import {
   Button,
   ButtonLink,
   ConnectionBadge,
-  EmptyState,
   ErrorBanner,
+  ForbiddenState,
   FormField,
   Input,
   ModalDialog,
@@ -23,22 +23,27 @@ import { useAuthStore } from '@/features/auth/store';
 import { OneTimeKeyDialog } from '@/features/devices/components/OneTimeKeyDialog';
 import { RoomSensorPositionPicker } from '@/features/devices/components/RoomSensorPositionPicker';
 import {
+  useAllDevicesQuery,
   useDeleteDeviceMutation,
   useDeviceDetailQuery,
-  useDevicesQuery,
   useRegenerateDeviceKeyMutation,
   useToggleDeviceStatusMutation,
   useUpdateDeviceMutation,
 } from '@/features/devices/queries';
-import { useRoomsQuery } from '@/features/rooms/queries';
+import { useAllRoomsQuery } from '@/features/rooms/queries';
 import { defaultZoneForRoom } from '@/features/zones/default-zone';
 import { useZonesQuery } from '@/features/zones/queries';
 import { useI18n } from '@/i18n';
 import { formatDateTime } from '@/lib/format/datetime';
 import { formatNumber } from '@/lib/format/metrics';
-import { formatDevicePositionMetersVi } from '@/lib/floorplan/coords';
+import {
+  formatDevicePositionMetersVi,
+  getDefaultDevicePositionForRoom,
+  normalizedToFloorMeters,
+  normalizedToRoomLocalMeters,
+} from '@/lib/floorplan/coords';
 import { parseRoomDisplay } from '@/lib/format/roomDisplay';
-import { getFriendlyErrorMessage } from '@/lib/http/error-mapper';
+import { ApiError, getFriendlyErrorMessage } from '@/lib/http/error-mapper';
 
 interface EditDeviceForm {
   name: string;
@@ -63,8 +68,8 @@ export default function AdminDeviceDetailPage() {
     capabilities.canManageRooms || capabilities.canManageDevices;
 
   const deviceQuery = useDeviceDetailQuery(canRead ? deviceId : undefined);
-  const roomsQuery = useRoomsQuery({ page: 0, size: 100 }, canRead);
-  const allDevicesQuery = useDevicesQuery({ page: 0, size: 100 }, canRead);
+  const roomsQuery = useAllRoomsQuery({}, canRead);
+  const allDevicesQuery = useAllDevicesQuery({}, canRead);
   const zonesQuery = useZonesQuery(canRead);
 
   const updateMutation = useUpdateDeviceMutation();
@@ -150,7 +155,7 @@ export default function AdminDeviceDetailPage() {
             { label: t.deviceAdmin.backToList, href: '/admin/devices' },
           ]}
         />
-        <EmptyState title={t.common.noPermission} />
+        <ForbiddenState />
       </div>
     );
   }
@@ -184,12 +189,20 @@ export default function AdminDeviceDetailPage() {
 
   const hasCoords =
     typeof device.posX === 'number' && typeof device.posY === 'number';
-  const meterSummary = hasCoords
-    ? formatDevicePositionMetersVi(
-        { x: device.posX!, y: device.posY! },
-        selectedRoom?.boundaryPolygon
-      ).primary
-    : t.deviceAdmin.noCoordsText;
+  const meterSummary = (() => {
+    if (!hasCoords) return t.deviceAdmin.noCoordsText;
+    const pt = { x: device.posX!, y: device.posY! };
+    if (locale === 'vi') {
+      return formatDevicePositionMetersVi(pt, selectedRoom?.boundaryPolygon)
+        .primary;
+    }
+    const local = normalizedToRoomLocalMeters(pt, selectedRoom?.boundaryPolygon);
+    if (local) {
+      return `${t.deviceAdmin.picker.westLabel} ${formatNumber(local.localXM, 1, 'm', locale)} · ${t.deviceAdmin.picker.northLabel} ${formatNumber(local.localYM, 1, 'm', locale)}`;
+    }
+    const fl = normalizedToFloorMeters(pt);
+    return `X ${formatNumber(fl.x, 1, 'm', locale)} · Y ${formatNumber(fl.y, 1, 'm', locale)}`;
+  })();
 
   const summaryItems = [
     {
@@ -244,12 +257,11 @@ export default function AdminDeviceDetailPage() {
       label: t.deviceAdmin.summaryMapPos,
       value: hasCoords ? t.deviceAdmin.mapPlaced : t.deviceAdmin.mapMissing,
       valueTone: (hasCoords ? 'ok' : 'warn') as 'ok' | 'warn',
-      extra:
-        locale === 'vi' ? (
-          <span className="text-caption text-ink-muted tabular-nums">
-            {meterSummary}
-          </span>
-        ) : undefined,
+      extra: (
+        <span className="text-caption text-ink-muted tabular-nums">
+          {meterSummary}
+        </span>
+      ),
     },
   ];
 
@@ -265,9 +277,9 @@ export default function AdminDeviceDetailPage() {
         body: {
           name: form.name.trim() || device.name,
           deviceType: form.deviceType,
-          roomId: form.roomId || undefined,
+          roomId: form.roomId,
           zoneId: form.zoneId || device.zoneId,
-          location: form.location.trim() || undefined,
+          location: form.location.trim(),
           posX: Number.isFinite(parsedX) ? parsedX : undefined,
           posY: Number.isFinite(parsedY) ? parsedY : undefined,
         },
@@ -298,8 +310,12 @@ export default function AdminDeviceDetailPage() {
         message: '',
         variant: 'success',
       });
-    } catch {
-      pushToast({ title: t.errors[9999], message: '', variant: 'danger' });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof ApiError
+          ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+          : t.errors[9999];
+      pushToast({ title: msg, message: '', variant: 'danger' });
     }
   };
 
@@ -308,8 +324,12 @@ export default function AdminDeviceDetailPage() {
       const res = await regenerateKeyMutation.mutateAsync(device.id);
       setConfirmRotateOpen(false);
       setKeyDialog({ open: true, rawApiKey: res.rawApiKey });
-    } catch {
-      pushToast({ title: t.errors[9999], message: '', variant: 'danger' });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof ApiError
+          ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+          : t.errors[9999];
+      pushToast({ title: msg, message: '', variant: 'danger' });
     }
   };
 
@@ -323,8 +343,12 @@ export default function AdminDeviceDetailPage() {
         variant: 'success',
       });
       router.replace('/admin/devices');
-    } catch {
-      pushToast({ title: t.errors[9999], message: '', variant: 'danger' });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof ApiError
+          ? getFriendlyErrorMessage(err.code, err.httpStatus, locale)
+          : t.errors[9999];
+      pushToast({ title: msg, message: '', variant: 'danger' });
     }
   };
 
@@ -442,12 +466,20 @@ export default function AdminDeviceDetailPage() {
               value={form.roomId}
               onChange={(e) => {
                 const nextRoomId = e.target.value;
+                const nextRoom = nextRoomId
+                  ? rooms.find((r) => r.id === nextRoomId) ?? null
+                  : null;
+                const defPos = nextRoom
+                  ? getDefaultDevicePositionForRoom(nextRoom)
+                  : null;
                 setForm((p) => ({
                   ...p,
                   roomId: nextRoomId,
                   zoneId:
                     defaultZoneForRoom(nextRoomId, allDevices, zones) ||
                     p.zoneId,
+                  posX: defPos ? String(defPos.x) : p.posX,
+                  posY: defPos ? String(defPos.y) : p.posY,
                 }));
               }}
             >
@@ -480,6 +512,21 @@ export default function AdminDeviceDetailPage() {
                 </option>
               ))}
             </Select>
+          </FormField>
+
+          <FormField
+            label={t.deviceAdmin.fieldLocation}
+            htmlFor="dev-location"
+          >
+            <Input
+              id="dev-location"
+              disabled={!capabilities.canManageDevices}
+              placeholder={t.deviceAdmin.fieldLocationPlaceholder}
+              value={form.location}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, location: e.target.value }))
+              }
+            />
           </FormField>
 
           <FormField label={t.deviceAdmin.firmwareLabel} htmlFor="dev-fw">

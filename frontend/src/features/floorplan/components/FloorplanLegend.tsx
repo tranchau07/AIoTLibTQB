@@ -27,7 +27,7 @@ export function FloorplanLegend({
   floating = false,
   className = '',
 }: FloorplanLegendProps) {
-  const { fp } = useFloorplanI18n();
+  const { locale, fp } = useFloorplanI18n();
   const meta = METRIC_LAYER_META[layer] ?? METRIC_LAYER_META.comfortScore;
   const stops = WEATHER_PALETTES[layer] ?? WEATHER_PALETTES.comfortScore;
   const gradientCss = getPaletteCssGradient(layer);
@@ -139,11 +139,15 @@ export function FloorplanLegend({
               </span>
             </span>
           </div>
-          {hasBookStorage && layer === 'humidity' && meta.storageNoteVi && (
-            <p className="text-caption text-status-warn">
-              {meta.storageNoteVi}
-            </p>
-          )}
+          {hasBookStorage &&
+            layer === 'humidity' &&
+            (meta.storageNoteVi || meta.storageNoteEn) && (
+              <p className="text-caption text-status-warn">
+                {locale === 'en'
+                  ? (meta.storageNoteEn ?? meta.storageNoteVi)
+                  : meta.storageNoteVi}
+              </p>
+            )}
         </div>
       )}
 

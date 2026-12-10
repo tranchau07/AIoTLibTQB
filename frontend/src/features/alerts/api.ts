@@ -34,6 +34,8 @@ export const alertsApi = {
 
   getUnreadCount: () => httpClient.get<number>('/alerts/unread-count'),
 
+  getUnassignedCount: () => httpClient.get<number>('/alerts/unassigned-count'),
+
   acknowledge: (id: string) =>
     httpClient.patch<AlertResponse>(`/alerts/${id}/acknowledge`),
 

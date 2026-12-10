@@ -20,7 +20,7 @@ import {
 } from '@/config/tqb-floorplan-presets';
 import { FloorplanCanvas } from '@/features/floorplan/components/FloorplanCanvas';
 import { FloorplanLegend } from '@/features/floorplan/components/FloorplanLegend';
-import { useFloorplanI18n, type Locale } from '@/i18n';
+import { useFloorplanI18n, useI18n, type Locale } from '@/i18n';
 import { formatMetrics } from '@/lib/format/metrics';
 import {
   formatRelativeTime,
@@ -45,16 +45,19 @@ import {
   Skeleton,
 } from '@/components/ui/primitives';
 import { authApi } from '@/features/auth/api';
-import { useAuthStore } from '@/features/auth/store';
+import {
+  hasStoredKioskRefreshToken,
+  useAuthStore,
+} from '@/features/auth/store';
+import { defaultRefreshCoordinator } from '@/lib/http/refresh-queue';
 import { roomsApi } from '@/features/rooms/api';
 import {
   roomKeys,
+  useAllRoomsQuery,
   usePublicRoomsQuery,
-  useRoomsQuery,
 } from '@/features/rooms/queries';
 import {
   telemetryKeys,
-  useOverviewSummaryQuery,
   useRoomsLatestTelemetryQuery,
 } from '@/features/telemetry/queries';
 import { telemetryApi } from '@/features/telemetry/api';
@@ -127,13 +130,13 @@ const KioskClock = React.memo(function KioskClockInner({ locale }: { locale: Loc
   return (
     <div
       data-testid="kiosk-clock"
-      className="hidden items-center gap-2 rounded-control border border-border-base bg-page px-2.5 py-1 text-caption tabular-nums sm:flex"
+      className="flex items-center gap-1.5 rounded-control border border-border-base bg-page px-2 py-1 text-caption tabular-nums sm:gap-2 sm:px-2.5"
     >
       <span className="font-mono font-semibold text-ink">
         {formattedTime}
       </span>
-      <span className="text-ink-muted">·</span>
-      <span className="text-ink-muted">{formattedDate}</span>
+      <span className="hidden text-ink-muted sm:inline">·</span>
+      <span className="hidden text-ink-muted sm:inline">{formattedDate}</span>
     </div>
   );
 });
@@ -162,9 +165,11 @@ const KIOSK_LAYERS: readonly HeatmapLayerMetric[] = [
 export default function KioskLobbyPage() {
   const router = useRouter();
   const { fp, locale, setLocale } = useFloorplanI18n();
+  const { t } = useI18n();
   const accessToken = useAuthStore((s) => s.accessToken);
   const refreshToken = useAuthStore((s) => s.refreshToken);
   const hydrated = useAuthStore((s) => s.hydrated);
+  const isKioskSession = useAuthStore((s) => s.isKioskSession);
   const capabilities = useAuthStore((s) => s.capabilities);
   const hydrateFromStorage = useAuthStore((s) => s.hydrateFromStorage);
   const clearSession = useAuthStore((s) => s.clearSession);
@@ -172,6 +177,17 @@ export default function KioskLobbyPage() {
   const stompConnected = useStompConnectionState();
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [kioskMapFloor, setKioskMapFloor] = useState<number>(3);
+  const [isLockedKiosk, setIsLockedKiosk] = useState<boolean>(
+    process.env.NEXT_PUBLIC_KIOSK_LOCKED === 'true'
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('locked') === '1' || params.get('locked') === 'true') {
+      setIsLockedKiosk(true);
+    }
+  }, []);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -210,7 +226,29 @@ export default function KioskLobbyPage() {
   }, []);
 
   useEffect(() => {
-    hydrateFromStorage();
+    let cancelled = false;
+    const useKioskStorage = hasStoredKioskRefreshToken();
+    const storedRefresh = hydrateFromStorage(useKioskStorage);
+    const state = useAuthStore.getState();
+    if (!state.accessToken && storedRefresh) {
+      void defaultRefreshCoordinator
+        .executeRefresh(() => authApi.refresh({ token: storedRefresh }))
+        .then((res) => {
+          if (!cancelled) {
+            useAuthStore
+              .getState()
+              .setTokens(res.token, res.refreshToken, useKioskStorage);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            useAuthStore.getState().clearSession('expired');
+          }
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
   }, [hydrateFromStorage]);
 
   const hasSession = Boolean(accessToken || refreshToken);
@@ -225,8 +263,7 @@ export default function KioskLobbyPage() {
     return undefined;
   }, [hydrated, hasSession]);
 
-  const summaryQuery = useOverviewSummaryQuery(hasSession, 10000);
-  const roomsQuery = useRoomsQuery({ page: 0, size: 100 }, hasSession);
+  const roomsQuery = useAllRoomsQuery({}, hasSession);
   const publicRoomsQuery = usePublicRoomsQuery(
     undefined,
     !hasSession,
@@ -235,7 +272,9 @@ export default function KioskLobbyPage() {
 
   const rooms: RoomResponse[] = useMemo(() => {
     if (hasSession) {
-      return roomsQuery.data?.content ?? [];
+      return (roomsQuery.data?.content ?? []).filter(
+        (r) => r.type !== 'BOOK_STORAGE' && r.publicVisible !== false
+      );
     }
     return (publicRoomsQuery.data ?? []).map((pr) => ({
       id: pr.id,
@@ -244,6 +283,7 @@ export default function KioskLobbyPage() {
       floor: pr.floor,
       type: pr.type ?? 'STUDY_ROOM',
       capacity: pr.capacity ?? 0,
+      structuralColumns: pr.structuralColumns,
       boundaryPolygon: pr.boundaryPolygon,
     }));
   }, [hasSession, roomsQuery.data, publicRoomsQuery.data]);
@@ -321,6 +361,7 @@ export default function KioskLobbyPage() {
               environment: pr.environment ?? null,
               comfortScore: pr.comfortScore ?? null,
               wifiRssi: null,
+              stale: pr.stale ?? null,
             }
           : null;
 
@@ -346,7 +387,9 @@ export default function KioskLobbyPage() {
       }
       const parsedTs = tel.timestamp ? Date.parse(tel.timestamp) : Number.NaN;
       map[room.id] =
-        !Number.isFinite(parsedTs) || isTelemetryStale(tel.timestamp, nowMs);
+        tel.stale === true ||
+        !Number.isFinite(parsedTs) ||
+        isTelemetryStale(tel.timestamp, nowMs, tel.isSynthetic);
     }
     return map;
   }, [rooms, roomTelemetryMap, nowMs]);
@@ -404,15 +447,6 @@ export default function KioskLobbyPage() {
         }
       : null;
 
-    if (hasSession && summaryQuery.data) {
-      const serverBestId = summaryQuery.data.bestRoom?.roomId;
-      const serverBestIsStale = Boolean(serverBestId && roomStaleMap[serverBestId]);
-      return {
-        ...summaryQuery.data,
-        bestRoom: serverBestIsStale ? freshBestRoom : summaryQuery.data.bestRoom,
-      };
-    }
-
     return {
       totalRooms: rooms.length,
       optimalRoomsCount: optimalCount,
@@ -423,7 +457,7 @@ export default function KioskLobbyPage() {
       attentionRoom: null,
       worstRoom: null,
     };
-  }, [hasSession, summaryQuery.data, rooms, roomTelemetryMap, roomStaleMap]);
+  }, [rooms, roomTelemetryMap, roomStaleMap]);
 
   const bestRoomInfo = summary.bestRoom;
   const bestRoomEntity = bestRoomInfo
@@ -509,11 +543,11 @@ export default function KioskLobbyPage() {
   }, [roomTelemetryMap]);
 
   const isLoadingOverview = hasSession
-    ? summaryQuery.isLoading || roomsQuery.isLoading
+    ? roomsQuery.isLoading
     : publicRoomsQuery.isLoading;
 
   const isOverviewError = hasSession
-    ? summaryQuery.isError || roomsQuery.isError
+    ? roomsQuery.isError || authBatchLatestQuery.isError
     : publicRoomsQuery.isError;
 
   const bestDisplay = bestRoomEntity ? parseRoomDisplay(bestRoomEntity) : null;
@@ -598,24 +632,27 @@ export default function KioskLobbyPage() {
             </button>
           </div>
 
-          {hasSession && capabilities.canViewDashboard ? (
+          {hasSession &&
+          !isKioskSession &&
+          !isLockedKiosk &&
+          capabilities.canViewDashboard ? (
             <Link
               href="/dashboard"
               className="inline-flex h-8 items-center gap-1.5 rounded-control border border-border-strong bg-surface px-2.5 text-caption font-medium text-ink transition-colors hover:bg-page"
             >
               <LayoutDashboard className="h-4 w-4 text-ink-muted" strokeWidth={1.5} aria-hidden="true" />
-              <span className="hidden md:inline">{fp.kiosk.dashboard}</span>
+              <span className="hidden md:inline">{t.kiosk.backToDashboard}</span>
             </Link>
-          ) : (
+          ) : !hasSession && !isLockedKiosk ? (
             <Link
               href="/login"
               className="inline-flex h-8 items-center rounded-control border border-border-strong bg-surface px-2.5 text-caption font-medium text-ink transition-colors hover:bg-page"
             >
               {fp.kiosk.signIn}
             </Link>
-          )}
+          ) : null}
 
-          {hasSession && (
+          {hasSession && isKioskSession && (
             <button
               type="button"
               onClick={handleExitKiosk}
@@ -631,13 +668,13 @@ export default function KioskLobbyPage() {
       <div className="mx-auto max-w-[1440px] space-y-4 px-4 py-4 lg:px-6">
         {isOverviewError && (
           <ErrorBanner
-            message={fp.panels.noSensorData}
+            message={`${t.kiosk.loadErrorTitle} — ${t.kiosk.loadErrorDesc}`}
             onRetry={() => {
               if (hasSession) {
-                summaryQuery.refetch();
-                roomsQuery.refetch();
+                void roomsQuery.refetch();
+                void authBatchLatestQuery.refetch();
               } else {
-                publicRoomsQuery.refetch();
+                void publicRoomsQuery.refetch();
               }
             }}
           />
@@ -647,9 +684,9 @@ export default function KioskLobbyPage() {
 
           <section className="space-y-3 lg:col-span-8">
 
-            <div className="flex h-9 flex-nowrap items-center gap-1.5 overflow-x-auto rounded-surface border border-border-base bg-surface px-1.5">
+            <div className="flex min-h-10 flex-wrap items-center gap-1.5 rounded-surface border border-border-base bg-surface px-2 py-1.5 sm:flex-nowrap sm:overflow-x-auto">
               <div
-                className="flex shrink-0 items-center gap-0.5"
+                className="flex shrink-0 items-center gap-1"
                 role="group"
                 aria-label={fp.floorsAllGroupAriaLabel}
               >
@@ -666,7 +703,7 @@ export default function KioskLobbyPage() {
                         setKioskSelectedRoomId(null);
                         setKioskZoomedRoomId(null);
                       }}
-                      className={`h-7 whitespace-nowrap rounded-control border px-2 text-caption font-medium transition-colors ${
+                      className={`min-h-8 whitespace-nowrap rounded-control border px-2.5 text-caption font-medium transition-colors ${
                         active
                           ? 'border-primary bg-primary-soft text-primary'
                           : 'border-transparent text-ink-muted hover:bg-page hover:text-ink'
@@ -678,10 +715,10 @@ export default function KioskLobbyPage() {
                 })}
               </div>
 
-              <span className="h-4 w-px shrink-0 bg-border-base" aria-hidden="true" />
+              <span className="hidden h-4 w-px shrink-0 bg-border-base sm:inline-block" aria-hidden="true" />
 
               <div
-                className="flex shrink-0 items-center gap-0.5"
+                className="flex shrink-0 flex-wrap items-center gap-1 sm:flex-nowrap"
                 role="group"
                 aria-label={fp.metricGroupAriaLabel}
               >
@@ -694,7 +731,7 @@ export default function KioskLobbyPage() {
                       data-testid={`kiosk-layer-btn-${metric}`}
                       aria-pressed={active}
                       onClick={() => setKioskMapLayer(metric)}
-                      className={`h-7 whitespace-nowrap rounded-control border px-2 text-caption font-medium transition-colors ${
+                      className={`min-h-8 whitespace-nowrap rounded-control border px-2.5 text-caption font-medium transition-colors ${
                         active
                           ? 'border-primary bg-primary-soft text-primary'
                           : 'border-transparent text-ink-muted hover:bg-page hover:text-ink'
@@ -723,6 +760,7 @@ export default function KioskLobbyPage() {
                 showFurnitureLayer={true}
                 furnitureItems={kioskFloorFurnitureItems}
                 hideSensitiveFurniture={true}
+                nowMs={nowMs}
               />
 
               <FloorplanLegend
@@ -916,7 +954,7 @@ export default function KioskLobbyPage() {
                     const grade = (tel?.comfortScore?.grade ??
                       (score !== null
                         ? resolveGradeFromScore(score)
-                        : 'POOR')) as ComfortGrade;
+                        : 'Poor')) as ComfortGrade;
                     const disp = parseRoomDisplay(room);
                     const isSelected = kioskSelectedRoomId === room.id;
 

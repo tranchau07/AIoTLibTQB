@@ -23,6 +23,28 @@ const FORMATTER_EN_GB = new Intl.DateTimeFormat('en-GB', {
   hour12: false,
 });
 
+const FORMATTER_EN_US_SEC = new Intl.DateTimeFormat('en-US', {
+  timeZone: VN_TIMEZONE,
+  year: 'numeric',
+  month: 'short',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+const FORMATTER_EN_GB_SEC = new Intl.DateTimeFormat('en-GB', {
+  timeZone: VN_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
 function extractParts(date: Date, locale: 'en-US' | 'en-GB'): Record<string, string> {
   const formatter = locale === 'en-US' ? FORMATTER_EN_US : FORMATTER_EN_GB;
   const parts = formatter.formatToParts(date);
@@ -53,6 +75,29 @@ export function formatDateTime(
   const p = extractParts(date, 'en-GB');
   const hour = p.hour === '24' ? '00' : p.hour;
   return `${p.day}/${p.month}/${p.year} ${hour}:${p.minute}`;
+}
+
+export function formatDateTimeWithSeconds(
+  isoString: string | null | undefined,
+  locale: Locale = getActiveLocale()
+): string {
+  if (!isoString) return '--';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '--';
+
+  const formatter = locale === 'en' ? FORMATTER_EN_US_SEC : FORMATTER_EN_GB_SEC;
+  const parts = formatter.formatToParts(date);
+  const map: Record<string, string> = {};
+  for (const part of parts) {
+    if (part.type !== 'literal') {
+      map[part.type] = part.value;
+    }
+  }
+  const hour = map.hour === '24' ? '00' : map.hour;
+  if (locale === 'en') {
+    return `${map.month} ${map.day}, ${map.year} ${hour}:${map.minute}:${map.second}`;
+  }
+  return `${map.day}/${map.month}/${map.year} ${hour}:${map.minute}:${map.second}`;
 }
 
 export function formatVietnamDateTime(

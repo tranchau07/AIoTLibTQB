@@ -3,8 +3,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Button,
+  ButtonLink,
   EmptyState,
   ErrorBanner,
+  ForbiddenState,
   FormField,
   Input,
   ModalDialog,
@@ -27,11 +29,11 @@ import { useAuthStore } from '@/features/auth/store';
 import { OneTimeKeyDialog } from '@/features/devices/components/OneTimeKeyDialog';
 import { RoomSensorPositionPicker } from '@/features/devices/components/RoomSensorPositionPicker';
 import {
-  useDevicesQuery,
+  useAllDevicesQuery,
   useDiscoveredDevicesQuery,
   useRegisterDeviceMutation,
 } from '@/features/devices/queries';
-import { useRoomsQuery } from '@/features/rooms/queries';
+import { useAllRoomsQuery } from '@/features/rooms/queries';
 import { defaultZoneForRoom } from '@/features/zones/default-zone';
 import { useZonesQuery } from '@/features/zones/queries';
 import { useI18n } from '@/i18n';
@@ -60,14 +62,14 @@ export default function DeviceDiscoveryPage() {
   const canManageDevices = capabilities.canManageDevices;
 
   const discoveredQuery = useDiscoveredDevicesQuery(canManageDevices);
-  const roomsQuery = useRoomsQuery({ page: 0, size: 100 }, canManageDevices);
+  const roomsQuery = useAllRoomsQuery({}, canManageDevices);
   const zonesQuery = useZonesQuery(canManageDevices);
   const registerMutation = useRegisterDeviceMutation();
 
   const [nowTick, setNowTick] = useState<number>(0);
   const [claimOpen, setClaimOpen] = useState(false);
-  const allDevicesQuery = useDevicesQuery(
-    { page: 0, size: 100 },
+  const allDevicesQuery = useAllDevicesQuery(
+    {},
     claimOpen && capabilities.canViewDevices
   );
   const [claimError, setClaimError] = useState<string | null>(null);
@@ -196,7 +198,7 @@ export default function DeviceDiscoveryPage() {
             { label: t.devices.discoveryLink },
           ]}
         />
-        <EmptyState title={t.common.noPermission} />
+        <ForbiddenState />
       </div>
     );
   }
@@ -421,9 +423,19 @@ export default function DeviceDiscoveryPage() {
             </FormField>
           </div>
 
+          {rooms.length === 0 && !roomsQuery.isLoading && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-status-warn-border bg-status-warn-bg px-3 py-2 text-caption text-status-warn">
+              <span>{t.deviceAdmin.noRoomsYetHint}</span>
+              <ButtonLink href="/admin/rooms" variant="secondary" size="sm">
+                {t.deviceAdmin.goToRoomsCta}
+              </ButtonLink>
+            </div>
+          )}
+
           <RoomSensorPositionPicker
             idPrefix="claim-pos"
             room={rooms.find((r) => r.id === claimForm.roomId) ?? null}
+            siblingDevices={allDevices}
             value={{
               x: Number.isFinite(parseFloat(claimForm.posX))
                 ? parseFloat(claimForm.posX)

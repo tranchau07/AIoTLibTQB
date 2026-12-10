@@ -35,15 +35,33 @@ export function useRoomTelemetryStream(
         ['telemetry', 'room-latest', roomId],
         (prev) => mergeRealtimeTelemetry(prev, incoming)
       );
-      queryClient.setQueriesData<Record<string, TelemetryResponse | null>>(
-        { queryKey: ['telemetry', 'rooms-latest'] },
-        (prev) => {
-          if (!prev) return prev;
-          const merged = mergeRealtimeTelemetry(prev[roomId], incoming);
-          if (merged === prev[roomId]) return prev;
-          return { ...prev, [roomId]: merged };
+      const batchQueries = queryClient.getQueriesData<
+        Record<string, TelemetryResponse | null>
+      >({
+        queryKey: ['telemetry', 'rooms-latest'],
+      });
+      for (const [qKey, prev] of batchQueries) {
+        const keyStr = typeof qKey[2] === 'string' ? qKey[2] : '';
+        const includesRoom = keyStr.split(',').includes(roomId);
+        if (!prev) {
+          if (includesRoom) {
+            queryClient.setQueryData<Record<string, TelemetryResponse | null>>(
+              qKey,
+              { [roomId]: incoming }
+            );
+          }
+          continue;
         }
-      );
+        if (!includesRoom && !(roomId in prev)) {
+          continue;
+        }
+        const merged = mergeRealtimeTelemetry(prev[roomId], incoming);
+        if (merged === prev[roomId]) continue;
+        queryClient.setQueryData<Record<string, TelemetryResponse | null>>(
+          qKey,
+          { ...prev, [roomId]: merged }
+        );
+      }
       const deviceId = incoming.metadata?.deviceId;
       if (deviceId) {
         queryClient.setQueryData<TelemetryResponse | null>(
@@ -228,6 +246,7 @@ export function useGlobalAlertStream(
       }
 
       void queryClient.invalidateQueries({ queryKey: ['alerts', 'unread-count'] });
+      void queryClient.invalidateQueries({ queryKey: ['alerts', 'unassigned-count'] });
       onNewAlertRef.current?.(incoming);
     });
 

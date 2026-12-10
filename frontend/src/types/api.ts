@@ -156,6 +156,7 @@ export interface RoomResponse {
   name: string;
   floor: number;
   capacity?: number;
+  clearCapacity?: boolean;
   description?: string;
   targetComfortScore?: number;
   type?: RoomType;
@@ -184,6 +185,7 @@ export interface PublicRoomStatusResponse {
   airQuality?: AirQualityMetrics | null;
   environment?: EnvironmentMetrics | null;
   comfortScore?: ComfortScoreRecord | null;
+  stale?: boolean | null;
 }
 
 export interface RoomCreationRequest {
@@ -191,6 +193,7 @@ export interface RoomCreationRequest {
   name: string;
   floor: number;
   capacity?: number;
+  clearCapacity?: boolean;
   description?: string;
   targetComfortScore?: number;
   type?: RoomType;
@@ -205,6 +208,7 @@ export interface RoomUpdateRequest {
   name?: string;
   floor?: number;
   capacity?: number;
+  clearCapacity?: boolean;
   description?: string;
   targetComfortScore?: number;
   type?: RoomType;
@@ -353,6 +357,8 @@ export interface ComfortScoreRecord {
   airScore: number | null;
   thermalScore: number | null;
   lightScore: number | null;
+  metricCoverageCount?: number | null;
+  metricCoverageRatio?: number | null;
 }
 
 export interface TelemetryResponse {
@@ -365,6 +371,7 @@ export interface TelemetryResponse {
   comfortScore?: ComfortScoreRecord | null;
   wifiRssi: number | null;
   isSynthetic?: boolean;
+  stale?: boolean | null;
 }
 
 export interface RoomSummaryInfo {

@@ -36,6 +36,8 @@ function LoginFormContent() {
     return () => window.clearInterval(timer);
   }, [cooldownSeconds]);
 
+  const sessionExpired = searchParams.get('reason') === 'session_expired';
+
   const resolveErrorText = (err: unknown): string => {
     if (err instanceof ApiError) {
       if (err.httpStatus === 429 || err.code === 4029) {
@@ -43,6 +45,9 @@ function LoginFormContent() {
           ? err.retryAfterSeconds
           : 15;
         setCooldownSeconds(waitSec);
+      }
+      if (err.code === 1006 || err.httpStatus === 401) {
+        return t.login.invalidCredentials;
       }
       return getFriendlyErrorMessage(err.code, err.httpStatus, locale);
     }
@@ -126,6 +131,15 @@ function LoginFormContent() {
           <h1 className="text-section font-semibold text-ink">
             {t.login.loginHeading}
           </h1>
+
+          {sessionExpired && !errorMessage && (
+            <div
+              role="status"
+              className="mt-4 rounded-control border border-status-warn/30 bg-status-warn-bg px-3 py-2 text-body text-status-warn"
+            >
+              {t.login.sessionExpiredNotice}
+            </div>
+          )}
 
           {errorMessage && (
             <div

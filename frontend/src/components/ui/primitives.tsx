@@ -24,7 +24,7 @@ import {
 import { getGradeLabel, getGradeStyle } from '@/config/thresholds';
 import { useI18n } from '@/i18n';
 import type { ComfortGrade } from '@/types/api';
-import { Button } from './Button';
+import { Button, ButtonLink } from './Button';
 import { StatusIndicator, type StatusTone } from './Status';
 
 export { Button, ButtonLink, getButtonClasses } from './Button';
@@ -240,6 +240,7 @@ export function ModalDialog({
   title,
   description,
   size = 'md',
+  closable = true,
   onClose,
   children,
 }: {
@@ -247,6 +248,7 @@ export function ModalDialog({
   title: string;
   description?: string;
   size?: 'md' | 'lg';
+  closable?: boolean;
   onClose: () => void;
   children: React.ReactNode;
 }) {
@@ -256,14 +258,14 @@ export function ModalDialog({
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && closable) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     dialogRef.current?.focus();
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+  }, [open, closable, onClose]);
 
   if (!open) return null;
 
@@ -274,7 +276,7 @@ export function ModalDialog({
       aria-modal="true"
       aria-labelledby="modal-title"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && closable) onClose();
       }}
     >
       <div
@@ -295,15 +297,56 @@ export function ModalDialog({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            disabled={!closable}
+            onClick={() => {
+              if (closable) onClose();
+            }}
             aria-label={t.common.closeDialog}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-control text-ink-muted transition-colors hover:bg-page hover:text-ink"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-control text-ink-muted transition-colors hover:bg-page hover:text-ink disabled:pointer-events-none disabled:opacity-40"
           >
             <X size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
         <div className="px-6 py-4">{children}</div>
       </div>
+    </div>
+  );
+}
+
+export function ForbiddenState({
+  title,
+  message,
+  showDashboardLink = true,
+}: {
+  title?: string;
+  message?: string;
+  showDashboardLink?: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      role="alert"
+      className="flex flex-col items-center justify-center rounded-surface border border-border-base bg-surface px-6 py-12 text-center"
+    >
+      <AlertTriangle
+        size={28}
+        strokeWidth={1.5}
+        className="text-status-warn"
+        aria-hidden="true"
+      />
+      {title && (
+        <h2 className="mt-3 text-section font-semibold text-ink">{title}</h2>
+      )}
+      <p className="mt-2 max-w-md text-body text-ink-muted">
+        {message ?? t.errors[1007]}
+      </p>
+      {showDashboardLink && (
+        <div className="mt-4">
+          <ButtonLink href="/dashboard" variant="secondary" size="sm">
+            {t.system.backDashboard}
+          </ButtonLink>
+        </div>
+      )}
     </div>
   );
 }
