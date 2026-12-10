@@ -13,14 +13,17 @@ set -a
 . ./.env
 set +a
 
-LOCK_FILE="/tmp/aiot-backup.lock"
+BACKUP_DIR="${BACKUP_DIR:-$PWD/backups}"
+mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
+
+LOCK_FILE="$BACKUP_DIR/.backup.lock"
 exec 9>"$LOCK_FILE"
 if ! flock -n 9; then
   echo "Backup dang chay o tien trinh khac, bo qua." >&2
   exit 1
 fi
 
-BACKUP_DIR="${BACKUP_DIR:-$PWD/backups}"
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-7}"
 DB_NAME="${MONGO_DATABASE:-aiot_identity_db}"
 ROOT_USER="${MONGO_ROOT_USERNAME:-root}"
@@ -38,18 +41,37 @@ if [ -z "$ROOT_PASS" ]; then
   exit 1
 fi
 
+if [ -n "$AGE_PUBKEY" ] && ! command -v age >/dev/null 2>&1; then
+  echo "BACKUP_AGE_PUBLIC_KEY da duoc cau hinh nhung thieu binary age trong PATH." >&2
+  exit 1
+fi
+
 TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aiot-backup-XXXXXX")"
 ARCHIVE_BASE="mongo-${DB_NAME}-${TIMESTAMP}.archive.gz"
 DR_BASE="dr-bundle-${TIMESTAMP}.tar.gz"
 PARTIAL_ARCHIVE="$WORK_DIR/$ARCHIVE_BASE.partial"
 
+json_escape() {
+  local RAW="$1"
+  RAW="${RAW//\\/\\\\}"
+  RAW="${RAW//\"/\\\"}"
+  RAW="${RAW//$'\n'/\\n}"
+  RAW="${RAW//$'\r'/\\r}"
+  RAW="${RAW//$'\t'/\\t}"
+  printf '%s' "$RAW"
+}
+
 notify_webhook() {
   local STATUS="$1"
   local MESSAGE="$2"
   if [ -n "$ALERT_WEBHOOK" ] && command -v curl >/dev/null 2>&1; then
     local PAYLOAD
-    PAYLOAD="$(printf '{"service":"aiot-mongo-backup","status":"%s","db":"%s","timestamp":"%s","message":"%s"}' "$STATUS" "$DB_NAME" "$TIMESTAMP" "$MESSAGE")"
+    PAYLOAD="$(printf '{"service":"aiot-mongo-backup","status":"%s","db":"%s","timestamp":"%s","message":"%s"}' \
+      "$(json_escape "$STATUS")" \
+      "$(json_escape "$DB_NAME")" \
+      "$(json_escape "$TIMESTAMP")" \
+      "$(json_escape "$MESSAGE")")"
     curl -fsS -m 10 -X POST -H "Content-Type: application/json" -d "$PAYLOAD" "$ALERT_WEBHOOK" >/dev/null 2>&1 || true
   fi
 }
@@ -63,9 +85,6 @@ cleanup() {
   exit "$EXIT_CODE"
 }
 trap cleanup EXIT
-
-mkdir -p "$BACKUP_DIR"
-chmod 700 "$BACKUP_DIR"
 
 docker exec \
   -e MONGO_USER="$ROOT_USER" \
@@ -93,9 +112,12 @@ if [ -d deploy/certs/mqtt ]; then
   mkdir -p "$DR_STAGE/certs"
   cp -a deploy/certs/mqtt "$DR_STAGE/certs/mqtt"
 fi
+mkdir -p "$DR_STAGE/mosquitto"
+if [ -f mosquitto/config/acl.conf ]; then
+  cp mosquitto/config/acl.conf "$DR_STAGE/mosquitto/acl.conf"
+fi
 if docker ps --format '{{.Names}}' | grep -qx 'aiot_mosquitto'; then
-  mkdir -p "$DR_STAGE/mosquitto"
-  docker cp aiot_mosquitto:/mosquitto/data/password.txt "$DR_STAGE/mosquitto/password.txt" >/dev/null 2>&1 || true
+  docker cp aiot_mosquitto:/mosquitto/data/password.txt "$DR_STAGE/mosquitto/password.txt" >/dev/null
 fi
 tar -czf "$WORK_DIR/$DR_BASE" -C "$DR_STAGE" .
 gzip -t "$WORK_DIR/$DR_BASE"
@@ -109,7 +131,7 @@ encrypt_and_stage() {
   BASE_NAME="$(basename "$SRC_FILE")"
   local DEST_FILE=""
 
-  if [ -n "$AGE_PUBKEY" ] && command -v age >/dev/null 2>&1; then
+  if [ -n "$AGE_PUBKEY" ]; then
     DEST_FILE="$BACKUP_DIR/${BASE_NAME}.age"
     age -r "$AGE_PUBKEY" -o "${DEST_FILE}.partial" "$SRC_FILE"
     mv "${DEST_FILE}.partial" "$DEST_FILE"
@@ -163,7 +185,7 @@ if [ -n "$RCLONE_REMOTE" ]; then
   fi
 fi
 
-find "$BACKUP_DIR" -maxdepth 1 -type f \( -name "mongo-*.archive.gz*" -o -name "dr-bundle-*.tar.gz*" \) -mtime +"$RETENTION_DAYS" -delete
+find "$BACKUP_DIR" -maxdepth 1 -type f \( -name "mongo-*.archive.gz*" -o -name "dr-bundle-*.tar.gz*" -o -name "pre-restore-*.archive.gz*" \) -mtime +"$RETENTION_DAYS" -delete
 
 if [ -n "$HEALTHCHECK_URL" ] && command -v curl >/dev/null 2>&1; then
   curl -fsS -m 10 "$HEALTHCHECK_URL" >/dev/null 2>&1 || true

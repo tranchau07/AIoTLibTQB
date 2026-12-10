@@ -108,38 +108,56 @@ services:
         ACL_FILE="/mosquitto/data/acl.conf"
         mkdir -p /mosquitto/data
         touch "$$PASSWD_FILE"
-        sed -e "s|^user aiot_backend$$|user $${MQTT_USERNAME:-aiot_backend}|g" \
-            -e "s|^user admin$$|user $${MQTT_ADMIN_USERNAME:-admin}|g" \
-            /mosquitto/config/acl.conf > "$$ACL_FILE"
+        TMP_ACL="$$(mktemp /mosquitto/data/.mqacl.XXXXXX)"
+        awk -v backend_u="$${MQTT_USERNAME:-aiot_backend}" -v admin_u="$${MQTT_ADMIN_USERNAME:-admin}" '
+          $$0 == "user aiot_backend" { print "user " backend_u; next }
+          $$0 == "user admin" { print "user " admin_u; next }
+          { print }
+        ' /mosquitto/config/acl.conf > "$$TMP_ACL"
+        chmod 0700 "$$TMP_ACL"
+        mv "$$TMP_ACL" "$$ACL_FILE"
         upsert_mqtt_user() {
           U="$$1"
           P="$$2"
           TMP_IN="$$(mktemp /tmp/mqin.XXXXXX)"
-          TMP_OUT="$$(mktemp /tmp/mqout.XXXXXX)"
+          TMP_OUT="$$(mktemp /mosquitto/data/.mqout.XXXXXX)"
           printf '%s:%s\n' "$$U" "$$P" > "$$TMP_IN"
           chmod 0600 "$$TMP_IN"
           mosquitto_passwd -U "$$TMP_IN"
           awk -F: -v target="$$U" '$$1 != target' "$$PASSWD_FILE" > "$$TMP_OUT"
           cat "$$TMP_IN" >> "$$TMP_OUT"
+          chmod 0700 "$$TMP_OUT"
           mv "$$TMP_OUT" "$$PASSWD_FILE"
           rm -f "$$TMP_IN"
         }
+        remove_mqtt_user() {
+          U="$$1"
+          TMP_OUT="$$(mktemp /mosquitto/data/.mqout.XXXXXX)"
+          awk -F: -v target="$$U" '$$1 != target' "$$PASSWD_FILE" > "$$TMP_OUT"
+          chmod 0700 "$$TMP_OUT"
+          mv "$$TMP_OUT" "$$PASSWD_FILE"
+        }
         upsert_mqtt_user "$${MQTT_USERNAME:-aiot_backend}" "$${MQTT_PASSWORD:-CHANGE_ME_LOCAL_DEV_MQTT}"
         upsert_mqtt_user "$${MQTT_ADMIN_USERNAME:-admin}" "$${MQTT_ADMIN_PASSWORD:-CHANGE_ME_LOCAL_DEV_ADMIN}"
+        DEMO_DEVICES="ESP32_HALL_001_A ESP32_HALL_001_B ESP32_HALL_001_C ESP32_TQB_102_CAT ESP32S3_ZONE_A_001 ESP32_ROOM_101 ESP32_ROOM_102 ESP32_ROOM_102_B ESP32_STORAGE_201 ESP32_STORAGE_201_B ESP32_STORAGE_201_C ESP32_TQB_301_NW ESP32_TQB_301_NE ESP32_TQB_301_CTR ESP32_TQB_301_DOOR ESP32_TQB_302_QUIET ESP32_TQB_302_WIN ESP32_TQB_303_QUIET ESP32_TQB_306_ARC ESP32_TQB_401_WIN ESP32_TQB_401_CTR ESP32_TQB_402_SW ESP32_TQB_501_NE ESP32_TQB_501_CTR ESP32_TQB_506_GRP ESP32_TQB_508_GRP ESP32_TQB_509_GRP ESP32_TQB_510_GRP"
         if [ "$${SEED_DEMO_MQTT_DEVICES:-false}" = "true" ]; then
           DEV_PASS="$${MQTT_DEVICE_PASSWORD:-$${MQTT_PASSWORD:-CHANGE_ME_LOCAL_DEV_MQTT}}"
-          for DEV_ID in ESP32S3_ZONE_A_001 ESP32_ROOM_101 ESP32_ROOM_102 ESP32_ROOM_102_B ESP32_STORAGE_201 ESP32_STORAGE_201_B ESP32_STORAGE_201_C ESP32_HALL_001_A ESP32_HALL_001_B ESP32_HALL_001_C ESP32_TQB_301_NW ESP32_TQB_301_NE ESP32_TQB_301_CTR ESP32_TQB_301_DOOR ESP32_TQB_302_QUIET ESP32_TQB_302_WIN ESP32_TQB_303_QUIET ESP32_TQB_306_ARC ESP32_TQB_501_NE ESP32_TQB_501_CTR ESP32_TQB_506_GRP ESP32_TQB_508_GRP ESP32_TQB_509_GRP; do
+          for DEV_ID in $$DEMO_DEVICES; do
             upsert_mqtt_user "$$DEV_ID" "$$DEV_PASS"
+          done
+        else
+          for DEV_ID in $$DEMO_DEVICES; do
+            remove_mqtt_user "$$DEV_ID"
           done
         fi
         if [ -d /mosquitto/certs ] && [ -f /mosquitto/certs/server.crt ]; then
           mkdir -p /mosquitto/data/certs
+          rm -f /mosquitto/data/certs/ca.crt /mosquitto/data/certs/server.crt /mosquitto/data/certs/server.key
           cp /mosquitto/certs/ca.crt /mosquitto/certs/server.crt /mosquitto/certs/server.key /mosquitto/data/certs/
           chmod 0644 /mosquitto/data/certs/ca.crt /mosquitto/data/certs/server.crt
           chmod 0600 /mosquitto/data/certs/server.key
         fi
         chown -R mosquitto:mosquitto /mosquitto/data 2>/dev/null || true
-        chmod 0700 "$$PASSWD_FILE" "$$ACL_FILE"
         exec /usr/sbin/mosquitto -c "$${MQTT_CONFIG_FILE:-/mosquitto/config/mosquitto.conf}"
     environment:
       SEED_DEMO_MQTT_DEVICES: ${SEED_DEMO_MQTT_DEVICES:-false}
@@ -210,7 +228,7 @@ services:
     ports:
       - "8080:8080"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://localhost:8080/actuator/health || exit 1"]
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8080/actuator/health/liveness || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -292,6 +310,8 @@ services:
     environment:
       - MQTT_BROKER_URL=mqtt://mosquitto:1883
       - MQTT_PER_DEVICE_AUTH=${MQTT_PER_DEVICE_AUTH:-true}
+      - MQTT_USERNAME=${MQTT_USERNAME:-aiot_backend}
+      - MQTT_PASSWORD=${MQTT_PASSWORD:-CHANGE_ME_LOCAL_DEV_MQTT}
       - MQTT_DEVICE_PASSWORD=${MQTT_DEVICE_PASSWORD:-CHANGE_ME_LOCAL_DEV_DEVICE}
       - API_BASE_URL=http://backend:8080
       - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}

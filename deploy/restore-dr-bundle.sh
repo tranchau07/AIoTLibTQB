@@ -122,8 +122,18 @@ fi
 
 if [ -f "$EXTRACT_DIR/mosquitto/password.txt" ]; then
   if docker ps --format '{{.Names}}' | grep -qx 'aiot_mosquitto'; then
-    docker cp "$EXTRACT_DIR/mosquitto/password.txt" aiot_mosquitto:/mosquitto/data/password.txt
-    docker exec aiot_mosquitto sh -c 'chown mosquitto:mosquitto /mosquitto/data/password.txt && chmod 0700 /mosquitto/data/password.txt && kill -HUP 1'
+    docker exec -i aiot_mosquitto sh -c '
+      set -eu
+      umask 077
+      PW_FILE="/mosquitto/data/password.txt"
+      TMP_NEXT="$(mktemp /mosquitto/data/.mqrestore.XXXXXX)"
+      trap "rm -f \"$TMP_NEXT\"" EXIT INT TERM
+      cat > "$TMP_NEXT"
+      chmod 0700 "$TMP_NEXT"
+      chown mosquitto:mosquitto "$TMP_NEXT"
+      mv "$TMP_NEXT" "$PW_FILE"
+    ' < "$EXTRACT_DIR/mosquitto/password.txt"
+    docker kill --signal=HUP aiot_mosquitto >/dev/null
     echo "Da khoi phuc /mosquitto/data/password.txt va reload Mosquitto."
   else
     mkdir -p backups

@@ -2,9 +2,9 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   workflow_dispatch:
     inputs:
       skip_deploy:
@@ -129,7 +129,7 @@ jobs:
   build-and-push:
     name: Build & Push (${{ matrix.name }})
     needs: [secret-scan, backend-test, frontend-check, simulator-test]
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -189,7 +189,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push Docker image
+      - name: Build and push immutable SHA Docker image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: ${{ matrix.context }}
@@ -198,7 +198,6 @@ jobs:
           push: true
           tags: |
             ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.short_sha }}
-            ${{ steps.meta.outputs.image }}:latest
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -216,10 +215,16 @@ jobs:
           ignore-unfixed: true
           severity: CRITICAL,HIGH
 
+      - name: Promote verified image to latest tag
+        run: |
+          docker buildx imagetools create \
+            -t "${{ steps.meta.outputs.image }}:latest" \
+            "${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.short_sha }}"
+
   deploy-vps:
     name: Deploy to VPS via SSH
     needs: [build-and-push]
-    if: github.event_name != 'pull_request' && inputs.skip_deploy != true
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.skip_deploy != true
     runs-on: ubuntu-latest
     environment: production
     permissions:
@@ -315,6 +320,13 @@ jobs:
             exit 1
           fi
 
+          for CERT_FILE in deploy/certs/mqtt/ca.crt deploy/certs/mqtt/server.crt deploy/certs/mqtt/server.key; do
+            if [ ! -f "$CERT_FILE" ] || [ -d "$CERT_FILE" ]; then
+              echo "::error::Missing valid MQTT TLS certificate file: ${CERT_FILE}. Run deploy/generate-mqtt-certs.sh first."
+              exit 1
+            fi
+          done
+
           COMPOSE_CMD=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
           if [ "$ENABLE_SIM" = "true" ]; then
             export COMPOSE_PROFILES="simulator"
@@ -331,23 +343,35 @@ jobs:
           update_env_var() {
             local KEY="$1"
             local VAL="$2"
+            local TMP_ENV
+            umask 077
+            TMP_ENV="$(mktemp .env.tmp.XXXXXX)"
             if grep -q "^${KEY}=" .env; then
-              sed -i "s|^${KEY}=.*|${KEY}=${VAL}|" .env
+              awk -v key="$KEY" -v val="$VAL" '
+                index($0, key "=") == 1 { print key "=" val; next }
+                { print }
+              ' .env > "$TMP_ENV"
             else
-              printf '\n%s=%s\n' "$KEY" "$VAL" >> .env
+              cat .env > "$TMP_ENV"
+              printf '\n%s=%s\n' "$KEY" "$VAL" >> "$TMP_ENV"
             fi
+            chmod 600 "$TMP_ENV"
+            mv "$TMP_ENV" .env
           }
 
           rollback_release() {
-            if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$IMAGE_TAG" ]; then
+            if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$IMAGE_TAG" ] && [ "$PREV_TAG" != "latest" ]; then
               echo "::warning::Deployment verification failed. Rolling back IMAGE_TAG to ${PREV_TAG}."
               update_env_var "IMAGE_TAG" "$PREV_TAG"
               export IMAGE_TAG="$PREV_TAG"
+              "${COMPOSE_CMD[@]}" pull || true
               "${COMPOSE_CMD[@]}" up -d --no-build --remove-orphans || true
+            else
+              echo "::warning::Skipping automatic rollback because previous IMAGE_TAG (${PREV_TAG:-none}) is missing, unchanged, or mutable."
             fi
           }
 
-          update_env_var "GHCR_OWNER" "${OWNER_LOWER}"
+          update_env_var "GHCR_OWNER" "${GHCR_OWNER}"
           update_env_var "IMAGE_TAG" "${IMAGE_TAG}"
 
           export GHCR_OWNER IMAGE_TAG
@@ -373,7 +397,12 @@ jobs:
           bash deploy/ensure-mongo-schema.sh
           "${COMPOSE_CMD[@]}" up -d --no-build --remove-orphans
 
-          for SERVICE_CONTAINER in aiot_mongodb aiot_mosquitto aiot_backend aiot_frontend aiot_caddy; do
+          CHECK_CONTAINERS=(aiot_mongodb aiot_mosquitto aiot_backend aiot_frontend aiot_caddy)
+          if [ "$ENABLE_SIM" = "true" ]; then
+            CHECK_CONTAINERS+=(aiot_simulator)
+          fi
+
+          for SERVICE_CONTAINER in "${CHECK_CONTAINERS[@]}"; do
             echo "Waiting for ${SERVICE_CONTAINER} to become healthy..."
             READY=false
             for _ in $(seq 1 24); do
@@ -394,12 +423,23 @@ jobs:
           done
 
           if [ -n "$DOMAIN_VALUE" ]; then
-            PUBLIC_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "https://${DOMAIN_VALUE}/api/v1/public/rooms" || echo "000")"
-            ACTUATOR_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "https://${DOMAIN_VALUE}/actuator/health" || echo "000")"
-            PROM_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "https://${DOMAIN_VALUE}/actuator/prometheus" || echo "000")"
-            echo "HTTPS smoke check: /api/v1/public/rooms=${PUBLIC_STATUS}, /actuator/health=${ACTUATOR_STATUS}, /actuator/prometheus=${PROM_STATUS}"
-            if [ "$PUBLIC_STATUS" != "200" ] || [ "$ACTUATOR_STATUS" != "404" ] || [ "$PROM_STATUS" != "404" ]; then
-              echo "::error::HTTPS smoke check failed."
+            SMOKE_OK=false
+            PUBLIC_STATUS="000"
+            ACTUATOR_STATUS="000"
+            PROM_STATUS="000"
+            for ATTEMPT in $(seq 1 12); do
+              PUBLIC_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "https://${DOMAIN_VALUE}/api/v1/public/rooms" || echo "000")"
+              ACTUATOR_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "https://${DOMAIN_VALUE}/actuator/health" || echo "000")"
+              PROM_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "https://${DOMAIN_VALUE}/actuator/prometheus" || echo "000")"
+              echo "HTTPS smoke check (attempt ${ATTEMPT}/12): /api/v1/public/rooms=${PUBLIC_STATUS}, /actuator/health=${ACTUATOR_STATUS}, /actuator/prometheus=${PROM_STATUS}"
+              if [ "$PUBLIC_STATUS" = "200" ] && [ "$ACTUATOR_STATUS" = "404" ] && [ "$PROM_STATUS" = "404" ]; then
+                SMOKE_OK=true
+                break
+              fi
+              sleep 5
+            done
+            if [ "$SMOKE_OK" != "true" ]; then
+              echo "::error::HTTPS smoke check failed after 12 attempts."
               rollback_release
               exit 1
             fi

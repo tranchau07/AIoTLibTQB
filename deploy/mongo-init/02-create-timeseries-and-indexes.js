@@ -117,7 +117,11 @@ targetDb.rooms.createIndex({ floor: 1 }, { name: 'floor' });
 targetDb.room_furniture_layouts.createIndex({ roomId: 1 }, { name: 'roomId', unique: true });
 
 targetDb.users.createIndex({ username: 1 }, { name: 'username', unique: true });
-targetDb.users.createIndex({ 'roles.name': 1 }, { name: 'idx_user_roles_name' });
+const existingUserRoleIdx = targetDb.users.getIndexes().find((idx) => idx.name === 'idx_user_roles_name');
+if (existingUserRoleIdx && existingUserRoleIdx.key && existingUserRoleIdx.key['roles.name']) {
+  targetDb.users.dropIndex('idx_user_roles_name');
+}
+targetDb.users.createIndex({ 'roles._id': 1 }, { name: 'idx_user_roles_name' });
 targetDb.users.createIndex({ isActive: 1, assignedZones: 1 }, { name: 'idx_user_active_zones' });
 targetDb.users.createIndex({ email: 1 }, { name: 'email' });
 targetDb.users.createIndex({ createdAt: -1 }, { name: 'idx_user_created_desc' });

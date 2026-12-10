@@ -34,6 +34,9 @@ DB_NAME="${MONGO_DATABASE:-aiot_identity_db}"
 ROOT_USER="${MONGO_ROOT_USERNAME:-root}"
 ROOT_PASS="${MONGO_ROOT_PASSWORD:-}"
 BACKUP_DIR="${BACKUP_DIR:-$PWD/backups}"
+REQUIRE_ENCRYPTION="${BACKUP_REQUIRE_ENCRYPTION:-false}"
+REQUIRE_CHECKSUM="${BACKUP_REQUIRE_CHECKSUM:-false}"
+AGE_PUBKEY="${BACKUP_AGE_PUBLIC_KEY:-}"
 AGE_IDENTITY="${BACKUP_AGE_IDENTITY_FILE:-}"
 ENC_KEY="${BACKUP_ENCRYPTION_KEY:-}"
 
@@ -67,6 +70,12 @@ if [ -f "${INPUT_FILE}.sha256" ]; then
     cd "$(dirname "$INPUT_FILE")"
     sha256sum -c "$(basename "${INPUT_FILE}.sha256")"
   )
+else
+  echo "CANH BAO: Khong tim thay tep checksum ${INPUT_FILE}.sha256" >&2
+  if [ "$REQUIRE_CHECKSUM" = "true" ]; then
+    echo "BACKUP_REQUIRE_CHECKSUM=true: tu choi khoi phuc khi thieu tep .sha256" >&2
+    exit 1
+  fi
 fi
 
 PLAIN_ARCHIVE="$INPUT_FILE"
@@ -121,7 +130,8 @@ fi
 
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
-PRE_SNAPSHOT="$BACKUP_DIR/pre-restore-${DB_NAME}-$(date +%Y%m%d-%H%M%S).archive.gz"
+PRE_BASE="pre-restore-${DB_NAME}-$(date +%Y%m%d-%H%M%S).archive.gz"
+PRE_PLAIN="$WORK_DIR/$PRE_BASE"
 docker exec \
   -e MONGO_USER="$ROOT_USER" \
   -e MONGO_PWD="$ROOT_PASS" \
@@ -135,8 +145,41 @@ docker exec \
     printf "password: \"%s\"\n" "$ESCAPED_PWD" > "$CFG"
     chmod 600 "$CFG"
     mongodump --username "$MONGO_USER" --config "$CFG" --authenticationDatabase admin --db "$MONGO_DB" --archive --gzip --quiet
-  ' > "$PRE_SNAPSHOT"
-chmod 600 "$PRE_SNAPSHOT"
+  ' > "$PRE_PLAIN"
+gzip -t "$PRE_PLAIN"
+chmod 600 "$PRE_PLAIN"
+
+PRE_SNAPSHOT=""
+if [ -n "$AGE_PUBKEY" ]; then
+  if ! command -v age >/dev/null 2>&1; then
+    echo "BACKUP_AGE_PUBLIC_KEY da cau hinh nhung thieu binary age de ma hoa pre-restore snapshot." >&2
+    exit 1
+  fi
+  PRE_SNAPSHOT="$BACKUP_DIR/${PRE_BASE}.age"
+  age -r "$AGE_PUBKEY" -o "${PRE_SNAPSHOT}.partial" "$PRE_PLAIN"
+  mv "${PRE_SNAPSHOT}.partial" "$PRE_SNAPSHOT"
+  chmod 600 "$PRE_SNAPSHOT"
+elif [ -n "$ENC_KEY" ]; then
+  PRE_SNAPSHOT="$BACKUP_DIR/${PRE_BASE}.enc"
+  BACKUP_ENCRYPTION_KEY="$ENC_KEY" openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt \
+    -in "$PRE_PLAIN" -out "${PRE_SNAPSHOT}.partial" -pass env:BACKUP_ENCRYPTION_KEY
+  mv "${PRE_SNAPSHOT}.partial" "$PRE_SNAPSHOT"
+  chmod 600 "$PRE_SNAPSHOT"
+else
+  if [ "$REQUIRE_ENCRYPTION" = "true" ]; then
+    echo "BACKUP_REQUIRE_ENCRYPTION=true nhung khong co khoa ma hoa cho pre-restore snapshot." >&2
+    exit 1
+  fi
+  PRE_SNAPSHOT="$BACKUP_DIR/${PRE_BASE}"
+  mv "$PRE_PLAIN" "$PRE_SNAPSHOT"
+  chmod 600 "$PRE_SNAPSHOT"
+fi
+
+(
+  cd "$BACKUP_DIR"
+  sha256sum "$(basename "$PRE_SNAPSHOT")" > "$(basename "$PRE_SNAPSHOT").sha256"
+  chmod 600 "$(basename "$PRE_SNAPSHOT").sha256"
+)
 
 docker exec -i \
   -e MONGO_USER="$ROOT_USER" \
