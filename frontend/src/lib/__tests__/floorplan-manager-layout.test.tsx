@@ -572,18 +572,19 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
     expect(navVp.ty).toBe(minTy);
   });
 
-  it('TC-G1-07: ManagerSummaryStrip tổng hợp đúng 33 phòng, cảnh báo theo mức độ & tồn đọng lâu', () => {
+  it('TC-G1-07: ManagerSummaryStrip tổng hợp đúng 96 phòng, cảnh báo theo mức độ & tồn đọng lâu', () => {
     const nowMs = Date.UTC(2026, 10, 18, 9, 0, 0);
     const rooms: RoomResponse[] = TQB_ROOM_PRESETS.map((p) =>
       makeRoomFromPreset(p.code, `ROOM_${p.code}`)
     );
-    expect(rooms).toHaveLength(33);
+    expect(rooms).toHaveLength(96);
 
+    const goodCount = rooms.length - 7;
     const telMap: Record<string, TelemetryResponse> = {};
     rooms.forEach((r, idx) => {
       let score = 85;
-      if (idx >= 26 && idx < 30) score = 68;
-      if (idx >= 30) score = 48;
+      if (idx >= goodCount && idx < rooms.length - 3) score = 68;
+      if (idx >= rooms.length - 3) score = 48;
       telMap[r.id] = makeTelemetry(
         r.id,
         score,
@@ -594,7 +595,7 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
     const alerts: AlertResponse[] = [
       makeAlert({
         id: 'a-crit-overdue',
-        roomId: rooms[30].id,
+        roomId: rooms[rooms.length - 3].id,
         severity: 'CRITICAL',
         severityRank: 4,
         status: 'FIRING',
@@ -603,7 +604,7 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
       }),
       makeAlert({
         id: 'a-high-1',
-        roomId: rooms[31].id,
+        roomId: rooms[rooms.length - 2].id,
         severity: 'HIGH',
         severityRank: 3,
         status: 'FIRING',
@@ -612,7 +613,7 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
       }),
       makeAlert({
         id: 'a-high-2',
-        roomId: rooms[32].id,
+        roomId: rooms[rooms.length - 1].id,
         severity: 'HIGH',
         severityRank: 3,
         status: 'ACKNOWLEDGED',
@@ -628,11 +629,11 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
     expect(metrics.bySeverity.HIGH).toBe(2);
     expect(metrics.overdueCount).toBe(1);
     expect(metrics.roomCounts).toEqual({
-      GOOD: 26,
+      GOOD: goodCount,
       ATTENTION: 4,
       POOR: 3,
       NO_DATA: 0,
-      total: 33,
+      total: 96,
     });
 
     render(
@@ -651,7 +652,9 @@ describe('Giai đoạn 1: Layout Tối Đa Không Gian, ManagerSummaryStrip, Fit
     expect(screen.getByTestId('summary-filter-overdue')).toHaveTextContent(
       '1 Tồn đọng'
     );
-    expect(screen.getByTestId('summary-filter-good')).toHaveTextContent('26 Tốt');
+    expect(screen.getByTestId('summary-filter-good')).toHaveTextContent(
+      `${goodCount} Tốt`
+    );
     expect(screen.getByTestId('summary-filter-attention')).toHaveTextContent(
       '4 Lưu ý'
     );

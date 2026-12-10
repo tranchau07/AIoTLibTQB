@@ -53,7 +53,10 @@ export function getScenarioModifiers(scenarioName, device, stepIndex = 1, elapse
       const effectiveSec = elapsedSeconds > 0 ? elapsedSeconds : stepIndex * 5;
       const cycleSec = ((effectiveSec % 180) + 180) % 180;
       const wave = Math.sin((cycleSec / 30) * Math.PI);
-      const isCollaborativeZone = device?.zoneId === 'ZONE_B' || device?.zoneId === 'ZONE_HALL';
+      const isCollaborativeZone =
+        device?.zoneId === 'ZONE_B' ||
+        device?.zoneId === 'ZONE_HALL' ||
+        device?.demoSurge === true;
       const surgeActive = isCollaborativeZone && cycleSec >= 25 && cycleSec < 95;
       const criticalSpike = surgeActive && cycleSec >= 55 && cycleSec < 70;
 

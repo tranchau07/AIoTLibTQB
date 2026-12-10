@@ -45,11 +45,15 @@ public class RealtimePublisherImpl implements RealtimePublisher {
         if (roomRepository == null || roomId == null || roomId.isBlank()) {
             return true;
         }
-        return Boolean.TRUE.equals(publicRoomVisibilityCache.get(roomId, id ->
-                roomRepository.findById(id)
-                        .map(room -> room.getType() != RoomType.BOOK_STORAGE && !Boolean.FALSE.equals(room.getPublicVisible()))
-                        .orElse(false)
-        ));
+        Boolean cached = publicRoomVisibilityCache.getIfPresent(roomId);
+        if (cached != null) {
+            return cached;
+        }
+        boolean visible = roomRepository.findById(roomId)
+                .map(room -> room.getType() != RoomType.BOOK_STORAGE && !Boolean.FALSE.equals(room.getPublicVisible()))
+                .orElse(false);
+        publicRoomVisibilityCache.put(roomId, visible);
+        return visible;
     }
 
     @Override

@@ -401,4 +401,115 @@ class WaveCDomainAndTelemetryFixesTest {
         assertThat(pubFurniture.getResult().getUpdatedAt()).isNull();
         assertThat(pubFurniture.getResult().getItems()).extracting(FurnitureItemDoc::getId).containsExactly("d1");
     }
+
+    @Test
+    void tqb411ColumnsAndLibraryFurnitureLayoutPassGeometryValidator() throws Exception {
+        List<Point2D> cols411 = TqbPresetColumnsRegistry.getColumnsForRoomCode("TQB_411");
+        assertThat(cols411).hasSize(6);
+        assertThat(TqbPresetColumnsRegistry.getColumnsForRoomCode("TQB_601")).hasSize(6);
+        assertThat(TqbPresetColumnsRegistry.getColumnsForRoomCode("TQB_906")).hasSize(6);
+
+        java.nio.file.Path layoutPath = java.nio.file.Path.of("tools/iot-simulator/config/tqb-411-furniture.json");
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        com.fasterxml.jackson.databind.JsonNode root = mapper.readTree(layoutPath.toFile());
+        List<FurnitureItemDoc> items = mapper.convertValue(
+                root.get("items"),
+                new com.fasterxml.jackson.core.type.TypeReference<List<FurnitureItemDoc>>() {}
+        );
+        assertThat(items).hasSize(61);
+
+        List<Point2D> poly411 = List.of(
+                new Point2D(0.301, 0.008),
+                new Point2D(0.699, 0.008),
+                new Point2D(0.699, 0.320),
+                new Point2D(0.301, 0.320)
+        );
+        for (FurnitureItemDoc item : items) {
+            assertThat(FurnitureGeometryValidator.isFurnitureInsideRoom(item, poly411))
+                    .as("Item %s must lie inside TQB_411", item.getId())
+                    .isTrue();
+            assertThat(FurnitureGeometryValidator.doesFurnitureOverlapColumn(item, cols411))
+                    .as("Item %s must not overlap columns", item.getId())
+                    .isFalse();
+        }
+        for (int i = 0; i < items.size(); i++) {
+            for (int j = i + 1; j < items.size(); j++) {
+                assertThat(FurnitureGeometryValidator.doFurnitureItemsOverlap(items.get(i), items.get(j)))
+                        .as("Items %s and %s must not overlap", items.get(i).getId(), items.get(j).getId())
+                        .isFalse();
+            }
+        }
+    }
+
+    @Test
+    void roomCaches_allowConcurrentColdCacheDbLookupsWithoutHoldingSyncLock() throws Exception {
+        Room room411 = Room.builder()
+                .id("room-411")
+                .code("TQB_411")
+                .name("Phòng Đọc 411")
+                .type(RoomType.STUDY_ROOM)
+                .publicVisible(true)
+                .build();
+
+        java.util.concurrent.CountDownLatch comfortLatch = new java.util.concurrent.CountDownLatch(2);
+        RoomRepository comfortRepo = mock(RoomRepository.class);
+        when(comfortRepo.findById("room-411")).thenAnswer(inv -> {
+            comfortLatch.countDown();
+            assertThat(comfortLatch.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            return Optional.of(room411);
+        });
+        ComfortScoreService comfortSvc = new ComfortScoreService(comfortRepo);
+        try (var exec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var f1 = exec.submit(() -> comfortSvc.resolveRoomType("room-411"));
+            var f2 = exec.submit(() -> comfortSvc.resolveRoomType("room-411"));
+            assertThat(f1.get(3, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(RoomType.STUDY_ROOM);
+            assertThat(f2.get(3, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(RoomType.STUDY_ROOM);
+        }
+
+        java.util.concurrent.CountDownLatch ruleLatch = new java.util.concurrent.CountDownLatch(2);
+        RoomRepository ruleRepo = mock(RoomRepository.class);
+        when(ruleRepo.findById("room-411")).thenAnswer(inv -> {
+            ruleLatch.countDown();
+            assertThat(ruleLatch.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            return Optional.of(room411);
+        });
+        AlertRuleEngine ruleEngine = new AlertRuleEngine(
+                mock(com.example.AIoTLibTQB.repository.AlertRepository.class),
+                mock(RealtimePublisher.class),
+                Clock.systemUTC(),
+                ruleRepo,
+                null,
+                null,
+                null
+        );
+        try (var exec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var f1 = exec.submit(() -> ruleEngine.resolveRoomContext("room-411"));
+            var f2 = exec.submit(() -> ruleEngine.resolveRoomContext("room-411"));
+            assertThat(f1.get(3, java.util.concurrent.TimeUnit.SECONDS).roomType()).isEqualTo(RoomType.STUDY_ROOM);
+            assertThat(f2.get(3, java.util.concurrent.TimeUnit.SECONDS).roomType()).isEqualTo(RoomType.STUDY_ROOM);
+        }
+
+        java.util.concurrent.CountDownLatch pubLatch = new java.util.concurrent.CountDownLatch(2);
+        RoomRepository pubRepo = mock(RoomRepository.class);
+        when(pubRepo.findById("room-411")).thenAnswer(inv -> {
+            pubLatch.countDown();
+            assertThat(pubLatch.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            return Optional.of(room411);
+        });
+        org.springframework.messaging.simp.SimpMessagingTemplate stomp =
+                mock(org.springframework.messaging.simp.SimpMessagingTemplate.class);
+        RealtimePublisherImpl publisher = new RealtimePublisherImpl(stomp, pubRepo);
+        TelemetryResponse tel = TelemetryResponse.builder()
+                .id("t-411")
+                .timestamp(Instant.parse("2026-12-10T10:00:00Z"))
+                .build();
+        try (var exec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var f1 = exec.submit(() -> publisher.publishRoomTelemetry("room-411", tel));
+            var f2 = exec.submit(() -> publisher.publishRoomTelemetry("room-411", tel));
+            f1.get(3, java.util.concurrent.TimeUnit.SECONDS);
+            f2.get(3, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        verify(stomp, org.mockito.Mockito.times(2))
+                .convertAndSend(eq("/topic/public/rooms/room-411/telemetry"), any(Object.class));
+    }
 }

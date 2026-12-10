@@ -207,18 +207,24 @@ public class AlertRuleEngine {
         if (roomId == null || roomId.isBlank() || roomRepository == null) {
             return new RoomAlertContext(RoomType.STUDY_ROOM, RoomThresholdConfig.defaultFor(RoomType.STUDY_ROOM));
         }
-        return roomContextCache.get(roomId, id -> roomRepository.findById(id)
+        RoomAlertContext cached = roomContextCache.getIfPresent(roomId);
+        if (cached != null) {
+            return cached;
+        }
+        RoomAlertContext resolved = roomRepository.findById(roomId)
                 .map(room -> {
                     RoomThresholdConfig raw = room.getThresholds();
                     boolean hasExplicitHumidity = raw != null
                             && (raw.getHumidityMin() != null || raw.getHumidityMax() != null);
-                    explicitHumidityThresholdCache.put(id, hasExplicitHumidity);
+                    explicitHumidityThresholdCache.put(roomId, hasExplicitHumidity);
                     return RoomRuleMapper.fromRoom(room);
                 })
                 .orElseGet(() -> {
-                    explicitHumidityThresholdCache.put(id, false);
+                    explicitHumidityThresholdCache.put(roomId, false);
                     return new RoomAlertContext(RoomType.STUDY_ROOM, RoomThresholdConfig.defaultFor(RoomType.STUDY_ROOM));
-                }));
+                });
+        roomContextCache.put(roomId, resolved);
+        return resolved;
     }
 
     private boolean hasExplicitHumidityThresholds(String roomId) {

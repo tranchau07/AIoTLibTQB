@@ -1,12 +1,12 @@
 # Hướng Dẫn Kiểm Thử & Nghiệm Thu / Testing & Verification Guide
 
 > **Tình trạng kiểm chứng / Verified Test Totals:**
-> - **Backend Maven Tests:** `44` lớp kiểm thử / `396` test cases — **PASSED** (`./mvnw test -B`)
+> - **Backend Maven Tests:** `44` lớp kiểm thử / `398` test cases — **PASSED** (`./mvnw test -B`)
 > - **Frontend ESLint & Typecheck:** `npm run lint` & `npx tsc --noEmit` — **PASSED (0 errors)**
-> - **Frontend Vitest + A11y (`axe-core`):** `27` test files / `236` test cases — **PASSED** (`npm test`)
+> - **Frontend Vitest + A11y (`axe-core`):** `27` test files / `237` test cases — **PASSED** (`npm test`)
 > - **Frontend Production Build:** `next build` (`output: 'standalone'`) — **PASSED**
 > - **IoT Simulator Tests:** `12` unit tests — **PASSED** (`cd tools/iot-simulator && npm test`)
-> - **CI/CD Status:** Đã thiết lập pipeline GitHub Actions tại [`.github/workflows/ci-cd.yml`](../../.github/workflows/ci-cd.yml) — tự động chạy kiểm thử Backend (`./mvnw test -B`), Frontend (`lint`, `typecheck`, `vitest`, `next build`) và Simulator (`npm test`) trên mọi Pull Request & push `main`.
+> - **CI/CD Status:** Đã thiết lập pipeline GitHub Actions tại [`.github/workflows/ci-cd.yml`](../../.github/workflows/ci-cd.yml) — tự động chạy kiểm thử Backend (`./mvnw test -B`), Frontend (`lint`, `typecheck`, `vitest`, `next build`) và Simulator (`npm test`) trên mọi Pull Request & push `main`/`dev` (bước build & deploy khóa cứng trên `refs/heads/main`).
 
 ---
 
@@ -14,7 +14,7 @@
 
 ### Lệnh chạy / Commands
 ```bash
-# Chạy toàn bộ 44 test classes (396 tests)
+# Chạy toàn bộ 44 test classes (398 tests)
 ./mvnw test -B
 
 # Chạy một class cụ thể (ví dụ kiểm tra Alert hoặc Telemetry)
@@ -36,7 +36,7 @@
 cd frontend
 npm run lint         # Kiểm tra ESLint (0 lỗi / 0 cảnh báo)
 npm run typecheck    # Kiểm tra kiểu TypeScript nghiêm ngặt (tsc --noEmit)
-npm test             # Chạy 27 Vitest files / 236 tests
+npm test             # Chạy 27 Vitest files / 237 tests
 npm run build        # Kiểm tra đóng gói Next.js standalone cho Docker
 ```
 

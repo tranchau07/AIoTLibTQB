@@ -290,7 +290,7 @@ export default function KioskLobbyPage() {
 
   const kioskFloorOptions = useMemo(() => {
     const dbFloors = resolveDynamicFloors(rooms);
-    return dbFloors.length > 0 ? dbFloors : [1, 2, 3, 4, 5];
+    return dbFloors.length > 0 ? dbFloors : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   }, [rooms]);
 
   useEffect(() => {

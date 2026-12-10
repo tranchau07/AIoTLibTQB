@@ -39,6 +39,15 @@ public final class TqbPresetColumnsRegistry {
             new Point2D(0.5, 0.205)
     );
 
+    private static final List<Point2D> TQB_906_COLUMNS = List.of(
+            new Point2D(0.399, 0.422),
+            new Point2D(0.5, 0.422),
+            new Point2D(0.6, 0.422),
+            new Point2D(0.399, 0.655),
+            new Point2D(0.5, 0.655),
+            new Point2D(0.6, 0.655)
+    );
+
     private static final Map<String, List<Point2D>> COLUMNS_BY_CODE = Map.ofEntries(
             Map.entry("TQB_101", TQB_101_COLUMNS),
             Map.entry("ROOM_001", TQB_101_COLUMNS),
@@ -54,10 +63,26 @@ public final class TqbPresetColumnsRegistry {
             Map.entry("TQB_301", NORTH_HALL_COLUMNS),
             Map.entry("TQB_302", WEST_HALL_COLUMNS),
             Map.entry("TQB_303", EAST_HALL_COLUMNS),
+            Map.entry("TQB_411", NORTH_HALL_COLUMNS),
             Map.entry("TQB_401", NORTH_HALL_COLUMNS),
+            Map.entry("TQB_403", WEST_HALL_COLUMNS),
+            Map.entry("TQB_404", EAST_HALL_COLUMNS),
             Map.entry("TQB_501", NORTH_HALL_COLUMNS),
             Map.entry("TQB_502", WEST_HALL_COLUMNS),
-            Map.entry("TQB_503", EAST_HALL_COLUMNS)
+            Map.entry("TQB_503", EAST_HALL_COLUMNS),
+            Map.entry("TQB_601", NORTH_HALL_COLUMNS),
+            Map.entry("TQB_602", WEST_HALL_COLUMNS),
+            Map.entry("TQB_603", EAST_HALL_COLUMNS),
+            Map.entry("TQB_701", NORTH_HALL_COLUMNS),
+            Map.entry("TQB_702", WEST_HALL_COLUMNS),
+            Map.entry("TQB_703", EAST_HALL_COLUMNS),
+            Map.entry("TQB_801", NORTH_HALL_COLUMNS),
+            Map.entry("TQB_802", WEST_HALL_COLUMNS),
+            Map.entry("TQB_803", EAST_HALL_COLUMNS),
+            Map.entry("TQB_901", NORTH_HALL_COLUMNS),
+            Map.entry("TQB_902", WEST_HALL_COLUMNS),
+            Map.entry("TQB_903", EAST_HALL_COLUMNS),
+            Map.entry("TQB_906", TQB_906_COLUMNS)
     );
 
     private TqbPresetColumnsRegistry() {

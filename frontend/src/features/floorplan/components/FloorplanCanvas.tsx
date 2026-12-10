@@ -1172,7 +1172,7 @@ function FloorplanCanvasInner({
     ctx.translate(zoomViewport.tx, zoomViewport.ty);
     ctx.scale(zoomViewport.scale, zoomViewport.scale);
 
-    if (activeFloor >= 2) {
+    if (activeFloor >= 2 && activeFloor <= 5) {
       const atriumX = 0.312 * width;
       const atriumY = 0.405 * height;
       const atriumW = 0.376 * width;

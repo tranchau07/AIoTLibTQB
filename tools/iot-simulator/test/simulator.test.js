@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -230,31 +231,39 @@ test('parseCliArgs handles --create-only and --provision-strict and rejects unkn
   assert.throws(() => parseCliArgs(['--interval', '0.005'], {}), /Invalid --interval/);
 });
 
-test('[SIM-01] rooms.json uses canonical TQB codes, covers floors 1..5, and matches every device zone to its room zone', () => {
-  const roomByCode = new Map(roomsConfig.rooms.map((r) => [r.code, r]));
-  assert.ok(roomByCode.has('TQB_101'));
-  assert.ok(roomByCode.has('TQB_102'));
-  assert.ok(roomByCode.has('TQB_103'));
-  assert.ok(roomByCode.has('TQB_104'));
-  assert.ok(roomByCode.has('TQB_201'));
-  assert.ok(roomByCode.has('TQB_401'));
-  assert.ok(roomByCode.has('TQB_402'));
-  assert.ok(roomByCode.has('TQB_510'));
+test('[SIM-01] rooms.json seeds only demo room TQB_411 with 8 optimal sensors and valid library furniture layout', () => {
+  assert.equal(roomsConfig.rooms.length, 1);
+  const demoRoom = roomsConfig.rooms[0];
+  assert.equal(demoRoom.code, 'TQB_411');
+  assert.equal(demoRoom.floor, 4);
+  assert.equal(demoRoom.zoneId, 'ZONE_A');
+  assert.equal(demoRoom.publicVisible, true);
+  assert.equal(demoRoom.furnitureFile, 'tqb-411-furniture.json');
 
-  const floors = new Set(roomsConfig.rooms.map((r) => r.floor));
-  assert.deepEqual([...floors].sort((a, b) => a - b), [1, 2, 3, 4, 5]);
-
-  const devicesByRoom = new Map();
+  assert.equal(roomsConfig.devices.length, 8);
   for (const dev of roomsConfig.devices) {
-    const room = roomByCode.get(dev.roomCode);
-    assert.ok(room, `Missing room for device ${dev.hardwareId} (${dev.roomCode})`);
-    assert.equal(dev.zoneId, room.zoneId, `Zone mismatch for ${dev.hardwareId}`);
-    devicesByRoom.set(dev.roomCode, (devicesByRoom.get(dev.roomCode) || 0) + 1);
+    assert.equal(dev.roomCode, 'TQB_411');
+    assert.equal(dev.zoneId, demoRoom.zoneId, `Zone mismatch for ${dev.hardwareId}`);
+    assert.ok(dev.posX > 0.301 && dev.posX < 0.699, `Device ${dev.hardwareId} X out of room bounds`);
+    assert.ok(dev.posY > 0.008 && dev.posY < 0.320, `Device ${dev.hardwareId} Y out of room bounds`);
   }
-  for (const room of roomsConfig.rooms) {
-    assert.ok(room.zoneId, `Room ${room.code} missing zoneId`);
-    assert.ok((devicesByRoom.get(room.code) || 0) >= 1, `Room ${room.code} has no simulator device`);
-  }
+
+  const furniturePath = path.resolve(__dirname, '../config', demoRoom.furnitureFile);
+  const furniture = JSON.parse(fs.readFileSync(furniturePath, 'utf-8'));
+  assert.ok(Array.isArray(furniture.items) && furniture.items.length >= 50);
+  const iotNodes = furniture.items.filter((i) => i.typeId === 'IOT_NODE');
+  assert.equal(iotNodes.length, roomsConfig.devices.length);
+  const doors = furniture.items.filter((i) => i.typeId === 'DOOR');
+  assert.ok(doors.length >= 2);
+  const counters = furniture.items.filter((i) => i.typeId === 'COUNTER');
+  assert.ok(counters.length >= 1);
+  const shelves = furniture.items.filter((i) => i.typeId === 'BOOKSHELF');
+  assert.ok(shelves.length >= 4);
+
+  const surgeDev = roomsConfig.devices.find((d) => d.demoSurge === true);
+  assert.ok(surgeDev, 'Expected at least one demoSurge sensor in TQB_411');
+  const demoSurgeMod = getScenarioModifiers(SCENARIOS.DEMO, surgeDev, 10, 40);
+  assert.ok(demoSurgeMod.noiseAvgOffset >= 24.0);
 });
 
 test('[SIM-02..08] normalizeBrokerUrl, mold-risk, bad-payload 0..7, demo 180s cycle, quiet priority & distributed burst', async () => {

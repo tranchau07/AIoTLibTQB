@@ -175,13 +175,13 @@ async function main() {
 
   const devsRes = await api('GET', '/devices?page=0&size=200', adminToken);
   const devices = devsRes.json?.result?.content || [];
-  const zoneADev = devices.find((d) => d.zoneId === 'ZONE_A' && d.roomId);
-  const zoneBDev = devices.find((d) => d.zoneId === 'ZONE_B' && d.roomId);
+  let zoneADev = devices.find((d) => d.zoneId === 'ZONE_A' && d.roomId);
+  let zoneBDev = devices.find((d) => d.zoneId === 'ZONE_B' && d.roomId);
 
   const roomsRes = await api('GET', '/rooms?page=0&size=200', adminToken);
   const allRooms = roomsRes.json?.result?.content || [];
-  const publicRoom = allRooms.find((r) => r.type !== 'BOOK_STORAGE' && r.publicVisible !== false);
-  const privateStorageRoom = allRooms.find((r) => r.type === 'BOOK_STORAGE' || r.publicVisible === false);
+  let publicRoom = allRooms.find((r) => r.type !== 'BOOK_STORAGE' && r.publicVisible !== false);
+  let privateStorageRoom = allRooms.find((r) => r.type === 'BOOK_STORAGE' || r.publicVisible === false);
 
   const tempUsers = [
     { username: 'qa_stomp_lib', role: 'LIBRARIAN', zones: [] },
@@ -189,9 +189,56 @@ async function main() {
   ];
   const createdIds = [];
   const createdDeviceIds = [];
+  const createdRoomIds = [];
   const results = [];
 
   try {
+    if (!zoneADev) {
+      const rA = await api('POST', '/rooms', adminToken, {
+        code: `QA_STOMP_ZA_${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        name: 'QA STOMP Zone A Fixture',
+        floor: 4,
+        capacity: 30,
+        type: 'STUDY_ROOM',
+        zoneId: 'ZONE_A',
+        publicVisible: true,
+      });
+      if (rA.json?.result?.id) {
+        createdRoomIds.push(rA.json.result.id);
+        zoneADev = { roomId: rA.json.result.id, zoneId: 'ZONE_A' };
+        if (!publicRoom) publicRoom = rA.json.result;
+      }
+    }
+    if (!zoneBDev) {
+      const rB = await api('POST', '/rooms', adminToken, {
+        code: `QA_STOMP_ZB_${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        name: 'QA STOMP Zone B Fixture',
+        floor: 5,
+        capacity: 30,
+        type: 'STUDY_ROOM',
+        zoneId: 'ZONE_B',
+        publicVisible: true,
+      });
+      if (rB.json?.result?.id) {
+        createdRoomIds.push(rB.json.result.id);
+        zoneBDev = { roomId: rB.json.result.id, zoneId: 'ZONE_B' };
+      }
+    }
+    if (!privateStorageRoom) {
+      const rS = await api('POST', '/rooms', adminToken, {
+        code: `QA_STOMP_STO_${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        name: 'QA STOMP Book Storage Fixture',
+        floor: 1,
+        capacity: 15,
+        type: 'BOOK_STORAGE',
+        zoneId: 'ZONE_C',
+        publicVisible: false,
+      });
+      if (rS.json?.result?.id) {
+        createdRoomIds.push(rS.json.result.id);
+        privateStorageRoom = rS.json.result;
+      }
+    }
     for (const u of tempUsers) {
       if (existing[u.username]) {
         await api('DELETE', `/users/${existing[u.username]}`, adminToken);
@@ -277,6 +324,9 @@ async function main() {
   } finally {
     for (const id of createdDeviceIds) {
       await api('DELETE', `/devices/${id}`, adminToken);
+    }
+    for (const id of createdRoomIds) {
+      await api('DELETE', `/rooms/${id}`, adminToken);
     }
     for (const id of createdIds) {
       await api('DELETE', `/users/${id}`, adminToken);

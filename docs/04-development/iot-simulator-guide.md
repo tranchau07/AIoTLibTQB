@@ -6,9 +6,9 @@
 
 ## 1. Tổng Quan & Cấu Hình Phòng Mẫu / Overview & Sample Topology
 
-**[VI]** `tools/iot-simulator` mô phỏng luồng cảm biến độc lập tương thích 100% với **ESP32-S3 MQTT Contract**, đồng bộ tự động (idempotent) **`4` zones / `16` rooms (đủ Tầng 1–5) / `28` thiết bị** chuẩn bản vẽ AutoCAD Thư viện Tạ Quang Bửu từ [`config/rooms.json`](../../tools/iot-simulator/config/rooms.json) lên Backend rồi phát tín hiệu vật lý theo chu kỳ ngày đêm 24h múi giờ Việt Nam `UTC+7` (nhiễu Gauss Box-Muller + đột biến giờ cao điểm, bao gồm chỉ số `co2` theo `RoomType` qua [`signalModel.js`](../../tools/iot-simulator/src/signalModel.js)), đồng thời đăng ký `devices/{hardwareId}/command` để nhận lệnh `SET_LED_STATE` (hỗ trợ cả khóa `command`, `action` và `cmd`).
+**[VI]** `tools/iot-simulator` mô phỏng luồng cảm biến độc lập tương thích 100% với **ESP32-S3 MQTT Contract**, đồng bộ tự động (idempotent) **`4` zones / `1` phòng demo tiêu chuẩn `TQB_411` (Phòng Đọc Chuyên Ngành 411 — Tầng 4, `570.57 m²`, kèm bộ `61` món nội thất thư viện từ [`config/tqb-411-furniture.json`](../../tools/iot-simulator/config/tqb-411-furniture.json)) / `8` nút cảm biến tối ưu (`ESP32_TQB_411_*`, độ phủ `0%` điểm mù)** từ [`config/rooms.json`](../../tools/iot-simulator/config/rooms.json) lên Backend (trong khi `95` không gian kiến trúc còn lại trên 10 tầng hiển thị dạng preset trống cảm biến), rồi phát tín hiệu vật lý theo chu kỳ ngày đêm 24h múi giờ Việt Nam `UTC+7` (nhiễu Gauss Box-Muller + đột biến giờ cao điểm, bao gồm chỉ số `co2` theo `RoomType` qua [`signalModel.js`](../../tools/iot-simulator/src/signalModel.js)), đồng thời đăng ký `devices/{hardwareId}/command` để nhận lệnh `SET_LED_STATE` (hỗ trợ cả khóa `command`, `action` và `cmd`).
 
-**[EN]** `tools/iot-simulator` simulates hardware telemetry compliant with the ESP32-S3 MQTT specification, idempotently provisioning **`4` zones / `16` rooms (Floors 1–5) / `28` devices** from [`config/rooms.json`](../../tools/iot-simulator/config/rooms.json) and streaming diurnal (`Asia/Ho_Chi_Minh`, UTC+7) + Box-Muller Gaussian sensor waveforms (including room-type-aware `co2` via [`signalModel.js`](../../tools/iot-simulator/src/signalModel.js)), while subscribing to `devices/{hardwareId}/command` for `SET_LED_STATE` (accepting `command`, `action`, or `cmd`).
+**[EN]** `tools/iot-simulator` simulates hardware telemetry compliant with the ESP32-S3 MQTT specification, idempotently provisioning **`4` zones / `1` showcase demo room `TQB_411` (Floor 4 North Reading Hall, `570.57 m²`, with a `61`-item library furniture layout from [`config/tqb-411-furniture.json`](../../tools/iot-simulator/config/tqb-411-furniture.json)) / `8` optimal sensor nodes (`ESP32_TQB_411_*`, `0%` blindspot coverage)** from [`config/rooms.json`](../../tools/iot-simulator/config/rooms.json) (leaving the other `95` architectural room presets across Floors 1–10 unequipped), and streaming diurnal (`Asia/Ho_Chi_Minh`, UTC+7) + Box-Muller Gaussian sensor waveforms (including room-type-aware `co2` via [`signalModel.js`](../../tools/iot-simulator/src/signalModel.js)), while subscribing to `devices/{hardwareId}/command` for `SET_LED_STATE` (accepting `command`, `action`, or `cmd`).
 
 ### Cài đặt & Biến Môi trường ([`.env.example`](../../tools/iot-simulator/.env.example))
 ```bash
@@ -33,7 +33,7 @@ cp .env.example .env
 ## 2. Rào An Toàn & Provisioning / Safety Guard & Idempotent Provisioning
 
 - **Safety Guard ([`src/safety.js`](../../tools/iot-simulator/src/safety.js))**: Chặn mọi kết nối tới host không nằm trong allowlist `7` host nội bộ (`localhost`, `127.0.0.1`, `::1`, `0.0.0.0`, `host.docker.internal`, `mosquitto`, `backend` — **không** cho phép `*.local`) trừ khi truyền `--force-remote` hoặc `FORCE_REMOTE=true`.
-- **Idempotent Provisioning ([`src/provision.js`](../../tools/iot-simulator/src/provision.js))**: Lệnh `npm run provision` (hoặc thêm cờ `--provision`) tạo phân khu, phòng kèm `boundaryPolygon` / `RoomType` và thiết bị mẫu mà không tạo trùng lặp khi chạy lại.
+- **Idempotent Provisioning ([`src/provision.js`](../../tools/iot-simulator/src/provision.js))**: Lệnh `npm run provision` (hoặc thêm cờ `--provision`) tạo phân khu, phòng kèm `boundaryPolygon` / `structuralColumns` / `RoomType`, tự nạp layout nội thất (`PUT /api/v1/rooms/{id}/furniture` nếu phòng khai báo `furnitureFile` và chưa có nội thất) và đăng ký thiết bị mẫu mà không tạo trùng lặp khi chạy lại.
 
 ---
 
@@ -62,7 +62,7 @@ cp .env.example .env
 | `lwt` | Đóng socket đột ngột kích hoạt Mosquitto Last Will & Testament (tự dừng khi `duration=0`) | `node src/index.js --scenario lwt --devices 1` |
 | `bad-payload` | Gửi 8 biến thể lỗi (`250°C`/`999 dBA`, `{}` rỗng, `null`, giả mạo/thiếu `hardware_id`, timestamp 1970/tương lai, `is_replay` không timestamp) + raw malformed JSON | `node src/index.js --scenario bad-payload --devices 2 --duration 20 --interval 3` |
 | `burst` | Đẩy nhanh phân tán qua nhiều thiết bị (`>= 20` gói/thiết bị) kiểm tra `Semaphore(30)` & Conflation `500ms` | `node src/index.js --scenario burst --devices 5` |
-| `demo` | Chu kỳ 180s thực tế: duy trì ồn `> 68 dBA` liên tục 70s ở Zone B/Sảnh (`FIRING` + `WARN_PULSE`), xung `88.5 dBA` (`CRITICAL_BLINK`) rồi hạ ổn định (auto-resolve + `NORMAL`) | `node src/index.js --provision --scenario demo --speed 3` |
+| `demo` | Chu kỳ 180s thực tế: duy trì ồn `> 68 dBA` liên tục 70s ở Zone B/Sảnh hoặc thiết bị gắn cờ `demoSurge: true` (`ESP32_TQB_411_SCW`, `SE`) (`FIRING` + `WARN_PULSE`), xung `88.5 dBA` (`CRITICAL_BLINK`) rồi hạ ổn định (auto-resolve + `NORMAL`) | `node src/index.js --provision --scenario demo --speed 3` |
 
 ```bash
 # Chạy 12 unit test nội bộ của simulator / Run 12 simulator unit tests

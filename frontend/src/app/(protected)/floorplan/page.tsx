@@ -125,7 +125,7 @@ import type {
   TelemetryResponse,
 } from '@/types/api';
 
-const DEFAULT_FLOOR_OPTIONS = [1, 2, 3, 4, 5];
+const DEFAULT_FLOOR_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 const SEVERITY_RANK: Record<AlertSeverity, number> = {
   CRITICAL: 4,

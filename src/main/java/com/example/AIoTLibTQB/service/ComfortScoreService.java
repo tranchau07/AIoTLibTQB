@@ -36,9 +36,15 @@ public class ComfortScoreService {
         if (roomId == null || roomId.isBlank()) {
             return RoomType.STUDY_ROOM;
         }
-        return roomTypeCache.get(roomId, id -> roomRepository.findById(id)
+        RoomType cached = roomTypeCache.getIfPresent(roomId);
+        if (cached != null) {
+            return cached;
+        }
+        RoomType resolved = roomRepository.findById(roomId)
                 .map(r -> r.getType() != null ? r.getType() : RoomType.STUDY_ROOM)
-                .orElse(RoomType.STUDY_ROOM));
+                .orElse(RoomType.STUDY_ROOM);
+        roomTypeCache.put(roomId, resolved);
+        return resolved;
     }
 
     public void invalidateRoomTypeCache(String roomId) {

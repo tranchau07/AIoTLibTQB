@@ -390,8 +390,8 @@ describe('Bước 4 (Hạng Mục 9): Kiểm Thử Nghiệm Thu Tổng Thể 9.1
   });
 
   describe('9.1. Bảng Tiêu Chí Nghiệm Thu Tổng Thể (#1–#6)', () => {
-    it('Tiêu chí 9.1 #1: 33 phòng / 5 tầng hiển thị 0 cặp nhãn giao cắt ở 1366×768 & 1920×1080 tại mọi mức zoom chính (1.0x, 1.5x, 2.2x, 3.0x)', () => {
-      expect(TQB_ROOM_PRESETS).toHaveLength(33);
+    it('Tiêu chí 9.1 #1: 96 phòng / 10 tầng hiển thị 0 cặp nhãn giao cắt ở 1366×768 & 1920×1080 tại mọi mức zoom chính (1.0x, 1.5x, 2.2x, 3.0x)', () => {
+      expect(TQB_ROOM_PRESETS).toHaveLength(96);
 
       const viewports = [
         { width: 1366, height: 768 },
@@ -402,7 +402,7 @@ describe('Bước 4 (Hạng Mục 9): Kiểm Thử Nghiệm Thu Tổng Thể 9.1
       for (const vp of viewports) {
         for (const scale of scales) {
           const lod = getLodConfig('balanced', scale);
-          for (const floor of [1, 2, 3, 4, 5]) {
+          for (const floor of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
             const presets = getFloorRoomPresets(floor);
             expect(presets.length).toBeGreaterThan(0);
 
@@ -851,14 +851,14 @@ describe('Bước 4 (Hạng Mục 9): Kiểm Thử Nghiệm Thu Tổng Thể 9.1
       ).toHaveLength(0);
     });
 
-    it('Tiêu chí 9.1 #6: Khả năng mở rộng (Config-driven) — tiêm động Tầng 6, Phòng TQB_601 và nội thất SMART_POD tự động hiển thị mà không sửa code component', () => {
+    it('Tiêu chí 9.1 #6: Khả năng mở rộng (Config-driven) — tiêm động Tầng 11, Phòng TQB_1101 và nội thất SMART_POD tự động hiển thị mà không sửa code component', () => {
       installCanvas2DMock();
 
-      const customRoom601: RoomResponse = {
-        id: 'ROOM_TQB_601',
-        code: 'TQB_601',
-        name: 'Không gian Sáng tạo số Tầng 6',
-        floor: 6,
+      const customRoom1101: RoomResponse = {
+        id: 'ROOM_TQB_1101',
+        code: 'TQB_1101',
+        name: 'Không gian Sáng tạo số Tầng 11',
+        floor: 11,
         capacity: 48,
         type: 'STUDY_ROOM',
         targetComfortScore: 85,
@@ -890,33 +890,33 @@ describe('Bước 4 (Hạng Mục 9): Kiểm Thử Nghiệm Thu Tổng Thể 9.1
       const extendedCatalog = [...FURNITURE_CATALOG, customPodEntry];
 
       const treeNodes = buildBuildingFloorTree(
-        [...TQB_ROOM_PRESETS.map((p) => makeRoomFromPreset(p.code)), customRoom601],
-        { ROOM_TQB_601: makeTelemetry('ROOM_TQB_601', { score: 91 }) },
+        [...TQB_ROOM_PRESETS.map((p) => makeRoomFromPreset(p.code)), customRoom1101],
+        { ROOM_TQB_1101: makeTelemetry('ROOM_TQB_1101', { score: 91 }) },
         []
       );
-      expect(treeNodes.map((f) => f.floor)).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(treeNodes.map((f) => f.floor)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
 
       const onSelectFloor = vi.fn();
       const onSelectRoom = vi.fn();
       render(
         <FloorRoomTree
           treeNodes={treeNodes}
-          selectedFloor={6}
-          selectedRoomId="ROOM_TQB_601"
+          selectedFloor={11}
+          selectedRoomId="ROOM_TQB_1101"
           onSelectFloor={onSelectFloor}
           onSelectRoom={onSelectRoom}
         />
       );
-      expect(screen.getByTestId('tree-floor-6')).toHaveTextContent('Tầng 6');
-      expect(screen.getByTestId('tree-room-TQB_601')).toHaveTextContent(
-        'Không gian Sáng tạo số Tầng 6'
+      expect(screen.getByTestId('tree-floor-11')).toHaveTextContent('Tầng 11');
+      expect(screen.getByTestId('tree-room-TQB_1101')).toHaveTextContent(
+        'Không gian Sáng tạo số Tầng 11'
       );
 
       const committedItems: FurnitureItem[][] = [];
       render(
         <FurnitureLayerEditor
-          room={customRoom601}
-          roomPolygon={customRoom601.boundaryPolygon!}
+          room={customRoom1101}
+          roomPolygon={customRoom1101.boundaryPolygon!}
           catalog={extendedCatalog}
           items={[]}
           canUndo={false}
@@ -951,12 +951,12 @@ describe('Bước 4 (Hạng Mục 9): Kiểm Thử Nghiệm Thu Tổng Thể 9.1
       expect(placedPod.widthM).toBe(2.2);
       expect(placedPod.depthM).toBe(1.8);
       expect(
-        isFurnitureInsideRoom(placedPod, customRoom601.boundaryPolygon!)
+        isFurnitureInsideRoom(placedPod, customRoom1101.boundaryPolygon!)
       ).toBe(true);
       expect(
         validateFurnitureLayout(
           [placedPod],
-          customRoom601.boundaryPolygon!,
+          customRoom1101.boundaryPolygon!,
           extendedCatalog
         ).valid
       ).toBe(true);
@@ -991,7 +991,7 @@ describe('Bước 4 (Hạng Mục 9): Kiểm Thử Nghiệm Thu Tổng Thể 9.1
         []
       );
       expect(summary.totalOpenAlerts).toBe(0);
-      expect(summary.roomCounts.GOOD).toBe(33);
+      expect(summary.roomCounts.GOOD).toBe(TQB_ROOM_PRESETS.length);
       expect(summary.roomCounts.ATTENTION).toBe(0);
       expect(summary.roomCounts.POOR).toBe(0);
 
@@ -1007,7 +1007,7 @@ describe('Bước 4 (Hạng Mục 9): Kiểm Thử Nghiệm Thu Tổng Thể 9.1
         '0 Cảnh báo mở'
       );
       expect(screen.getByTestId('summary-filter-good')).toHaveTextContent(
-        '●33 Tốt'
+        `●${TQB_ROOM_PRESETS.length} Tốt`
       );
 
       const [r, g, b, a] = getContinuousMetricColor('comfortScore', 86);

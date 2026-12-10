@@ -142,8 +142,50 @@ def main():
         devices = devs_res.get("result", {}).get("content", []) if st_devs == 200 else []
         zone_a_dev = next((d for d in devices if d.get("zoneId") == "ZONE_A" and d.get("roomId")), None)
         zone_b_dev = next((d for d in devices if d.get("zoneId") == "ZONE_B" and d.get("roomId")), None)
-        if not zone_a_dev or not zone_b_dev:
-            raise RuntimeError(f"Expected seeded devices in ZONE_A and ZONE_B, got {len(devices)}")
+
+        def ensure_zone_fixture(zone_id, floor_num):
+            code = f"QA_FIX_{zone_id}_{secrets.token_hex(2).upper()}"
+            st_r, res_r = api_call(
+                "POST",
+                "/rooms",
+                admin_token,
+                {
+                    "code": code,
+                    "name": f"QA Fixture {zone_id}",
+                    "floor": floor_num,
+                    "capacity": 30,
+                    "type": "STUDY_ROOM",
+                    "zoneId": zone_id,
+                    "publicVisible": True,
+                },
+            )
+            if st_r not in (200, 201) or not res_r.get("result", {}).get("id"):
+                raise RuntimeError(f"Failed creating fixture room for {zone_id}: status={st_r} body={res_r}")
+            rid = res_r["result"]["id"]
+            temp_room_ids.append(rid)
+            hw = f"QA_FIX_DEV_{zone_id}_{secrets.token_hex(2).upper()}"
+            st_d, res_d = api_call(
+                "POST",
+                "/devices/register",
+                admin_token,
+                {
+                    "name": f"QA Fixture Device {zone_id}",
+                    "hardwareId": hw,
+                    "zoneId": zone_id,
+                    "roomId": rid,
+                    "deviceType": "SENSOR_NODE",
+                },
+            )
+            if st_d not in (200, 201) or not res_d.get("result", {}).get("id"):
+                raise RuntimeError(f"Failed creating fixture device for {zone_id}: status={st_d} body={res_d}")
+            did = res_d["result"]["id"]
+            temp_device_ids.append(did)
+            return {"id": did, "roomId": rid, "zoneId": zone_id, "hardwareId": hw}
+
+        if not zone_a_dev:
+            zone_a_dev = ensure_zone_fixture("ZONE_A", 4)
+        if not zone_b_dev:
+            zone_b_dev = ensure_zone_fixture("ZONE_B", 5)
         room_a_id = zone_a_dev["roomId"]
         room_b_id = zone_b_dev["roomId"]
 

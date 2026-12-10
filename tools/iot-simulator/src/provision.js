@@ -1,7 +1,25 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { env, roomsConfig } from './config.js';
 import { assertSafeTarget } from './safety.js';
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const CONFIG_DIR = path.resolve(__dirname, '../config');
 const FETCH_TIMEOUT_MS = 10000;
+
+function loadFurnitureItems(furnitureFile) {
+  if (!furnitureFile) {
+    return null;
+  }
+  const filePath = path.resolve(CONFIG_DIR, furnitureFile);
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Furniture config not found: ${furnitureFile}`);
+  }
+  const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+  return Array.isArray(raw?.items) ? raw.items : Array.isArray(raw) ? raw : [];
+}
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
   return fetch(url, {
@@ -186,6 +204,62 @@ export async function provisionInfrastructure(options = {}) {
       console.log(`[PROVISION] [CREATED] Room [${r.code}] "${r.name}" created successfully (id: ${createdRoom?.id}).`);
     } catch (err) {
       const msg = `Error creating room [${r.code}]: ${err.message}`;
+      console.error(`[PROVISION] ${msg}`);
+      failures.push(msg);
+    }
+  }
+
+  for (const r of roomsConfig.rooms) {
+    if (!r.furnitureFile) {
+      continue;
+    }
+    const targetRoom = roomMap.get(r.code);
+    if (!targetRoom?.id) {
+      continue;
+    }
+    try {
+      const desiredItems = loadFurnitureItems(r.furnitureFile);
+      if (!desiredItems || desiredItems.length === 0) {
+        continue;
+      }
+      const getRes = await fetchWithTimeout(`${baseUrl}/api/v1/rooms/${targetRoom.id}/furniture`, {
+        headers: authHeaders
+      });
+      if (!getRes.ok) {
+        const errText = await getRes.text();
+        const msg = `Failed to read furniture for room [${r.code}]: HTTP ${getRes.status} - ${errText}`;
+        console.error(`[PROVISION] ${msg}`);
+        failures.push(msg);
+        continue;
+      }
+      const currentBody = await getRes.json();
+      const currentItems = Array.isArray(currentBody?.result?.items) ? currentBody.result.items : [];
+      const currentVersion = typeof currentBody?.result?.version === 'number' ? currentBody.result.version : 0;
+
+      if (createOnly && currentItems.length > 0) {
+        console.log(`[PROVISION] Furniture for room [${r.code}] already populated (${currentItems.length} item(s), v${currentVersion}).`);
+        continue;
+      }
+
+      const putRes = await fetchWithTimeout(`${baseUrl}/api/v1/rooms/${targetRoom.id}/furniture`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({
+          expectedVersion: currentVersion,
+          items: desiredItems,
+          changeNote: `Seed standard library furniture layout (${desiredItems.length} items)`
+        })
+      });
+      if (!putRes.ok) {
+        const errText = await putRes.text();
+        const msg = `Failed to provision furniture for room [${r.code}]: HTTP ${putRes.status} - ${errText}`;
+        console.error(`[PROVISION] ${msg}`);
+        failures.push(msg);
+        continue;
+      }
+      console.log(`[PROVISION] [FURNITURE] Room [${r.code}] seeded with ${desiredItems.length} standard library item(s).`);
+    } catch (err) {
+      const msg = `Error provisioning furniture for room [${r.code}]: ${err.message}`;
       console.error(`[PROVISION] ${msg}`);
       failures.push(msg);
     }

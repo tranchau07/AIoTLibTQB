@@ -41,6 +41,8 @@ import {
   TQB_ROOM_PRESETS,
   buildPresetFallbackTelemetry,
   computeWayfindingPath,
+  getFloorCadSvgPath,
+  getFloorLandmarks,
   resolveRoomPreset,
   synthesizeAnonymousMicroZones,
 } from '@/config/tqb-floorplan-presets';
@@ -650,6 +652,60 @@ describe('8. TQB CAD 1:100 Floorplan Presets, 7-Layer Weather Palettes, Adaptive
     expect(wayfinding!.distanceMeters).toBeGreaterThan(0);
 
     expect(synthesizeAnonymousMicroZones(mockRoom, null)).toEqual([]);
+  });
+
+  it('covers all 10 floors with CAD SVGs, floor-scoped atrium landmarks, and zero-blindspot 8-sensor TQB_411 layout', () => {
+    expect(TQB_ROOM_PRESETS).toHaveLength(96);
+    expect(new Set(TQB_ROOM_PRESETS.map((p) => p.code)).size).toBe(96);
+
+    for (let floor = 1; floor <= 10; floor += 1) {
+      expect(getFloorCadSvgPath(floor)).toBe(`/floorplans/tqb-floor-${floor}.svg`);
+      expect(TQB_ROOM_PRESETS.some((p) => p.floor === floor)).toBe(true);
+
+      const landmarkIds = getFloorLandmarks(floor).map((lm) => lm.id);
+      expect(landmarkIds).toContain('WC_NW');
+      expect(landmarkIds).toContain('WC_NE');
+
+      if (floor >= 2 && floor <= 5) {
+        expect(landmarkIds).toContain('ATRIUM_VOID');
+      } else {
+        expect(landmarkIds).not.toContain('ATRIUM_VOID');
+      }
+    }
+
+    const preset411 = resolveRoomPreset({
+      code: 'TQB_411',
+      name: 'Phòng Đọc Chuyên Ngành 411',
+      floor: 4,
+    });
+    expect(preset411).not.toBeNull();
+    expect(preset411!.code).toBe('TQB_411');
+
+    const legacy401 = resolveRoomPreset({
+      code: 'TQB_401',
+      name: 'Phòng Đọc Chuyên Ngành 401',
+      floor: 4,
+    });
+    expect(legacy401?.code).toBe('TQB_411');
+
+    const tqb411Sensors = [
+      { x: 0.35, y: 0.082, value: 88, online: true },
+      { x: 0.45, y: 0.082, value: 88, online: true },
+      { x: 0.55, y: 0.082, value: 87, online: true },
+      { x: 0.65, y: 0.082, value: 88, online: true },
+      { x: 0.35, y: 0.242, value: 86, online: true },
+      { x: 0.45, y: 0.242, value: 85, online: true },
+      { x: 0.55, y: 0.242, value: 89, online: true },
+      { x: 0.65, y: 0.242, value: 86, online: true },
+    ];
+
+    for (const sensor of tqb411Sensors) {
+      expect(isPointInPolygon({ x: sensor.x, y: sensor.y }, preset411!.boundaryPolygon)).toBe(true);
+    }
+
+    const coverage = computeRoomBlindspotRatio(preset411!.boundaryPolygon, tqb411Sensors);
+    expect(coverage.blindspotRatio).toBe(0);
+    expect(coverage.isUnderCovered).toBe(false);
   });
 });
 
