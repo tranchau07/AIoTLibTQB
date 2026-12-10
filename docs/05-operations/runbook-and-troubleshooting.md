@@ -8,7 +8,9 @@
 
 | Endpoint | Quyền / Auth | Mục đích kiểm tra / Purpose |
 | :--- | :---: | :--- |
-| `GET /actuator/health` | Nội bộ container *(Caddy chặn `/actuator` & `/actuator/*` trả `404` ra Internet; chi tiết `when_authorized`)* | Trạng thái sống của Backend, kết nối MongoDB, đĩa và `MqttHealthIndicator` (kết nối MQTT Broker). |
+| `GET /actuator/health/liveness` | Nội bộ container *(Docker `HEALTHCHECK` dùng probe này)* | Trạng thái sống của tiến trình Spring Boot (không phụ thuộc Mosquitto để tránh false unhealthy khi broker khởi động lại). |
+| `GET /actuator/health/readiness` | Nội bộ container | Sẵn sàng tiếp nhận lưu lượng (gồm MongoDB + `MqttHealthIndicator`). |
+| `GET /actuator/health` | Nội bộ container *(Caddy chặn `/actuator` & `/actuator/*` trả `404` ra Internet; chi tiết `when_authorized`)* | Trạng thái tổng hợp Backend, MongoDB, đĩa và `MqttHealthIndicator`. |
 | `GET /actuator/info` | Nội bộ container *(chặn bởi Caddy ngoài Internet)* | Thông tin ứng dụng Spring Boot. |
 | `GET /actuator/metrics`, `/actuator/prometheus` | `ROLE_ADMIN` *(chỉ nội bộ / tunnel quản trị)* | Các bộ đếm JVM, heap, HTTP requests, Executor Virtual Threads và metric Prometheus. |
 
@@ -40,7 +42,7 @@ docker compose logs --tail=100 backend mosquitto
 ### Quy tắc gửi Email Cảnh báo SMTP (`AlertEmailNotificationService`)
 - Bật qua `ALERT_EMAIL_ENABLED=true` (kèm cấu hình `spring.mail.*`).
 - Gửi ngay `[KHẨN CẤP - CRITICAL]` khi phát sinh `CRITICAL`; nhắc `[LEO THANG - HIGH]` nếu cảnh báo `HIGH` vẫn `FIRING` quá `10 phút` chưa ACK (quét mỗi `60s`); gửi `[ĐÃ KHẮC PHỤC - RESOLVED]` khi đóng sự cố.
-- Áp dụng **cooldown mở sự cố `30 phút`/phòng** để chống spam; người nhận gồm mọi tài khoản active có email và quyền **`VIEW_ALL_ZONES`** (`ADMIN`, `LIBRARIAN`...) + user active được gán `assignedZones` khớp `alert.zoneId`.
+- Áp dụng **cooldown mở sự cố `30 phút`/phòng** để chống spam (sự cố `CRITICAL` luôn được gửi vượt qua cooldown của cảnh báo `HIGH`); người nhận gồm mọi tài khoản active có email và quyền **`VIEW_ALL_ZONES`** (`ADMIN`, `LIBRARIAN`...) hoặc có quyền `VIEW_ALERTS`/`ACKNOWLEDGE_ALERT` kèm `assignedZones` khớp `alert.zoneId`.
 
 ---
 

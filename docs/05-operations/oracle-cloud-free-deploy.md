@@ -100,7 +100,7 @@ cd ~/aiotlibtqb
 ```
 
 > [!NOTE]
-> Script `deploy/up.sh` tự động chờ MongoDB `healthy`, khởi tạo user `aiot_app` (`ensure-mongo-app-user.sh`) và tạo `@TimeSeries` `telemetry_records` (TTL 90 ngày) cùng toàn bộ 20 index (`ensure-mongo-schema.sh`). Nếu cần build trực tiếp trên máy chủ thay vì pull GHCR, truyền thêm cờ `./deploy/up.sh --local-build`.
+> Script `deploy/up.sh` tự động kiểm tra đủ chứng chỉ MQTTS (`deploy/certs/mqtt/{ca.crt,server.crt,server.key}`), chờ MongoDB `healthy`, khởi tạo user `aiot_app` (`ensure-mongo-app-user.sh`) và tạo `@TimeSeries` `telemetry_records` (TTL 90 ngày) cùng toàn bộ **31 index** (`ensure-mongo-schema.sh`). Nếu nâng cấp từ DB cũ chưa dùng TimeSeries, chạy trước `./deploy/migrate-telemetry-timeseries.sh`. Nếu cần build trực tiếp trên máy chủ thay vì pull GHCR, truyền thêm cờ `./deploy/up.sh --local-build`.
 
 Kiểm tra trạng thái các container và chứng chỉ HTTPS:
 ```bash
@@ -129,12 +129,13 @@ ls -lh backups/
 Cài lịch cron non-root hằng ngày (`02:00`, giữ `BACKUP_RETENTION_DAYS=7` ngày) kèm quay vòng log `logrotate`:
 ```bash
 ./deploy/install-backup-cron.sh
-crontab -l
+cat /etc/cron.d/aiot-mongo-backup
 ```
 
-### Khôi phục dữ liệu từ bản sao lưu đã mã hóa
+### Khôi phục dữ liệu từ bản sao lưu & DR bundle đã mã hóa
 ```bash
 cd ~/aiotlibtqb
+./deploy/restore-dr-bundle.sh backups/dr-bundle-<YYYYMMDD-HHMMSS>.tar.gz.enc
 ./deploy/restore-mongo.sh backups/mongo-aiot_identity_db-<YYYYMMDD-HHMMSS>.archive.gz.enc
 ```
 *(Nếu dùng `age`, truyền file `.archive.gz.age`; đặt `BACKUP_ENCRYPTION_KEY` khớp với lúc sao lưu trong `.env`.)*

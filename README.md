@@ -32,30 +32,31 @@
 | **IoT Broker** | Eclipse Mosquitto `2.0`, `spring-integration-mqtt`, Paho Client `1.2.5` (QoS 1, Per-device ACL `%u`) | [`mosquitto.conf`](./mosquitto/config/mosquitto.conf), [`acl.conf`](./mosquitto/config/acl.conf) |
 | **Realtime & Email** | Spring WebSocket STOMP (`/ws-aiot`), `@stomp/stompjs ^7.0.0`, `spring-boot-starter-mail` (JavaMailSender) | [`WebSocketConfig.java`](./src/main/java/com/example/AIoTLibTQB/configuration/WebSocketConfig.java), [`AlertEmailNotificationService.java`](./src/main/java/com/example/AIoTLibTQB/service/AlertEmailNotificationService.java) |
 | **Security & Auth** | Nimbus JOSE JWT `10.0.2` (HS512), Spring OAuth2 Resource Server, Bucket4j `8.10.1` + Caffeine, BCrypt(10) | [`SecurityConfig.java`](./src/main/java/com/example/AIoTLibTQB/configuration/SecurityConfig.java), [`RateLimitFilter.java`](./src/main/java/com/example/AIoTLibTQB/configuration/RateLimitFilter.java) |
-| **Frontend Core** | Next.js `^15.5.28` (`output: 'standalone'`), React `^19.0.0`, TypeScript `^5.6.3`, Tailwind CSS `^3.4.14` | [`frontend/package.json`](./frontend/package.json), [`frontend/next.config.ts`](./frontend/next.config.ts) |
-| **Frontend State & Viz** | `@tanstack/react-query ^5.59.0`, Zustand `^5.0.1`, Zod `^3.23.8`, HTML5 Canvas 2D HiDPI + AutoCAD SVG | [`FloorplanCanvas.tsx`](./frontend/src/features/floorplan/components/FloorplanCanvas.tsx) |
-| **Testing & A11y** | JUnit 5 / Mockito (`35` test classes, `312` tests); Vitest `^2.1.4`, Testing Library `^16.0.1`, `axe-core ^4.14.1` (`24` files, `209` tests); Simulator `node:test` (`8` tests) | [`src/test/`](./src/test), [`frontend/src/lib/__tests__/`](./frontend/src/lib/__tests__), [`tools/iot-simulator/test/`](./tools/iot-simulator/test) |
-| **Simulator & Tunnel** | Node.js `20-alpine` (`mqtt ^5.10.3`, `dotenv ^16.4.7`), Unified Gateway (`:4000`) + `cloudflared` | [`tools/iot-simulator/package.json`](./tools/iot-simulator/package.json), [`gateway.js`](./tools/cloudflared/gateway.js) |
+| **Frontend Core** | Next.js `^15.5.29` (`output: 'standalone'`), React `^19.0.0`, TypeScript `^5.6.3`, Tailwind CSS `^3.4.14` | [`frontend/package.json`](./frontend/package.json), [`frontend/next.config.ts`](./frontend/next.config.ts) |
+| **Frontend State & Viz** | `@tanstack/react-query ^5.59.0`, Zustand `^5.0.1`, HTML5 Canvas 2D HiDPI + AutoCAD SVG | [`FloorplanCanvas.tsx`](./frontend/src/features/floorplan/components/FloorplanCanvas.tsx) |
+| **Testing & A11y** | JUnit 5 / Mockito (`44` test classes, `396` tests); Vitest `^2.1.9`, Testing Library `^16.0.1`, `axe-core ^4.14.1` (`27` files, `236` tests); Simulator `node:test` (`12` tests) | [`src/test/`](./src/test), [`frontend/src/lib/__tests__/`](./frontend/src/lib/__tests__), [`tools/iot-simulator/test/`](./tools/iot-simulator/test) |
+| **Simulator & Tunnel** | Node.js `22-alpine` (`mqtt ^5.10.3`, `dotenv ^16.4.7`), Unified Gateway (`:4000`) + `cloudflared` | [`tools/iot-simulator/package.json`](./tools/iot-simulator/package.json), [`gateway.js`](./tools/cloudflared/gateway.js) |
 
 ---
 
 ## 4. Khởi Chạy Nhanh / Quick Start
 
-> **[VI]** Yêu cầu Docker Engine `24+` & Docker Compose `v2.20+` (chi tiết chạy dev native không Docker xem [Local Setup](./docs/04-development/local-setup.md)).  
-> **[EN]** Requires Docker Engine `24+` & Docker Compose `v2.20+` (for native non-Docker dev setup, see [Local Setup](./docs/04-development/local-setup.md)).
+> **[VI]** Yêu cầu Docker Engine `24+` & Docker Compose `v2.24+` (chi tiết chạy dev native không Docker xem [Local Setup](./docs/04-development/local-setup.md)).  
+> **[EN]** Requires Docker Engine `24+` & Docker Compose `v2.24+` (for native non-Docker dev setup, see [Local Setup](./docs/04-development/local-setup.md)).
 
 ```bash
 # 1. Sao chép cấu hình môi trường & thay các giá trị bí mật (đặc biệt JWT_SECRET >= 64 ký tự)
 #    Copy env template & replace placeholders (JWT_SECRET MUST be >= 64 chars for HS512)
 cp .env.example .env
 
-# 2. Khởi chạy toàn bộ 5 dịch vụ cốt lõi (mongodb, mosquitto, backend, frontend, simulator)
-#    Start all 5 core services (add --profile dev to also launch mongo-express on :8081)
-docker compose up -d --build
+# 2. Khởi chạy 4 dịch vụ cốt lõi (mongodb, mosquitto, backend, frontend) — thêm --profile simulator để bật bộ giả lập IoT
+#    Start core stack (add --profile simulator for IoT simulator, --profile dev for mongo-express on :8081)
+docker compose --profile simulator up -d --build
 
 # 3. Kiểm tra sức khỏe dịch vụ / Verify health checks
 docker compose ps
-curl http://localhost:8080/actuator/health
+curl http://localhost:8080/actuator/health/liveness
+curl http://localhost:8080/actuator/health/readiness
 ```
 
 - **Web Portal & Bản đồ nhiệt / Heatmap UI**: `http://localhost:3000` (tài khoản khởi tạo / seeded user: `admin` với mật khẩu `INITIAL_ADMIN_PASSWORD` trong `.env`)

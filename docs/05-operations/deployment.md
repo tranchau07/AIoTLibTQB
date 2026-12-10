@@ -6,19 +6,19 @@
 
 ## 1. Kiến Trúc Container & Giới Hạn Tài Nguyên / Docker Compose Topology & Resource Limits
 
-**[VI]** Hệ thống dùng Docker Compose gồm `5` dịch vụ chạy mặc định + `1` dịch vụ gỡ lỗi tùy chọn (`--profile dev` / `debug`), chuẩn hóa quay vòng log (`json-file`, `max-size: 10m`, `max-file: 3`), container non-root (`appuser`, `nextjs`, `node`) và JVM flag `-XX:+UseContainerSupport -XX:MaxRAMPercentage=60.0 -XX:MaxMetaspaceSize=160m -XX:+ExitOnOutOfMemoryError`.  
-**[EN]** The stack runs `5` default services + `1` optional debug UI (`--profile dev` / `debug`), enforcing `json-file` log rotation (`10m × 3`), non-root container users (`appuser`, `nextjs`, `node`), and container-aware JVM memory limits (`MaxRAMPercentage=60.0`, `MaxMetaspaceSize=160m`, `ExitOnOutOfMemoryError`).
+**[VI]** Hệ thống dùng Docker Compose gồm `4` dịch vụ chạy mặc định (`mongodb`, `mosquitto`, `backend`, `frontend`) + `2` dịch vụ tùy chọn theo profile (`--profile simulator` và `--profile dev` / `debug`), chuẩn hóa quay vòng log (`json-file`, `max-size: 10m`, `max-file: 3`), container non-root (`appuser`, `nextjs`, `node`) và JVM flag `-XX:+UseContainerSupport -XX:MaxRAMPercentage=60.0 -XX:MaxMetaspaceSize=160m -XX:+ExitOnOutOfMemoryError`.  
+**[EN]** The stack runs `4` default services (`mongodb`, `mosquitto`, `backend`, `frontend`) + `2` optional profile services (`--profile simulator` and `--profile dev` / `debug`), enforcing `json-file` log rotation (`10m × 3`), non-root container users (`appuser`, `nextjs`, `node`), and container-aware JVM memory limits (`MaxRAMPercentage=60.0`, `MaxMetaspaceSize=160m`, `ExitOnOutOfMemoryError`).
 
 | Service (`container_name`) | Base Image | CPU / RAM Limit | Volumes / Persistent Data | Healthcheck |
 | :--- | :--- | :---: | :--- | :--- |
 | **`mongodb`** (`aiot_mongodb`) | `mongo:8.0` (`--wiredTigerCacheSizeGB 0.4`) | `1.50 CPU` / `1024M` | `aiot_mongo_data` (`/data/db`) | `mongosh db.adminCommand('ping')` (10s) |
 | **`mongo-express`** *(profile `dev/debug`)* | `mongo-express:1.0.2` | `0.50 CPU` / `256M` | — | `nc -z 127.0.0.1 8081` (15s) |
-| **`mosquitto`** (`aiot_mosquitto`) | `eclipse-mosquitto:2.0` | `0.50 CPU` / `256M` | `aiot_mosquitto_data`, bind `mosquitto.conf` (dev) hoặc `mosquitto.prod.conf` + `certs/mqtt` (prod MQTTS `:8883`) & `acl.conf` | Dev: `mosquitto_sub $SYS/broker/version` (10s); Prod: `nc -z 127.0.0.1 1883 && nc -z 127.0.0.1 8883` |
-| **`backend`** (`aiot_backend`) | `eclipse-temurin:21-jre-alpine` | `1.50 CPU` / `1024M` | — | `wget http://localhost:8080/actuator/health` (10s) |
+| **`mosquitto`** (`aiot_mosquitto`) | `eclipse-mosquitto:2.0` | `0.50 CPU` / `256M` | `aiot_mosquitto_data`, bind `mosquitto.conf` (dev) hoặc `mosquitto.prod.conf` + `certs/mqtt` (prod MQTTS `:8883`) & `acl.conf` | Dev: `nc -z 127.0.0.1 1883` (10s); Prod: `nc -z 127.0.0.1 8883` (10s) |
+| **`backend`** (`aiot_backend`) | `eclipse-temurin:21-jre-alpine` | `1.50 CPU` / `1024M` | — | `wget http://localhost:8080/actuator/health/liveness` (10s) |
 | **`frontend`** (`aiot_frontend`) | `node:22-alpine` (Next standalone) | `1.00 CPU` / `512M` | — | `wget http://127.0.0.1:3000` (15s) |
-| **`simulator`** (`aiot_simulator`) | `node:22-alpine` | `0.50 CPU` / `256M` | — | `kill -0 1` (15s), chờ `backend` & `mosquitto` healthy |
+| **`simulator`** *(profile `simulator`)* | `node:22-alpine` (`tzdata`, `TZ=Asia/Ho_Chi_Minh`) | `0.50 CPU` / `256M` | — | `kill -0 1` (30s), chờ `backend` & `mosquitto` healthy |
 
-> **Lưu ý Mosquitto Provisioning & Bind Port:** [`docker-compose.yml`](../../docker-compose.yml) mặc định bind `"${MQTT_BIND_HOST:-127.0.0.1}:1883:1883"` (đặt `MQTT_BIND_HOST=0.0.0.0` chỉ khi test ESP32 trong LAN dev). Ở [`docker-compose.prod.yml`](../../docker-compose.prod.yml), Mosquitto khóa plaintext `:1883` trong loopback nội bộ container, chỉ mở **MQTTS TLS 1.2/1.3** trên `${MQTTS_BIND_HOST:-0.0.0.0}:8883:8883` và đặt `SEED_DEMO_MQTT_DEVICES=${SEED_DEMO_MQTT_DEVICES:-false}` (chỉ seed 23 node demo khi bật simulator). Khi gắn phần cứng thực địa mới, dùng [`deploy/mqtt-device-user.sh`](../../deploy/mqtt-device-user.sh) (`add`, `rotate`, `revoke --kick`, `list`).
+> **Lưu ý Mosquitto Provisioning & Bind Port:** [`docker-compose.yml`](../../docker-compose.yml) mặc định bind `"${MQTT_BIND_HOST:-127.0.0.1}:1883:1883"` (đặt `MQTT_BIND_HOST=0.0.0.0` chỉ khi test ESP32 trong LAN dev). Ở [`docker-compose.prod.yml`](../../docker-compose.prod.yml), Mosquitto khóa plaintext `:1883` trong loopback nội bộ container, chỉ mở **MQTTS TLS 1.2/1.3** trên `${MQTT_TLS_BIND_HOST:-0.0.0.0}:8883:8883` và đặt `SEED_DEMO_MQTT_DEVICES=${SEED_DEMO_MQTT_DEVICES:-false}` (tự dọn 28 tài khoản demo cũ khi `false`). Khi gắn phần cứng thực địa mới, dùng [`deploy/mqtt-device-user.sh`](../../deploy/mqtt-device-user.sh) (`add`, `rotate`, `revoke --kick`, `list`, hỗ trợ `--password-stdin`).
 
 ---
 
@@ -64,7 +64,7 @@
 [PR / Push main] ─► Secret Scan (Gitleaks) + CI (Backend ./mvnw test │ Frontend lint+typecheck+vitest+npm audit+build │ Simulator npm audit+npm test)
                         │
                         ▼ (chỉ trên push main hoặc workflow_dispatch; kiểm tra NEXT_PUBLIC_* không chứa localhost)
-                 Build & Push 3 Docker images đa kiến trúc (amd64/arm64) lên ghcr.io (:sha-<7> & :latest) + Trivy image scan
+                 Build & Push 3 Docker images đa kiến trúc (amd64/arm64) lên ghcr.io (:sha-<7>) -> Trivy image scan -> Promote :latest khi pass
                         │
                         ▼ (GitHub Environment: production; bỏ qua nếu chưa khai báo VPS_HOST / VPS_USER / VPS_SSH_KEY)
                  SSH Deploy lên VPS (StrictHostKeyChecking=yes, sync compose/deploy/mosquitto, backup image tag cũ,
@@ -114,7 +114,7 @@ Hệ thống đã có sẵn bộ cấu hình production một máy chủ (dùng 
 - **Reverse Proxy & HTTPS tự động**: [`docker-compose.prod.yml`](../../docker-compose.prod.yml) gỡ publish trực tiếp cổng `8080`/`3000` của backend/frontend và bổ sung dịch vụ **`caddy`** ([`deploy/Caddyfile`](../../deploy/Caddyfile)) phục vụ `80`/`443`, tự cấp chứng chỉ Let's Encrypt theo `DOMAIN`/`ACME_EMAIL`, chặn công khai `/actuator` & `/actuator/*` trả `404`, giới hạn `request_body max_size 1MB`, và định tuyến `/api/*`, `/ws-aiot`, `/ws-aiot/*` về `backend:8080`, phần còn lại về `frontend:3000`.
 - **Rate-Limit Trusted Proxy**: `caddy` được gán IP tĩnh `172.28.0.10` trên mạng `aiot_app_net` khớp với `SECURITY_RATE_LIMIT_TRUSTED_PROXIES=172.28.0.10/32` để bộ giới hạn tần suất đọc đúng IP thật từ `X-Forwarded-For`.
 - **Template, Secret & MQTTS TLS**: [`.env.production.example`](../../.env.production.example), [`deploy/generate-env.sh`](../../deploy/generate-env.sh) và [`deploy/generate-mqtt-certs.sh`](../../deploy/generate-mqtt-certs.sh) sinh ngẫu nhiên toàn bộ mật khẩu, `JWT_SECRET` (128 ký tự hex), `BACKUP_ENCRYPTION_KEY` và chứng chỉ MQTTS `:8883` (TLS 1.2/1.3).
-- **Sao lưu mã hóa & Khôi phục MongoDB + DR**: [`deploy/backup-mongo.sh`](../../deploy/backup-mongo.sh) (mã hóa AES-256-CBC/age, kèm DR bundle cho cấu hình/chứng chỉ Mosquitto, hỗ trợ đẩy offsite qua `BACKUP_RCLONE_REMOTE` và tự dọn theo `BACKUP_RETENTION_DAYS`), [`deploy/install-backup-cron.sh`](../../deploy/install-backup-cron.sh) (cài cron non-root + `logrotate`), và [`deploy/restore-mongo.sh`](../../deploy/restore-mongo.sh).
+- **Sao lưu mã hóa, Migration TimeSeries & Khôi phục DR**: [`deploy/backup-mongo.sh`](../../deploy/backup-mongo.sh) (mã hóa AES-256-CBC/age, kèm DR bundle cho `.env`, chứng chỉ MQTTS, `acl.conf` và `password.txt`, hỗ trợ đẩy offsite qua `BACKUP_RCLONE_REMOTE` và tự dọn theo `BACKUP_RETENTION_DAYS`), [`deploy/install-backup-cron.sh`](../../deploy/install-backup-cron.sh) (cài `/etc/cron.d/aiot-mongo-backup` non-root + `logrotate`), [`deploy/restore-mongo.sh`](../../deploy/restore-mongo.sh), [`deploy/restore-dr-bundle.sh`](../../deploy/restore-dr-bundle.sh) và [`deploy/migrate-telemetry-timeseries.sh`](../../deploy/migrate-telemetry-timeseries.sh).
 - **Hướng dẫn chi tiết từng bước cho Oracle Cloud**: xem [oracle-cloud-free-deploy.md](./oracle-cloud-free-deploy.md).
 
 ### Hạng mục nâng cao vẫn cần bổ sung khi vận hành quy mô lớn

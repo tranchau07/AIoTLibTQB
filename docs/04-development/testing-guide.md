@@ -1,12 +1,12 @@
 # Hướng Dẫn Kiểm Thử & Nghiệm Thu / Testing & Verification Guide
 
 > **Tình trạng kiểm chứng / Verified Test Totals:**
-> - **Backend Maven Tests:** `35` lớp kiểm thử / `312` test cases — **PASSED** (`./mvnw test`)
-> - **Frontend Typecheck:** `npx tsc --noEmit` — **PASSED (0 errors)**
-> - **Frontend Vitest + A11y (`axe-core`):** `24` test files / `209` test cases — **PASSED** (`npm test`)
+> - **Backend Maven Tests:** `44` lớp kiểm thử / `396` test cases — **PASSED** (`./mvnw test -B`)
+> - **Frontend ESLint & Typecheck:** `npm run lint` & `npx tsc --noEmit` — **PASSED (0 errors)**
+> - **Frontend Vitest + A11y (`axe-core`):** `27` test files / `236` test cases — **PASSED** (`npm test`)
 > - **Frontend Production Build:** `next build` (`output: 'standalone'`) — **PASSED**
-> - **IoT Simulator Tests:** `8` unit tests — **PASSED** (`cd tools/iot-simulator && npm test`)
-> - **CI/CD Status:** Đã thiết lập pipeline GitHub Actions tại [`.github/workflows/ci-cd.yml`](../../.github/workflows/ci-cd.yml) — tự động chạy kiểm thử Backend (`./mvnw test`), Frontend (`typecheck`, `vitest`, `next build`) và Simulator (`npm test`) trên mọi Pull Request & push `main`.
+> - **IoT Simulator Tests:** `12` unit tests — **PASSED** (`cd tools/iot-simulator && npm test`)
+> - **CI/CD Status:** Đã thiết lập pipeline GitHub Actions tại [`.github/workflows/ci-cd.yml`](../../.github/workflows/ci-cd.yml) — tự động chạy kiểm thử Backend (`./mvnw test -B`), Frontend (`lint`, `typecheck`, `vitest`, `next build`) và Simulator (`npm test`) trên mọi Pull Request & push `main`.
 
 ---
 
@@ -14,18 +14,18 @@
 
 ### Lệnh chạy / Commands
 ```bash
-# Chạy toàn bộ 35 test classes (312 tests)
-./mvnw test
+# Chạy toàn bộ 44 test classes (396 tests)
+./mvnw test -B
 
 # Chạy một class cụ thể (ví dụ kiểm tra Alert hoặc Telemetry)
 ./mvnw test -Dtest=AlertServiceTest
 ./mvnw test -Dtest=ZoneAccessServiceTest
 ```
 
-### Phân bổ 35 Lớp Kiểm Thử trong [`src/test/java/`](../../src/test/java/com/example/AIoTLibTQB)
-- **`configuration/` (`5` lớp)**: `ApplicationInitConfigTest`, `CustomJwtDecoderTest`, `JwtAuthenticationEntryPointTest`, `RateLimitFilterTest`, `StompChannelInterceptorTest`.
-- **`controller/`, `exception/` & `mapper/` (`8` lớp)**: `AlertControllerTest`, `PermissionControllerTest`, `PublicControllerTest`, `RoleControllerTest`, `TelemetryControllerTest`, `TelemetryOverviewTest`, `GlobalExceptionHandlerTest`, `UserMapperTest`.
-- **`service/` (`22` lớp)**: `AlertServiceTest`, `AlertEmailNotificationServiceTest`, `AuthenticationServiceTest`, `ComfortScoreServiceTest`, `DeviceMetadataCacheTest`, `DeviceServiceTest`, `DeviceWatchdogServiceTest`, `DiscoveredDeviceServiceTest`, `IntrospectServiceTest`, `LatestTelemetryCacheTest`, `MqttMessageDispatcherServiceTest`, `PermissionServiceTest`, `RealtimePublisherImplTest`, `RoleServiceTest`, `RoomFurnitureTest`, `RoomServiceTest`, `TelemetryConflationServiceTest`, `TelemetrySanitizerServiceTest`, `TelemetryServiceTest`, `UserServiceTest`, `ZoneAccessServiceTest` *(kèm `AlertRuleEngineConsistencyTest`)*.
+### Phân bổ 44 Lớp Kiểm Thử trong [`src/test/java/`](../../src/test/java/com/example/AIoTLibTQB)
+- **`configuration/`**: `ApplicationInitConfigTest`, `CustomJwtDecoderTest`, `JwtAuthenticationEntryPointTest`, `MqttHealthIndicatorTest`, `RateLimitFilterTest`, `StompChannelInterceptorTest`, `TraceIdFilterTest`...
+- **`controller/`, `exception/` & `mapper/`**: `AlertControllerTest`, `PermissionControllerTest`, `PublicControllerTest`, `RoleControllerTest`, `TelemetryControllerTest`, `TelemetryOverviewTest`, `GlobalExceptionHandlerTest`, `UserMapperTest`.
+- **`service/`**: `AlertServiceTest`, `AlertEmailNotificationServiceTest`, `AlertRuleEngineConsistencyTest`, `AuthenticationServiceTest`, `ComfortScoreServiceTest`, `DeviceMetadataCacheTest`, `DeviceServiceTest`, `DeviceWatchdogServiceTest`, `DiscoveredDeviceServiceTest`, `IntrospectServiceTest`, `LatestTelemetryCacheTest`, `MqttMessageDispatcherServiceTest`, `PermissionServiceTest`, `RealtimePublisherImplTest`, `RoleServiceTest`, `RoomFurnitureTest`, `RoomServiceTest`, `TelemetryConflationServiceTest`, `TelemetrySanitizerServiceTest`, `TelemetryServiceTest`, `UserServiceTest`, `ZoneAccessServiceTest`, `Phase3BackendFixesTest`, `WaveCDomainAndTelemetryFixesTest`...
 
 ---
 
@@ -34,12 +34,13 @@
 ### Lệnh chạy / Commands
 ```bash
 cd frontend
+npm run lint         # Kiểm tra ESLint (0 lỗi / 0 cảnh báo)
 npm run typecheck    # Kiểm tra kiểu TypeScript nghiêm ngặt (tsc --noEmit)
-npm test             # Chạy 24 Vitest files / 209 tests
+npm test             # Chạy 27 Vitest files / 236 tests
 npm run build        # Kiểm tra đóng gói Next.js standalone cho Docker
 ```
 
-### Danh mục 24 Test Files trong [`frontend/src/`](../../frontend/src)
+### Danh mục 27 Test Files trong [`frontend/src/`](../../frontend/src)
 0. `lib/rbac/__tests__/capabilities.test.ts` & `features/zones/__tests__/default-zone.test.ts` — Phân quyền thuần permission (`VIEW_ALL_ZONES`, `EDIT_FURNITURE`) & suy dẫn phân khu chuẩn (`defaultZoneForRoom`).
 1. `core-standard.test.ts` — Core HTTP envelope, RBAC `CapabilityMatrix`, error mapping, formatters, `8` lớp dữ liệu heatmap.
 2. `floorplan-manager-layout.test.tsx` — Bố cục max-space cho Quản lý, Dải tóm tắt lọc bản đồ, đồng bộ responsive.
@@ -51,14 +52,14 @@ npm run build        # Kiểm tra đóng gói Next.js standalone cho Docker
 8. `alert-display-unit.test.tsx`, `alert-map-workflow.test.tsx`, `alert-ux-polish.test.tsx`, `alert-zone-isolation.test.tsx` — Inspector Drawer, workflow 4 bước, phân quyền zone, `axe-core` A11y scan.
 9. `time-deeplink-export.test.tsx` — So sánh `-1h`, Playback, Typical Day, Deep Link 2 chiều, Export PNG/PDF.
 10. `step4-acceptance.test.tsx` — Bộ test nghiệm thu đầu-cuối (kết hợp kiểm toán `axe-core` A11y cho màn hình `/floorplan`).
-11. `i18n.test.ts`, `layout-streamline.test.tsx`, `phase5-pages.test.tsx`, `phase6-floorplan-kiosk.test.tsx`, `phase6-fixes-and-perf.test.tsx` *(gợi ý hành động 1 dòng, heatmap bitmap cache, bộ lọc `weak-wifi` RSSI, cách ly render `KioskClock`)*, `phase7-auxiliary-pages.test.tsx`, `room-creation.test.tsx`, `sensor-meter-coords.test.tsx`, `streamlined-alert-workflow.test.tsx`.
+11. `i18n.test.ts`, `layout-streamline.test.tsx`, `phase2c-wave-fixes.test.tsx`, `phase3-wave-fixes.test.tsx`, `phase5-pages.test.tsx`, `phase6-floorplan-kiosk.test.tsx`, `phase6-fixes-and-perf.test.tsx` *(gợi ý hành động 1 dòng, heatmap bitmap cache, bộ lọc `weak-wifi` RSSI, cách ly render `KioskClock`)*, `phase7-auxiliary-pages.test.tsx`, `room-creation.test.tsx`, `sensor-meter-coords.test.tsx`, `streamlined-alert-workflow.test.tsx`, `wave-d-fixes.test.tsx`.
 
 ---
 
 ## 3. Kiểm Thử Simulator & Nghiệm Thu Thực Địa / Simulator Tests & E2E Acceptance Criteria
 
 ```bash
-# Chạy 8 unit test của IoT Simulator
+# Chạy 12 unit test của IoT Simulator
 cd tools/iot-simulator && npm test
 ```
 

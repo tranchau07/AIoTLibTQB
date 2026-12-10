@@ -17,7 +17,16 @@
 
 ## 1. Quyết Định Phê Duyệt Go-Live (Executive Verdict)
 
-### TRẠNG THÁI: **`NO-GO`** (TỪ CHỐI TRIỂN KHAI PRODUCTION)
+> [!IMPORTANT]
+> **Cập nhật hậu khắc phục (`2026-12-10` — Post-Remediation Status cho repo `AIoTLibTQB`)**:
+> Toàn bộ 5 Wave khắc phục phần mềm & hạ tầng trong repo (`Wave A → Wave E`, xem chi tiết 5 mốc khóa tại [`COMPLETED_CHECKPOINTS.md`](./COMPLETED_CHECKPOINTS.md)) đã hoàn thành và kiểm chứng tự động:
+> - **Backend (Java 21)**: `44` test classes / `396/396` tests PASS (`./mvnw test -B`); tách `/actuator/health/liveness` & `/readiness`, sửa triệt để MQTT QoS 1 inflight/dedup/LWT & `SimpleAcknowledgment`, JWT `truncatedTo(SECONDS)` + instant eviction, Alert FSM/Workflow/Email/Snooze, Room/Device/Telemetry hybrid backfill & Public Kiosk staleness.
+> - **Frontend (Next.js 15 / Node 22)**: ESLint `0` lỗi, Vitest `27/27` file (`236/236` tests PASS), `next build` PASS (`17/17` route); khắc phục tách phiên Kiosk/Staff, STOMP reconnect/auth-cap, Floorplan/Kiosk/Alerts/Telemetry/Admin UX (giữ loại trừ `[MAP-01]` theo yêu cầu sản phẩm).
+> - **IoT Simulator, Gateway, DevOps & DR**: `12/12` simulator unit tests PASS (`16` phòng đủ 5 tầng / `28` thiết bị / `11` kịch bản gồm `mold-risk`), sửa `docker-compose.yml` (`chmod`-before-`chown` atomic), `deploy/mongo-init/02-create-timeseries-and-indexes.js` (`roles._id`), `deploy/mqtt-device-user.sh` (`add`/`rotate`/`revoke`/`list` + `docker kill --signal=HUP`), `deploy/up.sh`, `.github/workflows/ci-cd.yml` (sửa `GHCR_OWNER`, Trivy trước `:latest`), bổ sung `deploy/migrate-telemetry-timeseries.sh` & `deploy/restore-dr-bundle.sh`, cập nhật QA scripts & Postman Collection.
+> - **Live Docker Compose E2E (volume sạch)**: cả 5 container `Up (healthy)`, luồng telemetry MQTT thật vào MongoDB/Kiosk (`0` lỗi ack), `deploy/mqtt-device-user.sh` live PASS, `verify_rbac_matrix.py` `36/36` PASS, `verify_stomp_zones.mjs` `12/12` PASS.
+> - **Trạng thái hiện tại cho Phần mềm/Hạ tầng trong repo**: **`READY FOR STAGING / PILOT`** *(lưu ý: các hạng mục phần cứng ngoài repo `C:\Users\chautm\firmware` và bảng kiểm thử thực địa **M1–M7** bên dưới vẫn bắt buộc nghiệm thu trước khi Go-Live 24/7 toàn tòa nhà)*.
+
+### TRẠNG THÁI BAN ĐẦU (`2026-12-09`, Trước Khi Khắc Phục): **`NO-GO`** (TỪ CHỐI TRIỂN KHAI PRODUCTION)
 
 > **Lý do cốt lõi `[XÁC NHẬN]`**: Hệ thống đang tồn tại **`28` phát hiện `BLOCKER`** (quy về **`17` cụm nguyên nhân gốc độc lập** sau khi khử trùng lặp liên lớp) và **`48` phát hiện `HIGH`** trải đều trên cả **5/5 lớp kiến trúc** (`5/5` báo cáo thành phần đều ở trạng thái `NO-GO`). Ở trạng thái hiện tại, hệ thống **không thể build sạch Frontend (`FE-01`), không thể triển khai lên Oracle Cloud ARM64 (`INF-04`), không cho phép mạch ESP32 thật kết nối vào Broker (`FW-11`/`P-01`/`P-02`/`INF-02`), để mở lỗ hổng RCE qua HTTP OTA & AP Setup 24/7 (`FW-18`/`FW-19`/`P-03`), khiến mạch treo vĩnh viễn khi mất Wi-Fi >15 giây hoặc gặp lỗi (`FW-01`/`FW-02`/`FW-07`/`FW-08`/`P-05`), khởi chạy MongoDB Production với `0/20` index và tràn đĩa do mất TTL 90 ngày (`B-01`/`B-02`/`INF-03`), gãy hoàn toàn RateLimit (`B-03`/`INF-01`), và hiển thị sai dữ liệu cũ trên màn hình Kiosk/Sơ đồ tầng (`FE-02`..`FE-05`)**.
 
