@@ -1,6 +1,9 @@
 services:
   mongodb:
     ports: !reset []
+    environment:
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set in .env}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?MONGO_APP_PASSWORD must be set in .env}
 
   backend:
     ports: !reset []
@@ -8,6 +11,7 @@ services:
       - SPRING_PROFILES_ACTIVE=prod
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set in .env}
       - INITIAL_ADMIN_PASSWORD=${INITIAL_ADMIN_PASSWORD:?INITIAL_ADMIN_PASSWORD must be set in .env}
+      - MONGO_URI=mongodb://${MONGO_APP_USERNAME:-aiot_app}:${MONGO_APP_PASSWORD:?MONGO_APP_PASSWORD must be set in .env}@mongodb:27017/${MONGO_DATABASE:-aiot_identity_db}?authSource=${MONGO_APP_AUTH_SOURCE:-aiot_identity_db}&serverSelectionTimeoutMS=5000&connectTimeoutMS=5000&socketTimeoutMS=15000
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-https://${DOMAIN:-aiottqb.cv}}
       - SECURITY_RATE_LIMIT_TRUSTED_PROXIES=${SECURITY_RATE_LIMIT_TRUSTED_PROXIES:-172.28.0.10/32}
 
@@ -87,6 +91,10 @@ services:
           pids: 64
 
 volumes:
+  mongo_data:
+    name: aiot_tunnel_mongo_data
+  mosquitto_data:
+    name: aiot_tunnel_mosquitto_data
   caddy_tunnel_data:
     name: aiot_caddy_tunnel_data
   caddy_tunnel_config:
