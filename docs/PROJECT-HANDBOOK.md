@@ -2,8 +2,8 @@
 
 - **Dự án:** `AIoTLibTQB` — Hệ thống AIoT Giám sát Môi trường & Âm học Thời gian thực Thư viện Tạ Quang Bửu (ĐHBK Hà Nội)
 - **Nguồn trích xuất thực tế:**
-  - Repository chính: `C:\Users\chautm\AioT` (Backend Java 21 / Spring Boot 3.5.8, MongoDB 8.0, Mosquitto 2.0, Frontend Next.js 15.5.29 / React 19, Caddy 2, IoT Simulator Node.js 22, Deploy/Ops Scripts, CI/CD).
-  - Repository Firmware nhúng song hành: Bên trong repo `C:\Users\chautm\AioT`, thư mục mã nguồn nhúng C/C++ là **`[CHƯA CÓ TRONG REPO C:\Users\chautm\AioT]`** (repo chính chỉ chứa đặc tả giao thức `docs/03-technical-specs/iot-hardware-protocol.md` và bộ giả lập phần mềm `tools/iot-simulator/`). Toàn bộ mã nguồn Firmware ESP32-S3 thực tế (**`v1.3.0`**, ESP-IDF v4.4.8) của cùng hệ thống nằm tại repo song hành **`C:\Users\chautm\firmware`** (`main/*.c`, `main/*.h`, `partitions.csv`, `sdkconfig`, `BANG_BOM_CHI_TIET_MUA_LINH_KIEN_NODE_1.csv`) và được đối chiếu 1:1 kèm `file:line` trong Chương 1, 2, 4, 5, 6.
+  - Repository chính: `AIoTLibTQB` (Backend Java 21 / Spring Boot `3.5.16`, Tomcat `10.1.63`, Jackson `2.21.9`, MongoDB `8.0`, Mosquitto `2.0`, Frontend Next.js `15.5.29` / React `19`, Caddy `2`, Cloudflare Tunnel, IoT Simulator Node.js `22`, `15` Deploy/Ops Scripts, CI/CD).
+  - Repository Firmware nhúng song hành: Bên trong repo `AIoTLibTQB`, thư mục mã nguồn nhúng C/C++ là **`[CHƯA CÓ TRONG REPO AIoTLibTQB]`** (repo chính chỉ chứa đặc tả giao thức `docs/03-technical-specs/iot-hardware-protocol.md` và bộ giả lập phần mềm `tools/iot-simulator/`). Toàn bộ mã nguồn Firmware ESP32-S3 thực tế (**`v1.3.0`**, ESP-IDF v4.4.8) của cùng hệ thống nằm tại repo song hành **`firmware`** (`main/*.c`, `main/*.h`, `partitions.csv`, `sdkconfig`, `BANG_BOM_CHI_TIET_MUA_LINH_KIEN_NODE_1.csv`) và được đối chiếu 1:1 kèm `file:line` trong Chương 1, 2, 4, 5, 6.
 - **Nguyên tắc biên soạn:** 100% thông số, tên file, chân GPIO/I2C/I2S/ADC, topic MQTT, endpoint API/STOMP, biến môi trường, ngưỡng cảnh báo và tên trạng thái trích xuất trực tiếp từ mã nguồn thực tế; mọi hạng mục không tồn tại trong code được ghi rõ `[CHƯA CÓ TRONG REPO]`. Mọi giá trị mật khẩu/khóa bí mật được che bằng `***`.
 
 ---
@@ -18,37 +18,26 @@
 3. **Cảnh báo thông minh 2 tầng (Tại biên & Máy chủ) chống nhiễu:**
    - **Tầng biên (ESP32-S3):** Điều khiển 3 đèn LED PWM (`Xanh lá`, `Xanh dương`, `Đỏ 3Hz`, `Xanh ngọc Cyan`), loa I2S nhắc nhở (`1 kHz`, `160ms`, khóa lặp `30s`) và màn hình OLED 128×64 tại chỗ kể cả khi mất mạng.
    - **Tầng máy chủ (`AlertRuleEngine`):** Máy trạng thái FSM có cửa sổ chờ `PENDING` (`30s` môi trường / `60s` ồn tại phòng đọc & sảnh), phát hiện cụm 3 xung ồn đỉnh, gộp nhiều cảm biến thành 1 sự cố cấp phòng (`roomIncidentKey`), độ trễ hồi phục `HYSTERESIS_WINDOW = 60s` kèm vùng chết `deadband`, quy trình xử lý 4 bước (`NEW` → `ACKNOWLEDGED` → `IN_PROGRESS` → `RESOLVED`), tạm ẩn `Snooze` (mặc định `15 phút`), bắn lệnh ngược `SET_LED_STATE` xuống mạch và gửi Email leo thang (`AlertEmailNotificationService`).
-4. **Bản đồ mặt bằng CAD 2D tương tác 1:100 & Cổng Kiosk công khai:** 5 bản vẽ tầng SVG (`frontend/public/floorplans/tqb-floor-1.svg` .. `tqb-floor-5.svg`), 8 lớp nhiệt đồ nội suy không gian (`IDW` + khuếch tán `Gaussian`), trình tua lại lịch sử `Playback`, trình chỉnh sửa đa giác biên phòng & xếp nội thất kiểm tra va chạm `SAT OBB` (`FurnitureGeometryValidator.java`), và màn hình công khai `/kiosk` cho sinh viên tự tìm phòng yên tĩnh (ẩn hoàn toàn kho sách `BOOK_STORAGE` và thông số phần cứng).
-5. **Bảo mật & Phân quyền theo Phân khu (`RBAC` + `Zone ABAC`):** 7 vai trò chuẩn, 16 quyền hạn, xác thực JWT `HS512` xoay vòng refresh token (`RTR`), cô lập người dùng theo `assignedZones` trên cả REST API lẫn WebSocket STOMP (`ZoneAccessService.java`, `StompChannelInterceptor.java`), và cô lập MQTT theo từng `hardwareId` (`acl.conf` quy tắc `%u`).
+4. **Bản đồ mặt bằng CAD 2D tương tác 1:100 (10 tầng) & Cổng Kiosk công khai:** **10 bản vẽ tầng SVG** (`frontend/public/floorplans/tqb-floor-1.svg` .. `tqb-floor-10.svg`, **96 preset không gian**), 8 lớp nhiệt đồ nội suy không gian (`Gaussian RBF` + LRU 48 bitmap), thanh công cụ tối giản 1 hàng + chú giải đóng/mở (`[MAP-01]`), trình chỉnh sửa đa giác biên phòng & kéo đặt cảm biến theo mét thực, xếp nội thất kiểm tra va chạm `SAT OBB` (`FurnitureGeometryValidator.java`), và màn hình công khai `/kiosk` cho sinh viên tự tìm phòng yên tĩnh (ẩn hoàn toàn kho sách `BOOK_STORAGE` và thông số phần cứng).
+5. **Bảo mật & Phân quyền theo Phân khu (`RBAC` + `Zone ABAC`):** 7 vai trò chuẩn, 16 quyền hạn, xác thực JWT `HS512` xoay vòng refresh token (`RTR`), tách phiên nhân viên (`sessionStorage`) và Kiosk (`localStorage`), cô lập người dùng theo `assignedZones` trên cả REST API lẫn WebSocket STOMP (`ZoneAccessService.java`, `StompChannelInterceptor.java`, `StompSessionRegistry.java`), và cô lập MQTT theo từng `hardwareId` (`acl.conf` quy tắc `%u`).
 
-### 1.2. Danh sách 4 Phân khu (Zone), 14 Phòng/Khu vực & 23 Trạm đo Thư viện
-Định nghĩa phân khu nằm tại `src/main/resources/application.yaml:50-59`; danh mục 14 phòng và 23 trạm đo chuẩn hóa nằm tại `tools/iot-simulator/config/rooms.json:2-522`.
+### 1.2. Danh sách 4 Phân khu (Zone), 96 Preset Kiến trúc 10 Tầng & Cụm Demo Chuẩn `TQB_411` (8 Trạm đo)
+Định nghĩa 4 phân khu chuẩn nằm tại `src/main/resources/application.yaml:61-70`; cấu hình bộ giả lập mẫu hiện tại nằm tại `tools/iot-simulator/config/rooms.json` (kèm bố trí 61 món nội thất tại `tools/iot-simulator/config/tqb-411-furniture.json`), trong khi 96 preset mặt bằng 10 tầng được khai báo tại `frontend/src/config/tqb-floorplan-presets.ts` và `tqb-floorplan-presets-upper.ts`.
 
 #### A. Danh mục 4 Phân khu (`app.zone.definitions`)
-| Mã Zone | Tên phân khu | Phạm vi quản lý |
+| Mã Zone | Tên phân khu | Phạm vi áp dụng điển hình |
 | :--- | :--- | :--- |
-| `ZONE_A` | Khu Vực Học Tập Yên Tĩnh & Phòng Đọc Chính | Các phòng đọc lớn (`TQB_301`, `TQB_302`, `TQB_501`), kho sách cánh Tây (`ROOM_101`) |
-| `ZONE_B` | Khu Vực Thảo Luận Nhóm & Phòng Đọc Cánh Đông | Cụm phòng thảo luận nhóm Tầng 5 (`TQB_506`, `TQB_508`, `TQB_509`, `TQB_510`), phòng đọc Đông (`TQB_303`), kho sách Đông (`ROOM_102`) |
-| `ZONE_C` | Khu Lưu Trữ Đặc Biệt & Phòng Truyền Thống | Phòng Truyền thống & lưu trữ quý hiếm (`TQB_306`), Phòng Multimedia & mượn giáo trình Tầng 2 (`ROOM_201`) |
-| `ZONE_HALL` | Khu Vực Sảnh Lưu Thông & Dịch Vụ Bạn Đọc | Sảnh trung tâm & cửa từ kiểm soát Tầng 1 (`ROOM_001`) |
+| `ZONE_A` | Khu Vực Học Tập Yên Tĩnh & Phòng Đọc Chính | Phòng đọc chuyên ngành chuẩn demo **`TQB_411`** (Tầng 4) và các phòng đọc yên tĩnh cánh Bắc/Tây |
+| `ZONE_B` | Khu Vực Thảo Luận Nhóm & Phòng Đọc Cánh Đông | Cụm phòng thảo luận nhóm & phòng đọc cánh Đông |
+| `ZONE_C` | Khu Lưu Trữ Đặc Biệt & Phòng Truyền Thống | Các kho sách bảo quản (`BOOK_STORAGE`) & khu lưu trữ quý hiếm |
+| `ZONE_HALL` | Khu Vực Sảnh Lưu Thông & Dịch Vụ Bạn Đọc | Sảnh trung tâm & khu mượn trả (`CIRCULATION_HALL`) |
 
-#### B. Danh mục 14 Phòng/Khu vực & 23 Node ESP32-S3 (`tools/iot-simulator/config/rooms.json`)
-| Tầng | Mã phòng | Tên phòng / Khu vực | Loại phòng (`RoomType`) | Sức chứa | Mục tiêu LCS | Danh sách `hardwareId` (`firmwareVersion: 1.3.0`) |
+#### B. Cấu hình Demo Chuẩn Hiện Hành trong `tools/iot-simulator/config/rooms.json` (`1` Phòng · `8` Node ESP32-S3 · `61` Món Nội Thất)
+| Tầng | Mã phòng | Tên phòng / Khu vực | Loại phòng (`RoomType`) | Sức chứa | Mục tiêu LCS | Danh sách `8` `hardwareId` tối ưu `0%` điểm mù (`firmwareVersion: 1.3.0`) |
 | :---: | :--- | :--- | :--- | :---: | :---: | :--- |
-| 1 | `ROOM_001` | Sảnh Trung Tâm & Cửa Từ Kiểm Soát Tầng 1 (1448.37 m²) | `CIRCULATION_HALL` | 220 | 80.0 | `ESP32_HALL_001_A`, `ESP32_HALL_001_B`, `ESP32_HALL_001_C` |
-| 1 | `ROOM_101` | Kho Sách Tầng 1 - Cánh Tây (264.70 m²) | `BOOK_STORAGE` | 25 | 88.0 | `ESP32S3_ZONE_A_001`, `ESP32_ROOM_101` |
-| 1 | `ROOM_102` | Kho Sách Tầng 1 - Cánh Đông (264.70 m²) | `BOOK_STORAGE` | 25 | 88.0 | `ESP32_ROOM_102`, `ESP32_ROOM_102_B` |
-| 1 | `TQB_102` | Khu Nhập & Phân Loại Sách Đĩa (367.48 m²) | `BOOK_STORAGE` | 45 | 86.0 | *(chưa gán node mặc định trong `rooms.json`)* |
-| 2 | `ROOM_201` | Phòng Multimedia & Mượn Giáo Trình Tầng 2 (570.57 m²) | `STUDY_ROOM` | 180 | 86.0 | `ESP32_STORAGE_201`, `ESP32_STORAGE_201_B`, `ESP32_STORAGE_201_C` |
-| 3 | `TQB_301` | Phòng Đa Phương Tiện Multimedia 301 (570.57 m²) | `STUDY_ROOM` | 200 | 88.0 | `ESP32_TQB_301_NW`, `ESP32_TQB_301_NE`, `ESP32_TQB_301_CTR`, `ESP32_TQB_301_DOOR` |
-| 3 | `TQB_302` | Phòng Đọc Lớn Cánh Tây 302 (301.30 m²) | `STUDY_ROOM` | 120 | 86.0 | `ESP32_TQB_302_QUIET`, `ESP32_TQB_302_WIN` |
-| 3 | `TQB_303` | Phòng Đọc Lớn Cánh Đông 303 (301.30 m²) | `STUDY_ROOM` | 120 | 86.0 | `ESP32_TQB_303_QUIET` |
-| 3 | `TQB_306` | Phòng Truyền Thống & Lưu Trữ Quý Hiếm (225.0 m²) | `BOOK_STORAGE` | 60 | 92.0 | `ESP32_TQB_306_ARC` |
-| 5 | `TQB_501` | Phòng Đọc Chuyên Ngành Lớn 501 (570.57 m²) | `STUDY_ROOM` | 200 | 88.0 | `ESP32_TQB_501_NE`, `ESP32_TQB_501_CTR` |
-| 5 | `TQB_506` | Phòng Thảo Luận Nhóm 506 (37.74 m²) | `STUDY_ROOM` | 14 | 82.0 | `ESP32_TQB_506_GRP` |
-| 5 | `TQB_508` | Phòng Thảo Luận Nhóm 508 (25.97 m²) | `STUDY_ROOM` | 10 | 84.0 | `ESP32_TQB_508_GRP` |
-| 5 | `TQB_509` | Phòng Thảo Luận Nhóm 509 (41.47 m²) | `STUDY_ROOM` | 16 | 84.0 | `ESP32_TQB_509_GRP` |
-| 5 | `TQB_510` | Phòng Thảo Luận Nhóm 510 (25.97 m²) | `STUDY_ROOM` | 10 | 84.0 | *(chưa gán node mặc định trong `rooms.json`)* |
+| 4 | `TQB_411` *(kế thừa alias `TQB_401`)* | Phòng Đọc Chuyên Ngành 411 (`570.57 m²`, `6` cột kết cấu, `61` món nội thất gồm `8` `IOT_NODE`) | `STUDY_ROOM` (`ZONE_A`) | 200 | 88.0 | `ESP32_TQB_411_NW`, `ESP32_TQB_411_NCW`, `ESP32_TQB_411_NCE`, `ESP32_TQB_411_NE`, `ESP32_TQB_411_SW`, `ESP32_TQB_411_SCW` *(demoSurge)*, `ESP32_TQB_411_SCE`, `ESP32_TQB_411_SE` *(demoSurge)* |
+
+*(95 không gian kiến trúc còn lại từ Tầng 1 đến Tầng 10 hiển thị sẵn dạng preset CAD trống cảm biến trên giao diện để Quản trị viên tạo phòng và gắn mạch thực tế bất cứ lúc nào.)*
 
 ### 1.3. Toàn bộ Chỉ số Môi trường & Vận hành đang đo
 Trích từ `TelemetrySanitizerService.java:32-45`, `MqttMessageDispatcherService.java:553-558`, `ComfortScoreService.java:59-131` và `C:\Users\chautm\firmware\main\app_config.h:197-210`:
@@ -71,23 +60,23 @@ Trích từ `TelemetrySanitizerService.java:32-45`, `MqttMessageDispatcherServic
 ### 1.4. Bản đồ Thư mục & Vai trò từng Module (Tra cứu nhanh khi cần sửa code)
 | Khi cần sửa / tìm... | Mở đúng thư mục hoặc tệp | Vai trò thực tế |
 | :--- | :--- | :--- |
-| Bảo mật, JWT, CORS, MQTT, WebSocket, Seed Role/Admin | `src/main/java/com/example/AIoTLibTQB/configuration/` | 11 lớp cấu hình (`SecurityConfig`, `RateLimitFilter`, `MqttConfig`, `WebSocketConfig`, `StompChannelInterceptor`, `ApplicationInitConfig`, `ZoneProperties`...). |
-| REST API Endpoints (`/api/v1/*`) | `src/main/java/com/example/AIoTLibTQB/controller/` | 10 REST Controllers (`Authentication`, `User`, `Role`, `Permission`, `Zone`, `Room`, `Device`, `Telemetry`, `Alert`, `Public`). |
-| Schema MongoDB, TTL & Indexes | `src/main/java/com/example/AIoTLibTQB/document/` & `repository/` | 9 `@Document` collections + 10 embedded sub-documents và 9 `MongoRepository`. |
+| Bảo mật, JWT, CORS, MQTT, WebSocket, Seed Role/Admin | `src/main/java/com/example/AIoTLibTQB/configuration/` | **18** lớp cấu hình (`SecurityConfig`, `TraceIdFilter`, `RequestBodySizeLimitFilter`, `RateLimitFilter`, `RateLimitProperties`, `MqttConfig`, `MqttHealthIndicator`, `WebSocketConfig`, `StompChannelInterceptor`, `StompSessionRegistry`, `MongoTimeSeriesInitConfig`, `AsyncConfig`, `ApplicationInitConfig`, `ZoneProperties`...). |
+| REST API Endpoints (`/api/v1/*`) | `src/main/java/com/example/AIoTLibTQB/controller/` | **10** REST Controllers (`56` handler methods: `Authentication`, `User`, `Role`, `Permission`, `Zone`, `Room`, `Device`, `Telemetry`, `Alert`, `Public`). |
+| Schema MongoDB, TTL & Indexes | `src/main/java/com/example/AIoTLibTQB/document/` & `repository/` | **11** `@Document` collections (gồm `telemetry_hourly` 1y & `telemetry_daily` 5y) + `10` embedded sub-documents (`21` lớp) và `9` `MongoRepository`. |
 | Contract JSON MQTT & Request/Response DTO | `src/main/java/com/example/AIoTLibTQB/dto/` | `dto/mqtt/` (`TelemetryPayload`, `StatusPayload`, `DeviceCommandPayload`), `dto/request/` (19), `dto/response/` (19). |
-| Trạng thái, Quyền, Vai trò, Mã lỗi (`53` mã) | `src/main/java/com/example/AIoTLibTQB/enums/` & `exception/` | `AlertSeverity`, `AlertStatus`, `AlertType`, `AlertWorkflowStatus`, `ErrorCode`, `Permission`, `Role`, `RoomType`, `GlobalExceptionHandler`. |
-| Luồng xử lý Telemetry, LCS, FSM Cảnh báo, Watchdog, LED | `src/main/java/com/example/AIoTLibTQB/service/` | 30 lớp dịch vụ lõi (`MqttMessageDispatcherService`, `TelemetrySanitizerService`, `ComfortScoreService`, `AlertRuleEngine`, `DeviceWatchdogService`, `DeviceCommandPublisherImpl`, `TelemetryConflationService`, `ZoneAccessService`...). |
-| Cấu hình Spring & biến môi trường Backend | `src/main/resources/application.yaml`, `application-prod.yaml` | Mongo URI timeout, JWT, CORS, MQTT/MQTTS, Zone definitions, Alert Email. |
+| Trạng thái, Quyền, Vai trò, Mã lỗi (**60** mã) | `src/main/java/com/example/AIoTLibTQB/enums/` & `exception/` | `AlertSeverity`, `AlertStatus`, `AlertType`, `AlertWorkflowStatus`, `ErrorCode` (`60`), `Permission` (`16`), `Role` (`7`), `RoomType` (`3`), `GlobalExceptionHandler`. |
+| Luồng xử lý Telemetry, LCS, FSM Cảnh báo, Rollup, Watchdog, LED | `src/main/java/com/example/AIoTLibTQB/service/` | **31** lớp dịch vụ lõi (`MqttMessageDispatcherService`, `TelemetrySanitizerService`, `ComfortScoreService`, `TelemetryRollupService`, `TqbPresetColumnsRegistry`, `AlertRuleEngine`, `DeviceWatchdogService`, `DeviceCommandPublisherImpl`, `TelemetryConflationService`, `ZoneAccessService`...). |
+| Cấu hình Spring & biến môi trường Backend | `src/main/resources/application.yaml`, `application-prod.yaml`, `logback-spring.xml` | Mongo URI timeout, JWT, CORS, MQTT/MQTTS, Zone definitions, Alert Email, Actuator liveness/readiness, Logback JSON prod. |
 | Giao diện 17 trang Web (Public & Protected) | `frontend/src/app/` | 3 trang công khai (`/`, `/login`, `/kiosk`) và 14 trang cần đăng nhập dưới `(protected)/`. |
-| Khung ứng dụng, Sidebar RBAC, Chuông cảnh báo, UI Kit | `frontend/src/components/` | `layout/AppShell.tsx` và bộ 10 UI primitives trong `ui/`. |
-| Ngưỡng màu UI, Cấu hình HMI, Bảng màu thiết kế | `frontend/src/config/` & `frontend/src/styles/tokens.css` | `thresholds.ts`, `floorplan-hmi.config.ts`, `furniture-catalog.ts`, `tqb-floorplan-presets.ts`. |
+| Khung ứng dụng, Sidebar RBAC, Chuông cảnh báo, UI Kit | `frontend/src/components/` | `layout/AppShell.tsx` và **9** tệp UI primitives trong `ui/`. |
+| Ngưỡng màu UI, Cấu hình HMI, Bảng màu thiết kế | `frontend/src/config/` & `frontend/src/styles/tokens.css` | `thresholds.ts`, `floorplan-hmi.config.ts`, `furniture-catalog.ts` (`8` loại), `tqb-floorplan-presets.ts` & `tqb-floorplan-presets-upper.ts` (`96` presets). |
 | Nghiệp vụ Frontend theo miền (API, Queries, Components) | `frontend/src/features/` | 8 domain slices: `alerts`, `auth`, `devices`, `floorplan`, `iam`, `rooms`, `telemetry`, `zones`. |
-| Bản đồ IDW/Gaussian, HTTP Refresh, RBAC, STOMP Realtime | `frontend/src/lib/` | `floorplan/`, `http/`, `rbac/capabilities.ts`, `realtime/stomp-client.ts`, `use-room-stream.ts`, `format/`. |
-| Đa ngôn ngữ VI / EN & Bản vẽ CAD 5 tầng | `frontend/src/i18n/`, `frontend/src/messages/`, `frontend/public/floorplans/` | Từ điển song ngữ `vi.ts`/`en.ts` + 5 tệp `tqb-floor-1..5.svg`. |
-| Cấu hình MQTT Broker & ACL `%u` | `mosquitto/config/` | `mosquitto.conf` (Dev), `mosquitto.prod.conf` (TLS `:8883`), `acl.conf`. |
-| Docker, Reverse Proxy Caddy, Script vận hành & Backup | `docker-compose.yml`, `docker-compose.prod.yml`, `deploy/`, `.github/workflows/ci-cd.yml` | Stack container, `Caddyfile`, 10 script `deploy/*.sh` (`generate-env.sh`, `generate-mqtt-certs.sh`, `up.sh`, `mqtt-device-user.sh`, `backup-mongo.sh`, `restore-mongo.sh`...). |
-| Bộ giả lập 23 node IoT & Công cụ QA/Quay video | `tools/iot-simulator/`, `tools/acceptance-recorder/`, `tools/cloudflared/`, `demo/scripts/` | Giả lập `v1.3.0` (`11` kịch bản), script quay nghiệm thu Playwright, Cloudflare tunnel local, QA RBAC/STOMP. |
-| **Mã nguồn Firmware nhúng ESP32-S3** | **`C:\Users\chautm\firmware\main\`** *(repo song hành; `[CHƯA CÓ TRONG REPO C:\Users\chautm\AioT]`)* | `app_config.h`, `main.c`, `audio_i2s.c`, `drv_i2c_sensors.c`, `drv_adc_sensors.c`, `led_alert.c`, `mock_sensor.c`, `offline_storage.c`, `ota_remote_cfg.c`, `partitions.csv`. |
+| Bản đồ Gaussian RBF, HTTP Refresh, RBAC, STOMP Realtime | `frontend/src/lib/` | `floorplan/` (`15` module), `http/`, `rbac/capabilities.ts`, `realtime/stomp-client.ts`, `use-room-stream.ts`, `format/`. |
+| Đa ngôn ngữ VI / EN & Bản vẽ CAD **10 tầng** | `frontend/src/i18n/`, `frontend/src/messages/`, `frontend/public/floorplans/` | Từ điển song ngữ đối xứng `vi.ts`/`en.ts` (`61` mã) + `floorplanMessages.ts` + **10** tệp `tqb-floor-1..10.svg`. |
+| Cấu hình MQTT Broker & ACL `%u` | `mosquitto/config/` | `mosquitto.conf` (Dev), `mosquitto.prod.conf` (TLS `:8883`), `acl.conf` (3 pattern `%u`). |
+| Docker, Reverse Proxy Caddy, Tunnel, Script vận hành & CI/CD | `docker-compose.yml`, `docker-compose.dev.yml`, `docker-compose.prod.yml`, `docker-compose.tunnel.yml`, `deploy/`, `.github/workflows/ci-cd.yml`, `.trivyignore` | 4 cấu hình Compose, `Caddyfile` & `Caddyfile.tunnel`, **15** script `deploy/*.sh` (`generate-env.sh`, `generate-mqtt-certs.sh`, `up.sh`, `switch-domain.sh`, `verify-prod.sh`, `reset-prod-db.sh`, `mqtt-device-user.sh`, `backup-mongo.sh`, `restore-mongo.sh`, `restore-dr-bundle.sh`, `migrate-telemetry-timeseries.sh`...). |
+| Bộ giả lập 8 node `TQB_411` & Công cụ CAD/QA/Quay video | `tools/iot-simulator/`, `tools/floorplan/`, `tools/acceptance-recorder/`, `tools/cloudflared/`, `demo/scripts/` | Giả lập `v1.3.0` (`11` kịch bản, `12` test), `extract_tqb_svgs.py`, quay nghiệm thu Playwright, Cloudflare gateway, QA RBAC (`36`) & STOMP (`12`). |
+| **Mã nguồn Firmware nhúng ESP32-S3** | **`firmware/main/`** *(repo song hành; `[CHƯA CÓ TRONG REPO AIoTLibTQB]`)* | `app_config.h`, `main.c`, `audio_i2s.c`, `drv_i2c_sensors.c`, `drv_adc_sensors.c`, `led_alert.c`, `mock_sensor.c`, `offline_storage.c`, `ota_remote_cfg.c`, `partitions.csv`. |
 
 ---
 
@@ -99,10 +88,10 @@ Trích từ `TelemetrySanitizerService.java:32-45`, `MqttMessageDispatcherServic
 | **1. Vi điều khiển & Firmware** | `ESP32-S3` (Dual-Core Xtensa LX7 240 MHz, 16/8 MB Flash, 8 MB PSRAM), `ESP-IDF` / FreeRTOS SMP, C99, `cJSON`, `esp-mqtt`, `esp-tls`, `esp_https_ota`, `NVS`, `SPIFFS` | `ESP-IDF v4.4.8`, Firmware `1.3.0` | `C:\Users\chautm\firmware\main\app_config.h:34`, `partitions.csv:1-8`, `sdkconfig` |
 | **2. Giao thức truyền thông** | `MQTTS` (MQTT v3.1.1 over TLS 1.2/1.3 `:8883`, `QoS 1`, `retain=false`, `keepalive=30s`, LWT); `REST HTTPS JSON` (`/api/v1/**`); `WebSocket STOMP` (`/ws-aiot`, conflation `500ms`) | MQTT 3.1.1 / TLS 1.2+ / STOMP 1.2 | `mosquitto.prod.conf:3-8`, `MqttConfig.java`, `WebSocketConfig.java` |
 | **3. MQTT Broker** | `Eclipse Mosquitto` (auth mật khẩu băm + ACL `%u`, giới hạn gói `8192B`, `200` kết nối, `160 MiB` RAM) | `2.0` (`eclipse-mosquitto:2.0`) | `docker-compose.yml:88`, `mosquitto/config/*.conf` |
-| **4. Backend Server** | `Java` (Virtual Threads cho MQTT inbound), `Spring Boot`, Spring Security OAuth2 Resource Server (`nimbus-jose-jwt` HS512), Spring Integration MQTT (`Eclipse Paho`), Spring WebSocket STOMP, `Bucket4j`, `Caffeine`, `MapStruct`, `Lombok`, `Spring Mail` | Java `21`, Spring Boot `3.5.8`, Paho `1.2.5`, Nimbus `10.0.2`, Bucket4j `8.10.1`, MapStruct `1.5.5.Final` | `pom.xml:8-121`, `Dockerfile:2,13`, `MqttConfig.java` |
-| **5. Cơ sở dữ liệu** | `MongoDB` (`wiredTigerCacheSizeGB=0.4`) gồm **9 collections**: `telemetry_records` (`@TimeSeries`, TTL `90 ngày`), `alerts` (`@Version`, TTL `365 ngày` trên `resolvedAt`), `devices`, `rooms`, `room_furniture_layouts` (`@Version`), `users`, `roles`, `permissions`, `invalidated_tokens` (TTL `0s`) | `MongoDB 8.0` (`mongo:8.0`) | `docker-compose.yml:10,13`, `document/*.java` |
-| **6. Frontend Dashboard** | `Next.js` (App Router, `output: 'standalone'`), `React`, `TypeScript`, `Tailwind CSS` + Design Tokens (`tokens.css`), `@tanstack/react-query`, `Zustand` (i18n VI/EN + `BroadcastChannel`), `@stomp/stompjs`, `Lucide React`, đồ thị SVG & Heatmap Canvas tự xây (`Vitest` + `axe-core`) | Next.js `15.5.29`, React `19.0.0`, TS `5.6.3`, Tailwind `3.4.14`, TanStack Query `^5.59.0`, `@stomp/stompjs ^7.0.0` | `frontend/package.json:14-41`, `frontend/Dockerfile:1,20` |
-| **7. Hạ tầng, Proxy & CI/CD** | `Docker Compose` (`aiot_app_net 172.28.0.0/24` + `aiot_db_net internal:true`), `Caddy` (Auto TLS Let's Encrypt, HTTP/3, chặn `/actuator/*` 404, max body `1MB`), `GitHub Actions` (5 jobs build multi-arch GHCR + SSH deploy), Backup `mongodump` mã hóa `AES-256-CBC` cron `02:00` | `caddy:2-alpine`, `node:22-alpine`, `eclipse-temurin:21-jre-alpine` | `docker-compose.prod.yml`, `deploy/Caddyfile`, `.github/workflows/ci-cd.yml` |
+| **4. Backend Server** | `Java` (Virtual Threads cho MQTT inbound/rollup), `Spring Boot`, Spring Security OAuth2 Resource Server (`nimbus-jose-jwt` HS512), Spring Integration MQTT (`Eclipse Paho`), Spring WebSocket STOMP, `Bucket4j`, `Caffeine`, `MapStruct`, `Lombok`, `Spring Mail` | Java `21`, Spring Boot `3.5.16`, Tomcat `10.1.63`, Jackson `2.21.9`, Paho `1.2.5`, Nimbus `10.0.2`, Bucket4j `8.10.1`, MapStruct `1.5.5.Final` | `pom.xml:8-121`, `Dockerfile:1,11`, `MqttConfig.java` |
+| **5. Cơ sở dữ liệu** | `MongoDB` (`wiredTigerCacheSizeGB=0.4`) gồm **11 collections**: `telemetry_records` (`@TimeSeries`, TTL `90 ngày`), `telemetry_hourly` (TTL `365 ngày`), `telemetry_daily` (TTL `5 năm`), `alerts` (`@Version`, TTL `365 ngày` trên `resolvedAt`), `devices`, `rooms`, `room_furniture_layouts` (`@Version`), `users`, `roles`, `permissions`, `invalidated_tokens` (TTL `0s`); `31` indexes | `MongoDB 8.0` (`mongo:8.0`) | `docker-compose.yml:10,13`, `document/*.java`, `02-create-timeseries-and-indexes.js` |
+| **6. Frontend Dashboard** | `Next.js` (App Router, `output: 'standalone'`), `React`, `TypeScript`, `Tailwind CSS` + Design Tokens (`tokens.css`), `@tanstack/react-query`, `Zustand` (i18n VI/EN + `BroadcastChannel`), `@stomp/stompjs`, `Lucide React`, đồ thị SVG & Heatmap Canvas tự xây (`Vitest ^2.1.4` + `axe-core`) | Next.js `15.5.29`, React `19.0.0`, TS `5.6.3`, Tailwind `3.4.14`, TanStack Query `^5.59.0`, `@stomp/stompjs ^7.0.0` | `frontend/package.json:14-41`, `frontend/Dockerfile:1,20` |
+| **7. Hạ tầng, Proxy & CI/CD** | `Docker Compose` (`yml`/`dev`/`prod`/`tunnel`, `aiot_app_net 172.28.0.0/24` + `aiot_db_net internal:true`), `Caddy` (`Caddyfile` Auto TLS Let's Encrypt & `Caddyfile.tunnel` + `cloudflared`, chặn `/actuator/*` `404`, max body `1MB`), `GitHub Actions` (**6 jobs**: Gitleaks, BE/FE/Sim CI, multi-arch GHCR + Trivy `.trivyignore` + SSH deploy/reset), Backup `mongodump` mã hóa `AES-256-CBC`/`age` cron `02:00` | `caddy:2-alpine`, `node:22-alpine`, `eclipse-temurin:21-jre-alpine`, `cloudflared:latest` | `docker-compose*.yml`, `deploy/Caddyfile*`, `.github/workflows/ci-cd.yml`, `.trivyignore` |
 
 ### 2.2. Sơ đồ Kiến trúc Tổng thể (Mermaid)
 ```mermaid
@@ -120,7 +109,7 @@ flowchart LR
         MQ["Listener 8883 TLS / 1883 Dev + ACL %u + LWT"]
     end
 
-    subgraph BE["Backend - Spring Boot 3.5.8 / Java 21"]
+    subgraph BE["Backend - Spring Boot 3.5.16 / Java 21"]
         D1["MqttMessageDispatcherService (Anti-Spoof, Bucket4j, Dedup 60s)"]
         D2["TelemetrySanitizerService (Bien vat ly + Forward-fill 30s)"]
         D3["ComfortScoreService (LCS 0-100) + AlertRuleEngine (FSM)"]
@@ -133,7 +122,7 @@ flowchart LR
     end
 
     subgraph DB["MongoDB 8.0 (aiot_db_net internal)"]
-        M1[("telemetry_records TimeSeries TTL 90d")]
+        M1[("telemetry_records (90d) + hourly (1y) + daily (5y)")]
         M2[("alerts TTL 365d + devices + rooms + users/roles")]
     end
 
@@ -178,7 +167,7 @@ sequenceDiagram
 Diễn giải 8 chặng xử lý thực tế trong mã nguồn:
 1. **Đọc mẫu đa tốc độ trên Core 1 (`C:\Users\chautm\firmware\main\main.c:317-393`, `mock_sensor.c:55-276`):** `audio_dsp_task` lấy mẫu DMA `16 kHz` lọc A-weighting IEC 61672-1 cập nhật `LAeq`/`LApeak` mỗi `1s`; `BH1750` & `OLED` làm mới mỗi `5s`; `SCD40` & `SHT30` đọc mỗi `10s`; `Sharp GP2Y1014` kích 9 xung `320µs` lấy trung vị + EMA mỗi `30s`.
 2. **Đóng gói JSON hoặc Lưu đệm SPIFFS trên Core 0 (`main.c:199-274,395-439`, `offline_storage.c:90-243`):** `sensor_task` đẩy `sensor_data_t` qua `s_sensor_queue` (20 slot) mỗi `5s` (nguồn AC) hoặc `30s` (pin UPS), hoặc ngay lập tức khi `urgent_alert = true`. Nếu mất mạng/MQTT, `publisher_task` gom 12 bản ghi 64-byte (`offline_record_64b_t` có `CRC32`) trên RAM rồi ghi xoay vòng vào phân vùng SPIFFS `/spiffs/ring_data.bin` (tối đa `10,240` bản ghi ≈ `14.2 giờ` ở chu kỳ `5s`). Khi có mạng lại, mạch xả bù `5` gói mỗi `500ms` kèm cờ `"is_replay": true`.
-3. **Kiểm tra an ninh tại Broker (`mosquitto/config/acl.conf:16-19`):** Mỗi thiết bị đăng nhập đúng `username = hardwareId`, chỉ được phép `write` vào `devices/%u/telemetry` và `devices/%u/status`, `read` từ `devices/%u/command` và `devices/%u/admin`.
+3. **Kiểm tra an ninh tại Broker (`mosquitto/config/acl.conf:15-18`):** Mỗi thiết bị đăng nhập đúng `username = hardwareId`, chỉ được phép `write` vào `devices/%u/telemetry` và `devices/%u/status`, `read` từ `devices/%u/command`.
 4. **Tiếp nhận & Lọc chống tấn công (`MqttMessageDispatcherService.java:107-354`):** Bật `manualAcks = true` (`MqttConfig.java`). Kiểm tra `topicHardwareId == payload.hardware_id` (Anti-Spoofing), giới hạn tốc độ theo thiết bị (`Bucket4j`: `10 gói/s`, burst `60`), chống trùng QoS 1 (`telemetryDedupCache 60s`), chuẩn hóa `timestamp` (10 số giây hoặc 13 số ms; kẹp nếu trước `2020-01-01` hoặc vượt tương lai `> 60s`). Mạch chưa đăng ký được đưa vào hàng đợi Auto-Discovery `DiscoveredDeviceService` (Caffeine `10 phút`, tối đa `1,000` node).
 5. **Kiểm định biên vật lý & Chấm điểm (`TelemetrySanitizerService.java:91-339`, `ComfortScoreService.java:59-131`):** Lọc bỏ giá trị vượt biên, áp dụng `Forward-fill 30s` cho các trường trừ `noise_peak` và gói trễ `isStalePacket > 60s`. Tính điểm tiện nghi `LCS` và xếp hạng.
 6. **Ghi Database có điều tiết (`MqttMessageDispatcherService.java:403-440`):** Dùng `Semaphore(30, true)` (timeout `3000ms`) ghi vào `telemetry_records` (`@TimeSeries`, TTL `90 ngày`), đồng thời cập nhật nguyên tử `lastSeenAt`, `lastWifiRssi`, `connectionState = ONLINE` vào `devices` (tiết chế mỗi `30s` khi đang online, cập nhật ngay lập tức khi vừa hồi phục từ `OFFLINE`).
@@ -208,12 +197,12 @@ Diễn giải 8 chặng xử lý thực tế trong mã nguồn:
 
 #### C. Lệnh khởi chạy hệ thống
 
-**1. Chạy trọn bộ Dev + Giả lập 23 thiết bị bằng Docker Compose:**
+**1. Chạy trọn bộ Dev + Giả lập 8 thiết bị phòng `TQB_411` bằng Docker Compose:**
 ```bash
 cp .env.example .env
 docker compose --profile simulator up -d --build
 ```
-*(Truy cập Frontend tại `http://localhost:3000`, Backend API tại `http://localhost:8080`, Kiosk công khai tại `http://localhost:3000/kiosk`. Nếu cần giao diện xem DB Mongo Express tại `http://127.0.0.1:8081`, thêm `--profile dev`.)*
+*(Truy cập Frontend tại `http://localhost:3000`, Backend API tại `http://localhost:8080`, Kiosk công khai tại `http://localhost:3000/kiosk`. Nếu cần Mongo Express tại `http://127.0.0.1:8081`, thêm `--profile dev`; muốn chạy cụm dev song song cô lập cổng `3001`/`8088`, dùng `-f docker-compose.yml -f docker-compose.dev.yml`.)*
 
 **2. Chạy lẻ từng tầng phục vụ lập trình (Local Dev):**
 ```bash
@@ -261,16 +250,16 @@ sudo ./deploy/setup-oracle-ubuntu.sh
    - Theo dõi 4 chỉ số KPI tổng quan và bảng danh sách toàn bộ phòng (tự động đẩy các phòng điểm thấp `Poor`/`Silver` hoặc vượt ngưỡng lên đầu bảng nhờ `sortRoomsBySeverityThenScore`).
    - Lọc theo từng tầng; nhận diện tức thời dấu hiệu **Dữ liệu cũ** nếu phòng quá `2 phút` chưa có gói mới.
 4. **Bản đồ Mặt bằng 2D (`/floorplan`) & Chi tiết phòng (`/rooms/[id]`):**
-   - Chọn tầng `1–5`, chuyển đổi **8 lớp nhiệt đồ**: `Điểm tiện nghi (LCS)`, `Độ ồn`, `PM2.5`, `Nhiệt độ`, `Độ ẩm`, `Ánh sáng (Lux)`, `CO2`, `Sóng Wi-Fi (RSSI)`.
-   - Bấm vào bất kỳ phòng nào để mở ngăn kéo chi tiết hoặc vào `/rooms/[id]` xem biểu đồ `Min/Max/Avg` theo khung `15m`, `1h`, `1d`, so sánh độ lệch `-1h` và tải báo cáo CSV.
+   - Chọn **tầng `1–10`** (`96` preset), chuyển đổi **8 lớp nhiệt đồ**: `Điểm tiện nghi (LCS)`, `Độ ồn`, `PM2.5`, `Nhiệt độ`, `Độ ẩm`, `Ánh sáng (Lux)`, `CO2`, `Sóng Wi-Fi (RSSI)` trên thanh công cụ gọn 1 hàng kèm hộp chú giải đóng/mở.
+   - Bấm vào bất kỳ phòng nào để mở ngăn kéo chi tiết hoặc vào `/rooms/[id]` xem biểu đồ `Min/Max/Avg` theo khung `6h`/`24h`/`7d` với bước gộp `15m`/`1h`/`1d` (hỗ trợ truy vấn hybrid rollup).
 5. **Trung tâm Cảnh báo (`/alerts`) & Chuông thông báo:**
    - Khi có sự cố mới, biểu tượng chuông ở góc trên phải rung kèm âm báo và hiển thị bộ đếm chưa xử lý.
    - Bấm vào cảnh báo mở `AlertDetailDrawer` để xem **gợi ý hành động tại chỗ** (`actionHints.ts`), rồi thao tác theo chuỗi 4 bước: **Tiếp nhận (`ACKNOWLEDGED`)** → **Nhận xử lý (`IN_PROGRESS`, ghi chú xử lý)** → **Hoàn tất (`RESOLVED`, chọn nhãn kết luận & thời gian `snoozeMinutes` mặc định 15 phút)**.
 6. **Tra cứu dữ liệu chi tiết (`/telemetry-explorer`):** Chọn theo Phòng hoặc Thiết bị, chọn khoảng thời gian (ràng buộc bảo vệ trình duyệt tối đa `24 giờ` và `2,000` bản ghi/lần truy vấn) để đối chiếu bảng raw và xuất file CSV đã chống công thức độc hại (`escapeCsvCell`).
 7. **Quản trị Hệ thống (`/admin/*`):**
    - `/admin/devices/discovery`: Duyệt các trạm ESP32-S3 mới cắm điện lần đầu gửi tin lên MQTT, gán vào phòng/zone và lưu **API Key hiển thị duy nhất 1 lần** (`OneTimeKeyDialog`).
-   - `/admin/devices` & `/admin/devices/[id]`: Theo dõi `ONLINE`/`OFFLINE`, lọc nhanh thiết bị sóng yếu (`< -75 dBm`), bật/tắt `active`, cấp lại API key.
-   - `/admin/rooms` & `/admin/rooms/[id]/polygon`: Tạo phòng, tùy chỉnh 8 ngưỡng cảnh báo riêng cho từng phòng, chấm đa giác biên phòng trên bản vẽ CAD và sắp xếp bàn ghế 1:100.
+   - `/admin/devices` & `/admin/devices/[id]`: Bảng thiết bị tối giản 5 cột không tràn ngang (`Thiết bị`, `Phòng`, `Kết nối`, `Wi-Fi`, `Thao tác`), lọc nhanh thiết bị sóng yếu (`< -75 dBm`), bật/tắt `active`, cấp lại API key tại trang chi tiết.
+   - `/admin/rooms` & `/admin/rooms/[id]/polygon`: Tạo phòng, tùy chỉnh 8 ngưỡng cảnh báo riêng, vẽ đa giác biên phòng & kéo đặt cảm biến theo mét thực (có đệm 4 phía, nhãn cảm biến hover-only, zoom/fullscreen, đường gióng căn lề & hộp thoại cảnh báo khi thoát) và sắp xếp bàn ghế 1:100.
    - `/admin/users` & `/admin/roles`: Cấp tài khoản, gán `assignedZones`, khóa/mở tài khoản và chỉnh quyền (khóa an toàn không cho tự khóa/xóa chính mình và không cho gỡ quyền lõi của `ADMIN`).
 
 ---
@@ -416,7 +405,7 @@ sudo ./deploy/setup-oracle-ubuntu.sh
 
 ### 5.3. Hướng dẫn Cấu hình, Biên dịch, Nạp Firmware & Đăng ký Node Mới
 
-> **Lưu ý kiến trúc định danh:** Trên mạch ESP32-S3 chỉ lưu **`hardware_id`** (trong NVS gọi là `node_id`, định dạng `^[A-Za-z0-9_-]{3,63}$`, mặc định tự sinh `ESP32_S3_<6_ký_tự_MAC>` nếu để trống, và tự ép `mqtt_user = node_id` để khớp ACL `%u` của Mosquitto). Việc gán `hardware_id` vào **`room_id`** và **`zone_id`** được thực hiện tập trung trên Backend/Dashboard (không cần nạp lại firmware khi di chuyển thiết bị sang phòng khác!).
+> **Lưu ý kiến trúc định danh:** Trên mạch ESP32-S3 chỉ lưu **`hardware_id`** (trong NVS gọi là `node_id`, định dạng `^[A-Za-z0-9_-]{3,63}$` — tập con hợp lệ của regex Backend `^[A-Za-z0-9_.-]{3,64}$`, mặc định tự sinh `ESP32_S3_<6_ký_tự_MAC>` nếu để trống, và tự ép `mqtt_user = node_id` để khớp ACL `%u` của Mosquitto). Việc gán `hardware_id` vào **`room_id`** và **`zone_id`** được thực hiện tập trung trên Backend/Dashboard (không cần nạp lại firmware khi di chuyển thiết bị sang phòng khác!).
 
 #### Bước 1: Cấp tài khoản MQTT riêng & lấy chứng chỉ CA trên Server
 ```bash
@@ -507,15 +496,15 @@ Sau khi mạch kết nối MQTT thành công, mở **`/admin/devices/discovery`*
 | **3. Vượt ngưỡng `WARNING` → `CRITICAL` & `SENSOR_MALFUNCTION`** | Tạo tiếng ồn lớn liên tục `> 65 dBA` / đỉnh `>= 85 dBA` gần micro, hoặc chạy Simulator ở môi trường test: `node src/index.js --scenario noise-spike` / `--scenario bad-payload`. | Đèn xanh dương bật khi `> 45 dBA`; vượt `85 dBA` đèn đỏ chớp `3 Hz`, loa bíp sau `3s`, `/alerts` nổ ngay `NOISE_EXCEEDED` mức `CRITICAL` kèm chuông trên Web. Với `bad-payload`, sau `30s` nổ `SENSOR_MALFUNCTION`. |
 | **4. Chiều ngược Server → Phần cứng (`SET_LED_STATE`)** | (a) Khi đang có cảnh báo ồn `HIGH/MEDIUM`, bấm **Tiếp nhận / Đang xử lý (`IN_PROGRESS`)** trên `/alerts`, sau đó bấm **Hoàn tất (`RESOLVED`)**.<br>(b) Hoặc test trực tiếp bằng CLI `mosquitto_pub` bên dưới. | (a) Bấm Đang xử lý → LED trên mạch đổi ngay sang **Xanh ngọc (Cyan) nhịp thở** & loa ngừng bíp, OLED hiện `STAFF`; bấm Hoàn tất → LED chuyển Xanh lá dịu rồi tắt sau `5s` (`NORM`).<br>(b) Lệnh `mosquitto_pub` làm LED đổi màu trong `< 1s`. |
 
-Lệnh CLI kiểm tra trực tiếp kênh điều khiển ngược (`devices/<ID>/command`) và hiệu chuẩn từ xa (`devices/<ID>/admin`):
+Lệnh CLI kiểm tra trực tiếp kênh điều khiển ngược (`devices/<ID>/command` — mặc định có sẵn trong `acl.conf`; kênh hiệu chuẩn từ xa `devices/<ID>/admin` thuộc firmware ngoài repo và yêu cầu bổ sung ACL riêng nếu kích hoạt):
 ```bash
 docker exec aiot_mosquitto mosquitto_pub -h 127.0.0.1 -p 1883 -u admin -P "$MQTT_ADMIN_PASSWORD" \
-  -t "devices/ESP32_TQB_301_NW/command" -q 1 \
-  -m '{"command":"SET_LED_STATE","hardware_id":"ESP32_TQB_301_NW","led_state":"STAFF_DISPATCHED","reason":"MANUAL_TEST"}'
+  -t "devices/ESP32_TQB_411_NW/command" -q 1 \
+  -m '{"command":"SET_LED_STATE","hardware_id":"ESP32_TQB_411_NW","led_state":"STAFF_DISPATCHED","reason":"MANUAL_TEST"}'
 ```
 ```bash
 docker exec aiot_mosquitto mosquitto_pub -h 127.0.0.1 -p 1883 -u admin -P "$MQTT_ADMIN_PASSWORD" \
-  -t "devices/ESP32_TQB_301_NW/admin" -q 1 \
+  -t "devices/ESP32_TQB_411_NW/admin" -q 1 \
   -m '{"cmd":"cal","noise_offset_db":1.5,"temp_offset_c":-0.4}'
 ```
 
@@ -524,7 +513,7 @@ docker exec aiot_mosquitto mosquitto_pub -h 127.0.0.1 -p 1883 -u admin -P "$MQTT
 | :--- | :--- | :--- |
 | ESP32 log lỗi kết nối `mqtts://...:8883` (`esp-tls` / `mbedtls` handshake fail) | Lệch tệp `main/certs/mqtt_ca.crt` so với `deploy/certs/mqtt/ca.crt`, sai SAN tên miền trong chứng chỉ, hoặc mạch chưa đồng bộ giờ NTP. | Xác nhận SAN của `server.crt` khớp domain (`deploy/generate-mqtt-certs.sh <domain>`), biên dịch lại kèm đúng `ca.crt` và đảm bảo Wi-Fi ra được UDP `123` (hoặc cấu hình `ntp_server` nội bộ). |
 | Broker log `Not authorised` hoặc `Connection Refused: bad user name or password` | Chưa tạo user MQTT cho mạch, sai mật khẩu, hoặc `mqtt_user` khác `hardware_id` làm vi phạm luật ACL `%u`. | Chạy `./deploy/mqtt-device-user.sh add <hardwareId> <password>`; kiểm tra trên Setup Portal mục `5. Hardware ID` khớp chính xác tên user. |
-| Broker nhận gói đều nhưng Backend log `Hardware ID missing or mismatch` | Giá trị `hardware_id` bên trong JSON khác với `{hardwareId}` trên topic (kể cả viết hoa/thường) → bị Anti-Spoofing chặn. | Đảm bảo topic `devices/<ID>/telemetry` và trường `"hardware_id":"<ID>"` trùng tuyệt đối từng ký tự theo regex `^[A-Za-z0-9_-]{3,64}$`. |
+| Broker nhận gói đều nhưng Backend log `Hardware ID missing or mismatch` | Giá trị `hardware_id` bên trong JSON khác với `{hardwareId}` trên topic (kể cả viết hoa/thường) → bị Anti-Spoofing chặn. | Đảm bảo topic `devices/<ID>/telemetry` và trường `"hardware_id":"<ID>"` trùng tuyệt đối từng ký tự theo regex `^[A-Za-z0-9_.-]{3,64}$`. |
 | Mạch gửi tin liên tục nhưng Dashboard không hiện dữ liệu phòng | Mạch chưa được duyệt từ hàng đợi Auto-Discovery, chưa gán `roomId`, hoặc đang bị tắt `isActive = false`. | Vào `/admin/devices/discovery` duyệt và gán phòng; nếu đã đăng ký, mở `/admin/devices` kiểm tra công tắc `Hoạt động (Active)`. |
 | Gói tin bị Backend bỏ qua im lặng (`Discarded empty telemetry record`) | Payload JSON phẳng không có đối tượng bọc `"data": {...}`, hoặc toàn bộ chỉ số đều ngoài biên (vd gửi `noise: 0 dBA < 30.0 dBA`). | Đối chiếu lại đúng schema có `"data":{"acoustics":...,"air_quality":...,"environment":...}` và không gửi `0`/`NaN`/`-999` khi cảm biến lỗi. |
 | Mạch liên tục kết nối rồi ngắt kết nối mỗi vài giây | Hai thiết bị phần cứng (hoặc 1 mạch thật + Simulator) dùng chung một `hardware_id` / `client_id` (`node_<ID>`) đá phiên nhau khỏi Mosquitto. | Tắt Simulator hoặc đổi `hardware_id` duy nhất cho từng trạm vật lý; kiểm tra log `aiot_mosquitto` tìm dòng `already connected, closing old connection`. |

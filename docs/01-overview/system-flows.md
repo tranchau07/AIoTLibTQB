@@ -12,17 +12,18 @@
 
 ```mermaid
 flowchart LR
-    DEV["Trạm đo ESP32-S3 / Simulator\n(MQTT QoS 1: devices/id/telemetry)"] --> MOSQ["Eclipse Mosquitto Broker\n(Xác thực & ACL theo hardwareId)"]
-    MOSQ --> VT["Spring Integration Inbound\n(Java 21 Virtual Threads)"]
-    VT --> AUTH["1. Chống giả mạo & Định tuyến\n(Kiểm tra hardwareId & Registry)"]
-    AUTH -->|Thiết bị mới chưa gán phòng| DISC["Hàng đợi Auto-Discovery\n(Cache 10 phút cho Admin duyệt)"]
+    DEV["Trạm đo ESP32-S3 / Simulator\n(MQTT/MQTTS QoS 1: devices/id/telemetry)"] --> MOSQ["Eclipse Mosquitto Broker\n(Xác thực & ACL theo %u)"]
+    MOSQ --> VT["Spring Integration Inbound\n(Virtual Threads + manualAcks + traceId)"]
+    VT --> AUTH["1. Chống giả mạo, Rate Limit & Dedup\n(Regex 3-64, Bucket4j 10/s, Dedup 60s)"]
+    AUTH -->|Thiết bị mới chưa gán phòng| DISC["Hàng đợi Auto-Discovery\n(Caffeine 10 phút, max 1.000)"]
     AUTH -->|Thiết bị đã kích hoạt| SAN["2. Làm sạch 3 lớp (Sanitizer)\n(Dải vật lý, Cửa sổ ồn 30s, Forward-fill 30s)"]
     SAN --> LCS["3. Động cơ LCS Liebig\n(Tính điểm 0-100 & Hạng Platinum..Poor)"]
-    LCS --> DB["4. Lưu MongoDB TimeSeries\n(Semaphore 30 permits, giữ 90 ngày)"]
+    LCS --> DB["4. Lưu MongoDB TimeSeries & Rollup\n(Semaphore 30, Raw 90d, Hourly 1y, Daily 5y)"]
     LCS --> CONF["5. Gộp luồng Conflation 500ms\n(Chống nghẽn WebSocket STOMP)"]
     CONF --> WS["Màn hình Bản đồ 2D & Kiosk\n(/topic/rooms/... & /topic/public/rooms/...)"]
-    LCS --> FSM["6. Bộ đánh giá Cảnh báo FSM\n(30s chờ xác nhận / 60s hồi phục)"]
-    FSM -->|Vượt ngưỡng| ALERTS["WebSocket /topic/alerts\n& Email SMTP (Critical / Leo thang 10p)"]
+    LCS --> FSM["6. Bộ đánh giá Cảnh báo FSM\n(30s chờ / 60s Tier-1 LED ồn / 60s hồi phục)"]
+    FSM -->|Lệnh LED cục bộ| CMD["MQTT devices/id/command\n(SET_LED_STATE: WARN/CRITICAL/STAFF/NORMAL)"]
+    FSM -->|Vượt ngưỡng| ALERTS["WebSocket /topic/alerts\n& Email SMTP Async (Critical / Leo thang 10p)"]
 ```
 
 ---
@@ -45,23 +46,23 @@ sequenceDiagram
     API->>Mail: Trigger email mở sự cố (cooldown phòng 30p)
     Mail-->>M: Gửi Email [KHẨN CẤP / LEO THANG] kèm giá trị đo & ngưỡng
 
-    M->>UI: Mở phòng cảnh báo trên Bản đồ / Cây Tầng->Phòng
+    M->>UI: Mở phòng cảnh báo trên Bản đồ 2D / Chuông cảnh báo / Trung tâm /alerts
     UI-->>M: Hiển thị mức độ, giá trị đo, ngưỡng & gợi ý hành động 1 dòng (actionHints)
-    M->>UI: Chọn "Tiếp nhận" (ACKNOWLEDGED) + giao kỹ thuật viên + ghi chú
+    M->>UI: Chọn "Tiếp nhận" (ACKNOWLEDGED) / "Đang xử lý" (IN_PROGRESS) + ghi chú
     UI->>API: PATCH /api/v1/alerts/{id}/workflow
-    API->>DB: Kiểm tra quyền Zone + lưu trạng thái (retry optimistic lock)
+    API->>DB: Kiểm tra quyền Zone + lưu trạng thái (retry optimistic lock) + gửi LED STAFF_DISPATCHED
     API->>RT: Phát sự kiện cập nhật tới mọi phiên đang mở
     M->>UI: Xác nhận hoàn tất (RESOLVED, snooze mặc định 15p)
     UI->>API: PATCH /api/v1/alerts/{id}/workflow (RESOLVED)
-    API->>Mail: Gửi email [ĐÃ KHẮC PHỤC - RESOLVED]
+    API->>Mail: Gửi email [ĐÃ KHẮC PHỤC - RESOLVED] + gửi LED NORMAL
 ```
 
 ---
 
 ## 3. Luồng Hòa Mạng Thiết Bị Mới (Plug-and-Play Auto-Discovery) / New Device Onboarding Flow
 
-**[VI]** Đội phần cứng chỉ cần nạp firmware với `hardwareId` duy nhất và cấp nguồn; không cần cấu hình ID cơ sở dữ liệu trước khi lắp đặt tại phòng đọc.  
-**[EN]** Hardware engineers only flash a unique `hardwareId` and power on the node; Admin approval binds it to a library room without pre-creating database records.
+**[VI]** Sau khi cấp tài khoản MQTT trên Broker bằng `./deploy/mqtt-device-user.sh add <hardwareId>`, đội phần cứng chỉ cần nạp firmware với `hardwareId` duy nhất và cấp nguồn; không cần tạo bản ghi trong MongoDB trước khi lắp đặt tại phòng đọc *(chi tiết từng dòng code xem [Cơ chế Auto-Discovery](../03-technical-specs/discovered-device-mechanism.md))*.  
+**[EN]** Once an MQTT credential is provisioned on Mosquitto via `./deploy/mqtt-device-user.sh add <hardwareId>`, hardware engineers simply flash the unique `hardwareId` and power on the node; Admin approval binds it to a library room without pre-creating MongoDB records *(see [Discovered Device Mechanism](../03-technical-specs/discovered-device-mechanism.md))*.
 
 ```mermaid
 sequenceDiagram

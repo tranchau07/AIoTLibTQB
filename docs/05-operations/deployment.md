@@ -1,6 +1,6 @@
 # Triển Khai Hạ Tầng & Chia Sẻ Public Tunnel / Deployment & Public Gateway Operations
 
-> **Cơ sở kiểm chứng / Verified From:** [`docker-compose.yml`](../../docker-compose.yml), [`Dockerfile`](../../Dockerfile), [`frontend/Dockerfile`](../../frontend/Dockerfile), [`tools/iot-simulator/Dockerfile`](../../tools/iot-simulator/Dockerfile), [`tools/cloudflared/gateway.js`](../../tools/cloudflared/gateway.js), [`start-public-web.ps1`](../../tools/cloudflared/start-public-web.ps1) *(đã hợp nhất nội dung từ tài liệu `tools/cloudflared` cũ)*.
+> **Cơ sở kiểm chứng / Verified From:** [`docker-compose.yml`](../../docker-compose.yml), [`docker-compose.dev.yml`](../../docker-compose.dev.yml), [`docker-compose.prod.yml`](../../docker-compose.prod.yml), [`docker-compose.tunnel.yml`](../../docker-compose.tunnel.yml), [`deploy/Caddyfile`](../../deploy/Caddyfile), [`deploy/Caddyfile.tunnel`](../../deploy/Caddyfile.tunnel), [`Dockerfile`](../../Dockerfile), [`frontend/Dockerfile`](../../frontend/Dockerfile), [`tools/iot-simulator/Dockerfile`](../../tools/iot-simulator/Dockerfile), [`tools/cloudflared/gateway.js`](../../tools/cloudflared/gateway.js), [`start-public-web.ps1`](../../tools/cloudflared/start-public-web.ps1), [`.github/workflows/ci-cd.yml`](../../.github/workflows/ci-cd.yml), [`.trivyignore`](../../.trivyignore).
 
 ---
 
@@ -18,7 +18,9 @@
 | **`frontend`** (`aiot_frontend`) | `node:22-alpine` (Next standalone) | `1.00 CPU` / `512M` | — | `wget http://127.0.0.1:3000` (15s) |
 | **`simulator`** *(profile `simulator`)* | `node:22-alpine` (`tzdata`, `TZ=Asia/Ho_Chi_Minh`) | `0.50 CPU` / `256M` | — | `kill -0 1` (30s), chờ `backend` & `mosquitto` healthy |
 
-> **Lưu ý Mosquitto Provisioning & Bind Port:** [`docker-compose.yml`](../../docker-compose.yml) mặc định bind `"${MQTT_BIND_HOST:-127.0.0.1}:1883:1883"` (đặt `MQTT_BIND_HOST=0.0.0.0` chỉ khi test ESP32 trong LAN dev). Ở [`docker-compose.prod.yml`](../../docker-compose.prod.yml), Mosquitto khóa plaintext `:1883` trong loopback nội bộ container, chỉ mở **MQTTS TLS 1.2/1.3** trên `${MQTT_TLS_BIND_HOST:-0.0.0.0}:8883:8883` và đặt `SEED_DEMO_MQTT_DEVICES=${SEED_DEMO_MQTT_DEVICES:-false}` (tự dọn 28 tài khoản demo cũ khi `false`). Khi gắn phần cứng thực địa mới, dùng [`deploy/mqtt-device-user.sh`](../../deploy/mqtt-device-user.sh) (`add`, `rotate`, `revoke --kick`, `list`, hỗ trợ `--password-stdin`).
+> **Lưu ý Mosquitto Provisioning & Bind Port:** [`docker-compose.yml`](../../docker-compose.yml) mặc định bind `"${MQTT_BIND_HOST:-127.0.0.1}:1883:1883"` (đặt `MQTT_BIND_HOST=0.0.0.0` chỉ khi test ESP32 trong LAN dev). Ở [`docker-compose.prod.yml`](../../docker-compose.prod.yml), Mosquitto khóa plaintext `:1883` trong loopback nội bộ container, chỉ mở **MQTTS TLS 1.2/1.3** trên `${MQTT_TLS_BIND_HOST:-0.0.0.0}:8883:8883` và đặt `SEED_DEMO_MQTT_DEVICES=${SEED_DEMO_MQTT_DEVICES:-false}` (khi `false`, không seed `8` node demo `ESP32_TQB_411_*`, đồng thời luôn dọn sạch `28` tài khoản legacy cũ). Khi gắn phần cứng thực địa mới, dùng [`deploy/mqtt-device-user.sh`](../../deploy/mqtt-device-user.sh) (`add`, `rotate`, `revoke --kick`, `list`, hỗ trợ `--password-stdin`).
+>
+> **Cụm Dev cô lập chạy song song (`docker-compose.dev.yml`):** Dự án hỗ trợ chạy song song môi trường dev độc lập (volume/mạng/cổng riêng `3001`/`8088`/`27018`/`1884`/`8082`) qua `docker compose --env-file .env.dev -f docker-compose.yml -f docker-compose.dev.yml --profile dev --profile simulator up -d --build` (xem [`local-setup.md`](../04-development/local-setup.md)).
 
 ---
 
@@ -54,22 +56,37 @@
      ```
 4. Sao chép URL `https://<random>.trycloudflare.com` từ terminal; lưu ý thêm origin này vào `CORS_ALLOWED_ORIGINS` nếu Frontend cấu hình gọi trực tiếp domain backend thay vì relative path.
 
+### 3.2. Cloudflare Named Tunnel Bằng Docker (`docker-compose.tunnel.yml` + `deploy/Caddyfile.tunnel`)
+Khi triển khai trên máy chủ nội bộ sau NAT/CGNAT hoặc không muốn mở cổng `80`/`443` ra Internet (nhưng vẫn phục vụ tên miền chính thức như `https://aiottqb.cv`):
+- [`docker-compose.tunnel.yml`](../../docker-compose.tunnel.yml) chạy `backend` ở profile `prod` với user MongoDB quyền tối thiểu `aiot_app`, tắt publish cổng host của `mongodb`/`backend`/`frontend`, gắn **`caddy`** (`172.28.0.10`, đọc [`deploy/Caddyfile.tunnel`](../../deploy/Caddyfile.tunnel) — giữ đầy đủ CSP/HSTS, chặn `/actuator/*` `404` và ghi `X-Forwarded-For` từ `CF-Connecting-IP`) phía sau container **`cloudflared`** (`TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}`), đồng thời cô lập toàn bộ volume (`aiot_tunnel_mongo_data`, `aiot_tunnel_mosquitto_data`, `aiot_caddy_tunnel_*`).
+- Khởi chạy:
+  ```bash
+  # Đảm bảo .env đã cấu hình CLOUDFLARE_TUNNEL_TOKEN, DOMAIN, MONGO_*, JWT_SECRET, INITIAL_ADMIN_PASSWORD
+  docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d --build
+  ```
+  *(Lưu ý: Cloudflare Tunnel chỉ chuyển tiếp HTTP/HTTPS/WebSocket; thiết bị ESP32 kết nối MQTT trực tiếp trong mạng LAN hoặc qua kênh MQTTS `:8883` riêng.)*
+
 ---
 
 ## 4. Pipeline CI/CD Tự Động (GitHub Actions + GHCR + VPS SSH) / Automated CI/CD Pipeline
 
-> **Tệp cấu hình / Workflow Files:** [`.github/workflows/ci-cd.yml`](../../.github/workflows/ci-cd.yml), [`docker-compose.prod.yml`](../../docker-compose.prod.yml).
+> **Tệp cấu hình / Workflow Files:** [`.github/workflows/ci-cd.yml`](../../.github/workflows/ci-cd.yml), [`.trivyignore`](../../.trivyignore), [`docker-compose.prod.yml`](../../docker-compose.prod.yml).
 
 ```text
-[PR / Push main] ─► Secret Scan (Gitleaks) + CI (Backend ./mvnw test │ Frontend lint+typecheck+vitest+npm audit+build │ Simulator npm audit+npm test)
-                        │
-                        ▼ (chỉ trên push main hoặc workflow_dispatch; kiểm tra NEXT_PUBLIC_* không chứa localhost)
-                 Build & Push 3 Docker images đa kiến trúc (amd64/arm64) lên ghcr.io (:sha-<7>) -> Trivy image scan -> Promote :latest khi pass
-                        │
-                        ▼ (GitHub Environment: production; bỏ qua nếu chưa khai báo VPS_HOST / VPS_USER / VPS_SSH_KEY)
-                 SSH Deploy lên VPS (StrictHostKeyChecking=yes, sync compose/deploy/mosquitto, backup image tag cũ,
-                 ./deploy/up.sh, smoke test HTTPS & /actuator/* -> 404, tự động rollback nếu lỗi)
+[PR / Push main & dev] ─► Secret Scan (Gitleaks) + CI (Backend ./mvnw test │ Frontend audit+lint+typecheck+vitest+build │ Simulator audit+test)
+                              │
+                              ▼ (khóa cứng trên refs/heads/main; kiểm tra NEXT_PUBLIC_* không chứa localhost)
+                       Build & Push 3 Docker images đa kiến trúc (amd64/arm64) lên ghcr.io (:sha-<7>)
+                       -> Trivy scan CRITICAL,HIGH (kèm .trivyignore) -> Promote :latest chỉ khi pass
+                              │
+                              ▼ (GitHub Environment: production; bỏ qua nếu skip_deploy=true hoặc chưa có VPS secrets)
+                       SSH Deploy lên VPS (StrictHostKeyChecking=yes, sync compose/deploy/mosquitto,
+                       tùy chọn reset_prod_db=true qua deploy/reset-prod-db.sh, ensure-mongo-app-user/schema,
+                       smoke test HTTPS & /actuator/* -> 404, tự động rollback_release về PREV_TAG nếu lỗi)
 ```
+
+- **Tùy chọn chạy thủ công (`workflow_dispatch`)**: `skip_deploy`, `enable_simulator`, và `reset_prod_db` (làm rỗng DB Production về trạng thái lõi sạch có tự sao lưu trước khi xóa; pipeline chặn nếu bật đồng thời `reset_prod_db=true` và `enable_simulator=true`).
+- **Quét lỗ hổng Trivy & [`.trivyignore`](../../.trivyignore)**: Quét nghiêm ngặt `CRITICAL,HIGH` (`ignore-unfixed: true`, `exit-code: 1`) trên tag bất biến `:sha-<7>` trước khi promote `:latest`; các ngoại lệ có thời hạn (`CVE-2026-47884`, `CVE-2026-47890`, `exp:2027-06-30`) được theo dõi tập trung trong `.trivyignore`.
 
 ### Biến & Secrets cần cấu hình trên GitHub (`Settings -> Secrets and variables -> Actions`)
 
@@ -115,7 +132,11 @@ Hệ thống đã có sẵn bộ cấu hình production một máy chủ (dùng 
 - **Rate-Limit Trusted Proxy**: `caddy` được gán IP tĩnh `172.28.0.10` trên mạng `aiot_app_net` khớp với `SECURITY_RATE_LIMIT_TRUSTED_PROXIES=172.28.0.10/32` để bộ giới hạn tần suất đọc đúng IP thật từ `X-Forwarded-For`.
 - **Template, Secret & MQTTS TLS**: [`.env.production.example`](../../.env.production.example), [`deploy/generate-env.sh`](../../deploy/generate-env.sh) và [`deploy/generate-mqtt-certs.sh`](../../deploy/generate-mqtt-certs.sh) sinh ngẫu nhiên toàn bộ mật khẩu, `JWT_SECRET` (128 ký tự hex), `BACKUP_ENCRYPTION_KEY` và chứng chỉ MQTTS `:8883` (TLS 1.2/1.3).
 - **Sao lưu mã hóa, Migration TimeSeries & Khôi phục DR**: [`deploy/backup-mongo.sh`](../../deploy/backup-mongo.sh) (mã hóa AES-256-CBC/age, kèm DR bundle cho `.env`, chứng chỉ MQTTS, `acl.conf` và `password.txt`, hỗ trợ đẩy offsite qua `BACKUP_RCLONE_REMOTE` và tự dọn theo `BACKUP_RETENTION_DAYS`), [`deploy/install-backup-cron.sh`](../../deploy/install-backup-cron.sh) (cài `/etc/cron.d/aiot-mongo-backup` non-root + `logrotate`), [`deploy/restore-mongo.sh`](../../deploy/restore-mongo.sh), [`deploy/restore-dr-bundle.sh`](../../deploy/restore-dr-bundle.sh) và [`deploy/migrate-telemetry-timeseries.sh`](../../deploy/migrate-telemetry-timeseries.sh).
-- **Hướng dẫn chi tiết từng bước cho Oracle Cloud**: xem [oracle-cloud-free-deploy.md](./oracle-cloud-free-deploy.md).
+- **Chuyển tên miền, Nghiệm thu & Reset DB Production**:
+  - [`deploy/switch-domain.sh`](../../deploy/switch-domain.sh): chuyển tên miền an toàn (sao lưu `.env`/certs cũ, tái sinh chứng chỉ MQTTS theo SAN mới, recreate `mosquitto`/`backend`/`caddy` và chạy kiểm chứng).
+  - [`deploy/verify-prod.sh`](../../deploy/verify-prod.sh): kiểm chứng toàn diện DNS, HTTPS/headers/TLS `:443`, MQTTS `:8883` SAN & CA, chặn `/actuator/*` `404`, container `healthy` và rò rỉ cổng nội bộ (`--remote-only`, `--expect-simulator`).
+  - [`deploy/reset-prod-db.sh`](../../deploy/reset-prod-db.sh): làm rỗng DB Production về trạng thái lõi sạch có tự động backup trước khi xóa (`--yes-reset-prod-db`, `--verify-only`).
+- **Hướng dẫn chi tiết từng bước**: xem [oracle-cloud-free-deploy.md](./oracle-cloud-free-deploy.md) (Oracle Cloud + DuckDNS) và [custom-domain-aiottqb-cv.md](./custom-domain-aiottqb-cv.md) (Tên miền chính thức `aiottqb.cv` + Cloudflare Free DNS).
 
 ### Hạng mục nâng cao vẫn cần bổ sung khi vận hành quy mô lớn
 - Nâng cấp xác thực MQTTS từ server-auth TLS + username/password lên **mTLS** (`require_certificate true`, chứng chỉ client riêng cho từng ESP32) nếu cần mức định danh thiết bị bằng phần cứng/PKI.

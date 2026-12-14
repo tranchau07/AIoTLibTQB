@@ -12,7 +12,7 @@ Tài liệu này là **storyboard chi tiết từng bước** dùng cho buổi q
 | **Trình duyệt & Hồ sơ** | Chrome/Edge ẩn thanh bookmark, bật chế độ Do Not Disturb | Không để popup thông báo hệ điều hành lọt vào khung hình |
 | **Phần mềm quay** | OBS Studio (khuyến nghị `MP4 / H.264 / 30 FPS`), QuickTime hoặc Xbox Game Bar | Ghi kèm micro nếu cần thuyết minh trực tiếp |
 | **Ngôn ngữ** | Mặc định **Tiếng Việt** cho Clip 01–09; kiểm chứng `VN ↔ EN` ở Clip 10 | Có thể nhấn `Settings` để chuyển nhanh toàn hệ thống |
-| **Dữ liệu mẫu** | Đủ phòng Tầng 0–5 (`TQB_301` kém, `TQB_302` trung bình, `TQB_402` kho sách đạt chuẩn), ít nhất 2–3 cảnh báo đang mở & 1 thiết bị mới phát hiện | Xem cấu hình giả lập mẫu tại `tools/acceptance-recorder/mock_state.py` |
+| **Dữ liệu mẫu** | Kịch bản quay tự động dùng tập dữ liệu mock riêng (`TQB_301`, `TQB_302`, `TQB_402`...) trong `tools/acceptance-recorder/mock_state.py` *(lưu ý: bộ giả lập live `tools/iot-simulator` hiện seed 1 phòng demo `TQB_411` kèm `8` cảm biến trên mô hình kiến trúc `10` tầng / `96` preset)* | Xem cấu hình giả lập mock tại `tools/acceptance-recorder/mock_state.py` |
 | **An toàn thông tin** | Không sử dụng mật khẩu thật hoặc khóa API production khi quay công khai | Chỉ hiển thị tài khoản & khóa demo cô lập |
 
 ---
@@ -118,7 +118,7 @@ Tài liệu này là **storyboard chi tiết từng bước** dùng cho buổi q
 | 2 | Bấm `Thêm phòng` → mở phần `Ngưỡng cảnh báo` (mặc định thu gọn) → chọn Loại phòng `Kho sách` | Phần ngưỡng mở ra và tự động cập nhật cặp `Độ ẩm tối thiểu 45%RH` / `Tối đa 60%RH` theo chuẩn kho sách | "Ngưỡng cảnh báo được thu gọn mặc định; khi chọn Kho sách, ngưỡng độ ẩm bảo quản tự điền theo chuẩn." |
 | 3 | Thử nhập `Ồn TB tối đa = 78` ≥ `Ồn đỉnh = 70` và bấm `Tạo phòng` | Chặn submit ở client và báo lỗi `Ngưỡng ồn trung bình phải nhỏ hơn ngưỡng đỉnh` | "Hệ thống kiểm tra chặt chẽ tính nhất quán của ngưỡng trước khi lưu." |
 | 4 | Sửa lại `Ồn TB = 55`, `Ồn đỉnh = 75`, điền `KHO_499`, Tầng `4`, tên `Kho Tài Liệu Mới 499` → bấm **`Tạo & vẽ mặt bằng`** | Tạo phòng thành công và điều hướng thẳng tới `/admin/rooms/{id}/polygon` | "Nút Tạo & vẽ mặt bằng rút ngắn thao tác mở ngay trình vẽ ranh giới phòng mới." |
-| 5 | Chấm 4 đỉnh thành hình chữ nhật trên nền CAD → thấy nhãn `Đa giác hợp lệ` → bấm `Lưu đa giác` | Lưu polygon thành công (`PUT /rooms/{id}`) | "Trình vẽ hỗ trợ bắt lưới và kiểm tra đa giác tự cắt theo thời gian thực." |
+| 5 | Chấm 4 đỉnh thành hình chữ nhật trên nền CAD (có đệm 4 phía, zoom/pan/toàn màn hình, tọa độ mét gắn hướng và đường gióng căn lề khi đặt cảm biến) → thấy nhãn `Đa giác hợp lệ` → bấm `Lưu đa giác` | Lưu polygon thành công (`PUT /rooms/{id}`); bấm `Thoát` khi có nháp sẽ hiện hộp thoại xác nhận `Thoát`/`Hủy` | "Trình vẽ hỗ trợ bắt lưới, phóng to toàn màn hình, kiểm tra đa giác tự cắt và gióng hàng cảm biến theo mét thực." |
 | 6 | Quay lại `/admin/rooms` kiểm tra dòng `KHO_499` | Cột Mặt bằng cập nhật thành chấm xanh `4 đỉnh` | "Phòng mới sẵn sàng hiển thị chính xác trên bản đồ tầng mà không đè vào phòng cũ." |
 
 **Tiêu chí Đạt**: `Ngưỡng cảnh báo` thu gọn khi mới mở; validation chặn ngưỡng sai; `Tạo & vẽ mặt bằng` chuyển đúng ID phòng mới; lưu 4 đỉnh cập nhật cột Mặt bằng thành `4 đỉnh`.
@@ -132,7 +132,7 @@ Tài liệu này là **storyboard chi tiết từng bước** dùng cho buổi q
 | :---: | :--- | :--- | :--- |
 | 1 | Vào `/admin/devices/discovery` | Thấy thiết bị mới `ESP32-NEW-T4-09` vừa kết nối kèm RSSI & số gói tin | "Các trạm ESP32 mới kết nối MQTT được tự động đưa vào hàng chờ cấp phát." |
 | 2 | Bấm `Cấp phát` → chọn phòng `TQB_402`, đặt tên thiết bị → bấm `Xác nhận cấp phát` | Mở modal `OneTimeKeyDialog` hiển thị API Key 1 lần; chỉ cho đóng sau khi tick `Tôi đã lưu khóa` | "API Key chỉ hiển thị đúng một lần nhằm bảo mật chứng thực phần cứng." |
-| 3 | Vào `/admin/devices`, thử lọc `Sóng Wi-Fi yếu (< -75 dBm)`, gõ tìm kiếm `T3-01` rồi bấm `Đặt lại` | Hiển thị cột `Wi-Fi (dBm)` và lọc tức thì theo cường độ sóng hoặc tên/mã phần cứng | "Người quản trị dễ dàng tra cứu hàng loạt trạm cảm biến theo phòng, trạng thái hoặc chất lượng sóng Wi-Fi." |
+| 3 | Vào `/admin/devices` (bảng gọn 5 cột: `Thiết bị`, `Phòng`, `Kết nối`, `Wi-Fi (dBm)`, `Thao tác`), thử lọc `Sóng Wi-Fi yếu (< -75 dBm)`, gõ tìm kiếm `T3-01` rồi bấm `Đặt lại` | Hiển thị bảng 5 cột không tràn ngang kèm cột `Wi-Fi (dBm)` và lọc tức thì theo cường độ sóng hoặc tên/mã phần cứng | "Người quản trị dễ dàng tra cứu hàng loạt trạm cảm biến trên bảng tối giản 5 cột và lọc nhanh theo trạng thái hoặc sóng Wi-Fi." |
 | 4 | Vào chi tiết `/admin/devices/dev-301`, kiểm tra thẻ `Wi-Fi RSSI`, sửa tên thiết bị & bấm `Lưu thay đổi` | Toast xác nhận lưu thành công; thẻ tóm tắt hiển thị `Wi-Fi RSSI` và sơ đồ `RoomSensorPositionPicker` hiển thị tọa độ đặt cảm biến | "Có thể theo dõi cường độ sóng Wi-Fi, chỉnh sửa thông tin trạm và trực quan hóa vị trí lắp đặt theo mét thực tế." |
 | 5 | Bấm `Cấp lại API Key` → xác nhận `Cấp khóa mới` → tick xác nhận lưu; thử bấm `Tạm ngưng` / `Kích hoạt` | Khóa cũ bị vô hiệu hóa, khóa mới sinh 1 lần; trạng thái hoạt động chuyển đổi tương ứng | "Hỗ trợ xoay vòng khóa API an toàn và tạm ngưng thiết bị khi bảo trì." |
 

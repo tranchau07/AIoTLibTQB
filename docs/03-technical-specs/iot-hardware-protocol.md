@@ -23,7 +23,7 @@
 | **ESP32 Wi-Fi Core** | Internal | `wifi_rssi` (`wifiRssi`) | `dBm` | `[-120, 0]` (số nguyên âm, vd `-58`) | Giá trị ngoài `[-120, 0]` bị loại bỏ (`sanitizeWifiRssi`). Lưu vào cả `telemetry_records.wifiRssi` và `devices.lastWifiRssi` (cập nhật nguyên tử cùng `lastSeenAt`/`connectionState`, tiết chế mỗi `30s` trên gói tươi); hiển thị trên bản đồ heatmap `wifiRssi` và trang `/admin/devices` (kèm lọc sóng yếu `< -75 dBm`). |
 
 - **Định danh & tính mở rộng của [`TelemetryPayload`](../../src/main/java/com/example/AIoTLibTQB/dto/mqtt/TelemetryPayload.java) & [`StatusPayload`](../../src/main/java/com/example/AIoTLibTQB/dto/mqtt/StatusPayload.java)**:
-  - `hardware_id` hỗ trợ `@JsonAlias({"hardwareId", "device_id", "deviceId"})` trên cả hai DTO và **bắt buộc** khớp định dạng `^[A-Za-z0-9_-]{3,64}$` trùng tuyệt đối với `{hardwareId}` trên topic MQTT.
+  - `hardware_id` hỗ trợ `@JsonAlias({"hardwareId", "device_id", "deviceId"})` trên cả hai DTO và **bắt buộc** khớp định dạng `^[A-Za-z0-9_.-]{3,64}$` trùng tuyệt đối với `{hardwareId}` trên topic MQTT.
   - Cả [`TelemetryPayload`](../../src/main/java/com/example/AIoTLibTQB/dto/mqtt/TelemetryPayload.java) (kèm `TelemetryData`, `AcousticsData`, `AirQualityData`, `EnvironmentData`) lẫn [`StatusPayload`](../../src/main/java/com/example/AIoTLibTQB/dto/mqtt/StatusPayload.java) đều gắn `@JsonIgnoreProperties(ignoreUnknown = true)`, nên các trường mở rộng (ví dụ `ups`, `is_replay`) được bỏ qua hoặc xử lý an toàn mà không gây lỗi parse JSON.
 
 ---
@@ -32,12 +32,12 @@
 
 | Tham số / Parameter | Giá trị bắt buộc / Required Value | Chi tiết kỹ thuật / Technical Notes |
 | :--- | :--- | :--- |
-| **Protocol & Port** | **Production: MQTTS TLS 1.2/1.3 `:8883`**<br>**Dev local: MQTT `:1883` (`127.0.0.1`)** | [`mosquitto.prod.conf`](../../mosquitto/config/mosquitto.prod.conf) mở `listener 8883 0.0.0.0` (TLS 1.2+, chứng chỉ tại `/mosquitto/data/certs/`) và khóa `listener 1883 127.0.0.1` nội bộ; [`docker-compose.yml`](../../docker-compose.yml) mặc định bind `"${MQTT_BIND_HOST:-127.0.0.1}:1883:1883"`. Không bật ẩn danh (`allow_anonymous false`); giới hạn `max_packet_size 8192`, `max_connections 200`, `max_inflight_messages 20`, `max_inflight_bytes 262144`, `max_queued_messages 1000`, `max_queued_bytes 2097152`, `memory_limit 167772160` (160 MiB), `persistent_client_expiration 1d`, `max_keepalive 300`. |
-| **Authentication & ACL** | `username = <hardwareId>` | [`acl.conf`](../../mosquitto/config/acl.conf): thiết bị bị cô lập chặt theo `%u`: `write devices/%u/telemetry`, `write devices/%u/status`, `read devices/%u/command`, `read devices/%u/admin`. Môi trường production đặt `SEED_DEMO_MQTT_DEVICES=false` (chỉ nạp `aiot_backend` và `admin`; `23` `DEV_ID` mẫu trong [`rooms.json`](../../tools/iot-simulator/config/rooms.json) chỉ được seed khi `SEED_DEMO_MQTT_DEVICES=true`). Quản trị thiết bị thực địa qua [`deploy/mqtt-device-user.sh`](../../deploy/mqtt-device-user.sh) (`add`, `rotate`, `revoke --kick`, `list`). |
+| **Protocol & Port** | **Production: MQTTS TLS 1.2/1.3 `:8883`**<br>**Dev local: MQTT `:1883` (`127.0.0.1`)** | [`mosquitto.prod.conf`](../../mosquitto/config/mosquitto.prod.conf) mở `listener 8883 0.0.0.0` (TLS 1.2+, chứng chỉ tại `/mosquitto/data/certs/`) và khóa `listener 1883 127.0.0.1` nội bộ; [`docker-compose.yml`](../../docker-compose.yml) mặc định bind `"${MQTT_BIND_HOST:-127.0.0.1}:1883:1883"`. Không bật ẩn danh (`allow_anonymous false`); giới hạn `max_packet_size 8192`, `max_connections 200`, `max_inflight_messages 100`, `max_inflight_bytes 262144`, `max_queued_messages 1000`, `max_queued_bytes 2097152`, `memory_limit 167772160` (160 MiB), `persistent_client_expiration 7d`, `max_keepalive 300`. |
+| **Authentication & ACL** | `username = <hardwareId>` | [`acl.conf`](../../mosquitto/config/acl.conf): thiết bị bị cô lập chặt theo `%u` với đúng 3 quyền: `write devices/%u/telemetry`, `write devices/%u/status`, `read devices/%u/command`. Môi trường production đặt `SEED_DEMO_MQTT_DEVICES=false` (chỉ nạp `aiot_backend` và `admin`; `8` node demo `ESP32_TQB_411_*` trong [`rooms.json`](../../tools/iot-simulator/config/rooms.json) chỉ được seed khi `SEED_DEMO_MQTT_DEVICES=true`, còn `28` node legacy cũ luôn bị dọn sạch). Quản trị thiết bị thực địa qua [`deploy/mqtt-device-user.sh`](../../deploy/mqtt-device-user.sh) (`add`, `rotate`, `revoke --kick`, `list`). |
 | **Client ID** | Duy nhất mỗi trạm (vd `node_<hardwareId>`) | Tránh 2 mạch đá phiên nhau khỏi Broker. |
-| **QoS, Retain, Manual ACK & Keep-Alive** | `QoS = 1`, `retain = false`, `keepalive = 30s` | Không bật `retain` để tránh phát lại gói tin cũ khi backend kết nối lại. Backend bật `manualAcks = true` ([`MqttConfig.java`](../../src/main/java/com/example/AIoTLibTQB/configuration/MqttConfig.java)) và chỉ `PUBACK` sau khi xử lý xong hoặc lọc hợp lệ; áp dụng giới hạn tải theo từng thiết bị (`per-device rate limit`) để chống flood. |
-| **Anti-Spoofing** | `topic.{hardwareId} === payload.hardware_id` | Server bắt buộc `payload.hardware_id` không rỗng, khớp regex `^[A-Za-z0-9_-]{3,64}$` và khớp chính xác `{hardwareId}` trên topic (kể cả hoa/thường); sai lệch bị từ chối ngay. |
-| **Auto-Discovery** | Plug-and-Play (Caffeine cache `10` phút, tối đa `1,000` thiết bị) | Mạch chưa đăng ký khi gửi `telemetry` hoặc `status` lên MQTT được [`DiscoveredDeviceService`](../../src/main/java/com/example/AIoTLibTQB/service/DiscoveredDeviceService.java) ghi nhận (`lastWifiRssi`, `messageCount`) và trả tại `GET /api/v1/devices/discovered`. |
+| **QoS, Retain, Manual ACK & Keep-Alive** | `QoS = 1`, `retain = false`, `keepalive = 30s` | Không bật `retain` để tránh phát lại gói tin cũ khi backend kết nối lại. Backend bật `manualAcks = true` ([`MqttConfig.java`](../../src/main/java/com/example/AIoTLibTQB/configuration/MqttConfig.java), hỗ trợ cả Paho `SimpleAcknowledgment` lẫn `AcknowledgmentCallback`) và chỉ `PUBACK` sau khi xử lý xong; nếu ghi DB lỗi thì không ACK và tự recycle adapter ở ngưỡng `10` gói unacked (cooldown `15s`); áp dụng Bucket4j per-device (`10 gói/s`, burst `60`) và `LWT_RECENT_ACTIVITY_GUARD = 5s` chống LWT đến muộn. |
+| **Anti-Spoofing** | `topic.{hardwareId} === payload.hardware_id` | Server bắt buộc `payload.hardware_id` không rỗng, khớp regex `^[A-Za-z0-9_.-]{3,64}$` và khớp chính xác `{hardwareId}` trên topic (kể cả hoa/thường); sai lệch bị từ chối ngay. |
+| **Auto-Discovery** | Plug-and-Play (Caffeine cache `10` phút, tối đa `1,000` thiết bị) | Mạch chưa đăng ký khi gửi `telemetry` hoặc `status: "online"` lên MQTT được [`DiscoveredDeviceService`](../../src/main/java/com/example/AIoTLibTQB/service/DiscoveredDeviceService.java) ghi nhận (`lastWifiRssi`, `messageCount`) và trả tại `GET /api/v1/devices/discovered` *(gói `offline` của thiết bị lạ bị bỏ qua; xem [discovered-device-mechanism.md](./discovered-device-mechanism.md))*. |
 
 ---
 
@@ -46,7 +46,7 @@
 ### 3.1. Telemetry (`devices/{hardwareId}/telemetry`)
 ```json
 {
-  "hardware_id": "ESP32_TQB_301_NW",
+  "hardware_id": "ESP32_TQB_411_NW",
   "timestamp": 1728543600000,
   "wifi_rssi": -58,
   "is_replay": false,
@@ -74,7 +74,7 @@
 - **Khi kết nối thành công (`online`)**:
   ```json
   {
-    "hardware_id": "ESP32_TQB_301_NW",
+    "hardware_id": "ESP32_TQB_411_NW",
     "status": "online",
     "reason": "power_on",
     "firmware_version": "1.3.0",
@@ -84,7 +84,7 @@
   ```
 - **LWT (`offline`)** *(đăng ký trong `esp_mqtt_client_config_t.session.last_will`, Will QoS `1`, Will Retain `false`; không đóng băng `timestamp` tĩnh trong LWT để Server tự gắn thời điểm mất kết nối)*:
   ```json
-  { "hardware_id": "ESP32_TQB_301_NW", "status": "offline", "reason": "lwt" }
+  { "hardware_id": "ESP32_TQB_411_NW", "status": "offline", "reason": "lwt" }
   ```
 - **Deserialize [`StatusPayload`](../../src/main/java/com/example/AIoTLibTQB/dto/mqtt/StatusPayload.java)**: Hỗ trợ alias `hardware_id` (`hardwareId`, `device_id`, `deviceId`), `firmware_version` (`firmwareVersion`), `uptime_seconds` (`uptimeSeconds`) và đã gắn `@JsonIgnoreProperties(ignoreUnknown = true)` tương tự `TelemetryPayload`. Trường `hardware_id` là bắt buộc và phải trùng khớp với `{hardwareId}` trên topic.
 
@@ -93,7 +93,7 @@
   ```json
   {
     "command": "SET_LED_STATE",
-    "hardware_id": "ESP32_TQB_301_NW",
+    "hardware_id": "ESP32_TQB_411_NW",
     "led_state": "WARN_PULSE",
     "reason": "TIER1_NOISE_AVG_PENDING",
     "measured_value": 68.5,
@@ -139,7 +139,7 @@ esp_mqtt_client_config_t mqtt_cfg = {
 
 ### Checklist 6 Lỗi Firmware Hay Gặp / Top 6 Hardware Integration Pitfalls
 1. **Thiếu chứng chỉ CA (`deploy/certs/mqtt/ca.crt`) hoặc đồng hồ NTP chưa đồng bộ**: Kết nối MQTTS `:8883` thất bại do lỗi xác thực chuỗi TLS hoặc chứng chỉ chưa tới hạn.
-2. **Lệch chữ hoa/thường hoặc thiếu `hardware_id` giữa Topic và JSON**: Bị `MqttMessageDispatcherService` chặn vì Anti-Spoofing (`^[A-Za-z0-9_-]{3,64}$`).
+2. **Lệch chữ hoa/thường hoặc thiếu `hardware_id` giữa Topic và JSON**: Bị `MqttMessageDispatcherService` chặn vì Anti-Spoofing (`^[A-Za-z0-9_.-]{3,64}$`).
 3. **Gửi `0` dBA cho `noise` / `noise_avg` / `noise_peak`**: Nằm dưới sàn `30.0 dBA` nên bị `TelemetrySanitizerService` loại bỏ.
 4. **Gửi JSON phẳng không có `"data"` wrapper hoặc buffer MQTT quá nhỏ**: Bị coi là bản tin rỗng hoặc bị cắt cụt gói JSON khi publish.
 5. **Mạch chưa được cấp tài khoản Mosquitto hoặc chưa duyệt từ Auto-Discovery**: Chạy `./deploy/mqtt-device-user.sh add <hardwareId>` để cấp quyền Broker và duyệt mạch tại `/admin/devices/discovery`.

@@ -23,7 +23,7 @@ cp .env.example .env
 | `MQTT_BROKER_URL` | `mqtt://localhost:1883` | Broker MQTT đích |
 | `MQTT_PER_DEVICE_AUTH` | `true` | Dùng `username = hardwareId` tuân thủ Mosquitto ACL `%u` |
 | `MQTT_DEVICE_PASSWORD` | `***` | Mật khẩu dùng chung cho node thiết bị dev |
-| `MQTT_USERNAME`, `MQTT_PASSWORD` | `aiot_backend` / `***` | Tài khoản fallback khi tắt per-device auth |
+| `MQTT_USERNAME`, `MQTT_PASSWORD` | `admin` (`.env.example`) / `aiot_backend` (`docker-compose.yml`), `***` | Tài khoản fallback khi tắt per-device auth |
 | `API_BASE_URL`, `ADMIN_USERNAME`, `ADMIN_PASSWORD` | `http://localhost:8080`, `admin`, `***` | Thông tin REST API cho bước `--provision` |
 | `SIM_INTERVAL_MS`, `SIM_SPEED`, `DEFAULT_SCENARIO` | `500` *(standalone CLI)* / `2000` *(`.env.example`, `docker-compose.yml`, `Dockerfile`)*, `1`, `normal` *(Compose: `demo`)* | Chu kỳ phát (ms), hệ số tua nhanh & kịch bản mặc định (`docker-compose.yml` đặt `demo`). |
 | `FORCE_REMOTE` | `false` *(host `mosquitto` và `backend` đã nằm trong allowlist nội bộ)* | Cho phép kết nối broker ngoài allowlist nội bộ. |

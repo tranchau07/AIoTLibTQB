@@ -12,7 +12,10 @@
 | `GET /actuator/health/readiness` | Nội bộ container | Sẵn sàng tiếp nhận lưu lượng (gồm MongoDB + `MqttHealthIndicator`). |
 | `GET /actuator/health` | Nội bộ container *(Caddy chặn `/actuator` & `/actuator/*` trả `404` ra Internet; chi tiết `when_authorized`)* | Trạng thái tổng hợp Backend, MongoDB, đĩa và `MqttHealthIndicator`. |
 | `GET /actuator/info` | Nội bộ container *(chặn bởi Caddy ngoài Internet)* | Thông tin ứng dụng Spring Boot. |
-| `GET /actuator/metrics`, `/actuator/prometheus` | `ROLE_ADMIN` *(chỉ nội bộ / tunnel quản trị)* | Các bộ đếm JVM, heap, HTTP requests, Executor Virtual Threads và metric Prometheus. |
+| `GET /actuator/metrics`, `/actuator/prometheus` | `ADMIN` (`hasAuthority("ADMIN")`, *chỉ nội bộ / tunnel quản trị*) | Các bộ đếm JVM, heap, HTTP requests, Executor và metric Prometheus. |
+
+- **Tương quan log theo vết (`traceId` / `X-Request-Id`)**: Mọi HTTP request qua [`TraceIdFilter`](../../src/main/java/com/example/AIoTLibTQB/configuration/TraceIdFilter.java) được gắn/trả header `X-Request-Id` và ghi vào MDC `traceId`; mọi gói MQTT được gắn `traceId = mqtt-<8hex>` (định dạng JSON Logstash ở profile `prod` qua [`logback-spring.xml`](../../src/main/resources/logback-spring.xml)).
+- **Kiểm chứng tự động Production**: Chạy `./deploy/verify-prod.sh <DOMAIN>` (hoặc `--remote-only` từ máy ngoài) để kiểm tra đồng loạt DNS, HTTPS/headers, chặn `/actuator/*` `404`, MQTTS `:8883` SAN/CA và tình trạng `healthy` của các container.
 
 ```bash
 # Kiểm tra nhanh toàn cụm Docker / Quick container health inspection
@@ -84,4 +87,4 @@ Khi cần đưa MongoDB Production về trạng thái trống hoàn toàn dữ l
 
 - `[CẦN BỔ SUNG / TO BE ADDED: Quy trình phân công trực ca (On-call Roster), kênh liên hệ leo thang khẩn cấp ngoài phần mềm (Hotline Bảo vệ / Ban quản lý tòa nhà Tạ Quang Bửu).]`
 - `[CẦN BỔ SUNG / TO BE ADDED: Lịch bảo trì & hiệu chuẩn (Calibration SOP) định kỳ cho các module phần cứng Sharp GP2Y1014 / SPS30, SHT31, SCD40 (CO₂), INMP441, BH1750 ngoài thực địa.]`
-- `[CẦN BỔ SUNG / TO BE ADDED: Quy trình kiểm tra & thay mới nguồn pin/adapter và cập nhật firmware OTA (khi kênh devices/{id}/command được kích hoạt ở pha sau).]`
+- `[CẦN BỔ SUNG / TO BE ADDED: Quy trình kiểm tra & thay mới nguồn pin/adapter và quy trình vận hành cập nhật firmware HTTPS OTA định kỳ (kênh devices/{id}/command hiện đã hoạt động cho lệnh SET_LED_STATE; OTA thực hiện ở tầng firmware độc lập).]`

@@ -140,13 +140,18 @@ cd ~/aiotlibtqb
 ```
 *(Nếu dùng `age`, truyền file `.archive.gz.age`; đặt `BACKUP_ENCRYPTION_KEY` khớp với lúc sao lưu trong `.env`.)*
 
-## Cập nhật phiên bản mới
+## Cập nhật phiên bản mới, Chuyển tên miền & Nghiệm thu Production
 
 ```bash
 cd ~/aiotlibtqb
 git pull origin main
 ./deploy/up.sh
+./deploy/verify-prod.sh <DOMAIN>
 ```
+
+- **Chuyển sang tên miền riêng (VD `aiottqb.cv`)**: dùng [`deploy/switch-domain.sh`](../../deploy/switch-domain.sh) và xem hướng dẫn chi tiết tại [custom-domain-aiottqb-cv.md](./custom-domain-aiottqb-cv.md).
+- **Chạy qua Cloudflare Named Tunnel không mở cổng `80`/`443`**: dùng [`docker-compose.tunnel.yml`](../../docker-compose.tunnel.yml) + [`deploy/Caddyfile.tunnel`](../../deploy/Caddyfile.tunnel) (xem [deployment.md](./deployment.md)).
+- **Làm rỗng DB Production về trạng thái lõi sạch (có tự sao lưu)**: dùng `./deploy/reset-prod-db.sh --yes-reset-prod-db` (chi tiết tại [runbook-and-troubleshooting.md](./runbook-and-troubleshooting.md)).
 
 ## Sự cố thường gặp
 

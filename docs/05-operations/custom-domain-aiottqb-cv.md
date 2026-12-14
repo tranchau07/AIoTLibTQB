@@ -24,6 +24,9 @@ Cảm biến ESP32-S3    ──(MQTTS TLS 8883)──► aiottqb.cv:8883 ──�
 Nội bộ Docker (aiot_db_net internal:true):                      aiot_mongodb:27017
 ```
 
+> [!TIP]
+> **Phương án thay thế không mở cổng `80`/`443` (Cloudflare Named Tunnel):** Nếu triển khai trên máy chủ nội bộ sau NAT/CGNAT thay vì VPS có Public IPv4, dự án đã có sẵn [`docker-compose.tunnel.yml`](../../docker-compose.tunnel.yml) + [`deploy/Caddyfile.tunnel`](../../deploy/Caddyfile.tunnel) (cấu hình sẵn `DOMAIN:-aiottqb.cv`, giữ IP tĩnh `172.28.0.10`, ánh xạ `CF-Connecting-IP` → `X-Forwarded-For`, chặn `/actuator/*` `404` và cô lập volume `aiot_tunnel_*`). Xem chi tiết tại [deployment.md](./deployment.md).
+
 ---
 
 ## Bước 0: Kiểm Tra Hiện Trạng VPS (30 Giây)

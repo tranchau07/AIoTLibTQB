@@ -6,9 +6,12 @@
 
 ## 1. Quy Chuẩn Backend (Java 21, Spring Boot & MongoDB 8.0) / Backend Conventions
 
-1. **An toàn Virtual Threads (No Blocking I/O Inside Locks)**:
-   - Không đặt thao tác DB (`save`/`find`) hoặc network (`convertAndSend`, `mailSender.send`) bên trong `ConcurrentHashMap.compute()` hoặc khối `synchronized` để tránh platform carrier thread pinning.
-   - Tham chiếu chuẩn: [`AlertRuleEngine#evaluateMetric`](../../src/main/java/com/example/AIoTLibTQB/service/AlertRuleEngine.java) tính trạng thái RAM bên trong `fsmMap.compute(...)` và chỉ gọi `alertRepository.save()` / `realtimePublisher.publishAlert()` sau khi thoát lock.
+1. **An toàn Virtual Threads (No Blocking I/O Inside Locks & Caffeine Loaders)**:
+   - Không đặt thao tác DB (`save`/`find`) hoặc network (`convertAndSend`, `mailSender.send`) bên trong `ConcurrentHashMap.compute()`, khối `synchronized`, hoặc **bên trong Caffeine `cache.get(key, loader)`** để tránh platform carrier thread pinning (Java 21).
+   - Tham chiếu chuẩn: [`AlertRuleEngine#evaluateMetric`](../../src/main/java/com/example/AIoTLibTQB/service/AlertRuleEngine.java) tính trạng thái RAM bên trong `fsmMap.compute(...)` và chỉ gọi DB/STOMP sau khi thoát lock; các room caches (`AlertRuleEngine.resolveRoomContext`, `ComfortScoreService.resolveRoomType`, `RealtimePublisherImpl.isPublicRoomVisible`) bắt buộc dùng mẫu `getIfPresent` → truy vấn DB → `put`.
+2. **Quy tắc Không Comment & Bảo vệ Phân hệ Đã Khóa**:
+   - Tuân thủ quy định [`.agents/rules/no-code-comments.md`](../../.agents/rules/no-code-comments.md): không viết comment giải thích trong mã nguồn (`src/`, `frontend/src/`, `tools/`), chỉ cho phép chỉ thị kỹ thuật bắt buộc (`shebang`, `eslint-disable`, `@ts-expect-error`...).
+   - Trước khi sửa mã thuộc phân hệ `COMPLETED / LOCKED`, bắt buộc đối chiếu bất biến tại [`docs/audit/COMPLETED_CHECKPOINTS.md`](../audit/COMPLETED_CHECKPOINTS.md).
 2. **Bất biến MongoDB TimeSeries (`telemetry_records`)**:
    - **Cấm** dùng `updateOne`/`updateMulti` trên `telemetry_records` (sẽ ép MongoDB giải nén và ghi lại columnar bucket); chỉ ghi append-only (`insert`) được bảo vệ bởi `Semaphore(30, true)` và luôn giải phóng trong khối `finally`.
    - Truy vấn biểu đồ lịch sử luôn đẩy tổng hợp xuống MongoDB qua `$dateTrunc` (`TelemetryService#getBucketsByRoomId`) kèm chặn `TOO_MANY_BUCKETS` (`<= 1000`).
@@ -23,9 +26,9 @@
 
 ## 2. Quy Chuẩn Frontend (Next.js 15, TypeScript & Canvas 2D) / Frontend Conventions
 
-1. **Cô lập HTTP, Auth RAM & RBAC Matrix**:
-   - Mọi request đi qua `frontend/src/features/*/api.ts` → [`frontend/src/lib/http/client.ts`](../../frontend/src/lib/http/client.ts) (`unwrapEnvelope` + ánh xạ lỗi [`messages/vi.ts`](../../frontend/src/messages/vi.ts)).
-   - `accessToken` chỉ sống trong RAM Zustand (`auth/store.ts`); mọi `401` đồng thời đi qua `SingleFlightRefreshCoordinator` (`refresh-queue.ts`); mutation trả `rawApiKey` bắt buộc đặt `gcTime: 0`.
+1. **Cô lập HTTP, Auth RAM, Staff/Kiosk Session & RBAC Matrix**:
+   - Mọi request đi qua `frontend/src/features/*/api.ts` → [`frontend/src/lib/http/client.ts`](../../frontend/src/lib/http/client.ts) (`unwrapEnvelope` + ánh xạ **61 mã** song ngữ đối xứng 1:1 tại [`i18n/vi.ts`](../../frontend/src/i18n/vi.ts) & [`i18n/en.ts`](../../frontend/src/i18n/en.ts)).
+   - `accessToken` chỉ sống trong RAM Zustand (`auth/store.ts`); tách biệt tuyệt đối phiên nhân viên (`sessionStorage`) và Kiosk (`localStorage` + kiểm tra `isKioskSession` trên `BroadcastChannel('aiot_auth_channel')`); mọi `401` đồng thời đi qua `SingleFlightRefreshCoordinator` (`refresh-queue.ts`); mutation trả `rawApiKey` bắt buộc đặt `gcTime: 0`.
    - Kiểm tra quyền UI tập trung qua cờ trong [`capabilities.ts`](../../frontend/src/lib/rbac/capabilities.ts), không rải `.includes('ADMIN')`.
 2. **STOMP Singleton & Fallback**:
    - Mọi màn hình chỉ dùng duy nhất `stompManager` (`stomp-client.ts`); luôn hủy subscription ở cleanup hook; tự động bật polling `15s` khi STOMP rớt kết nối.
@@ -46,4 +49,4 @@
 | **MongoDB TimeSeries** | Chỉ `insert` vào `telemetry_records`; aggregation dùng `$dateTrunc` + chặn `<= 1000` buckets. |
 | **API & Security** | Đủ `@PreAuthorize` + Zone ABAC (`Alert`, `Device`, `Telemetry`); không lộ secret/API key ra log; mọi endpoint mới cập nhật [API Spec](../03-technical-specs/api-and-realtime-spec.md). |
 | **Frontend Arch & Viz** | HTTP qua `client.ts`; `accessToken` chỉ trên RAM; dùng `coords.ts` + `weatherPalette.ts`; tôn trọng `FE-VIZ-09` trên `/kiosk`. |
-| **Automated Quality Gate** | `./mvnw test` xanh (`0` failed) + `cd frontend && npm run typecheck && npm test && npm run build` xanh hoàn toàn. |
+| **Automated Quality Gate** | `./mvnw test -B` (`44` classes / `398` tests) + `cd frontend && npm run lint && npm run typecheck && npm test && npm run build` (`29` files / `247` tests) + `cd tools/iot-simulator && npm test` (`12` tests) xanh hoàn toàn. |
