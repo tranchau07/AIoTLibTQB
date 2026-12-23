@@ -44,6 +44,7 @@ replay_pid*
 # Sensitive Configuration & Credentials
 mosquitto/config/password.txt
 deploy/certs/
+docs/ESP32-*MQTT*.md
 *.secret
 *.pem
 *.key
@@ -70,6 +71,14 @@ backups/
 # Acceptance video recorder generated outputs
 tools/acceptance-recorder/output/
 tools/furniture-layout/output*/
+
+# Demo video recording & local media outputs (keep demo/scripts/)
+demo/*
+!demo/scripts/
+output/
+docs/*.mp4
+docs/*.srt
+docs/video-plan/
 
 # Python bytecode caches
 __pycache__/
